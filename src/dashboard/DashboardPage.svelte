@@ -240,6 +240,12 @@
   }
 
   async function importFiles(files: File[]) {
+    // Every entry point (button, drop zone) goes through here, so one guard
+    // keeps imports from overlapping.
+    if (isImporting) {
+      return
+    }
+
     if (files.length === 0) {
       importMessage = "Choose an Oura export ZIP, JSON, or CSV file."
       return
