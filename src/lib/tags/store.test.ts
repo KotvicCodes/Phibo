@@ -411,3 +411,63 @@ describe("restoring a deleted group (#26) and its note (#19)", () => {
     expect((await db.tagEntries.get("b"))?.comment).toBe("new note")
   })
 })
+
+describe("day note edits stay local across restores and new rows", () => {
+  const dayFile = (rows: Array<{ id: string; code: string; comment?: string }>) =>
+    enhancedTagCsv(rows.map((row) => ({ ...row, day: "2026-01-05" })))
+
+  it("keeps the edit flag on a restored entry so a re-import cannot revert its note", async () => {
+    const file = () =>
+      dayFile([
+        { id: "a", code: "tag_generic_alcohol", comment: "source note" },
+        { id: "b", code: "tag_generic_caffeine", comment: "source note" }
+      ])
+    await importOuraFiles([file()])
+    const { sessionRows } = await deleteTagEntries(["a"])
+    await updateDayComment("2026-01-05", null)
+    await restoreTagEntries(sessionRows)
+    await importOuraFiles([file()])
+
+    expect((await db.tagEntries.get("a"))?.comment).toBeNull()
+    expect((await db.tagEntries.get("b"))?.comment).toBeNull()
+  })
+
+  it("keeps a rename made after the deletion when restoring from an older session row", async () => {
+    await importOuraFiles([dayFile([{ id: "a", code: "tag_generic_alcohol" }])])
+    const { sessionRows } = await deleteTagEntries(["a"])
+    await renameTag("alcohol", "wine")
+    await restoreTagEntries(sessionRows)
+    await importOuraFiles([dayFile([{ id: "a", code: "tag_generic_alcohol" }])])
+
+    expect((await db.tagEntries.get("a"))?.tag).toBe("wine")
+  })
+
+  it("gives a new source row the day's locally edited or cleared note", async () => {
+    await importOuraFiles([
+      dayFile([{ id: "a", code: "tag_generic_alcohol", comment: "source note" }])
+    ])
+    await updateDayComment("2026-01-05", null)
+    await importOuraFiles([
+      dayFile([
+        { id: "a", code: "tag_generic_alcohol", comment: "source note" },
+        { id: "new", code: "tag_generic_caffeine", comment: "source note" }
+      ])
+    ])
+
+    expect((await db.tagEntries.get("new"))?.comment).toBeNull()
+  })
+
+  it("leaves new rows on days without a local note edit alone", async () => {
+    await importOuraFiles([
+      dayFile([{ id: "a", code: "tag_generic_alcohol", comment: "source note" }])
+    ])
+    await importOuraFiles([
+      dayFile([
+        { id: "a", code: "tag_generic_alcohol", comment: "source note" },
+        { id: "new", code: "tag_generic_caffeine", comment: "other note" }
+      ])
+    ])
+
+    expect((await db.tagEntries.get("new"))?.comment).toBe("other note")
+  })
+})

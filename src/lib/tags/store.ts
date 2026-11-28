@@ -49,12 +49,54 @@ export async function writeIncomingTagEntries(entries: TagEntryRow[]) {
   const storedRows = await db.tagEntries.bulkGet(
     liveEntries.map((entry) => entry.id)
   )
+  const editedDayNotes = await getEditedDayNotes(
+    liveEntries.filter((_, index) => !storedRows[index]).map((entry) => entry.date)
+  )
 
   await db.tagEntries.bulkPut(
-    liveEntries.map((entry, index) =>
-      mergeIncomingTagEntry(storedRows[index], entry)
-    )
+    liveEntries.map((entry, index) => {
+      const stored = storedRows[index]
+
+      if (stored) {
+        return mergeIncomingTagEntry(stored, entry)
+      }
+
+      // The note belongs to the whole day: a new row joining a day whose
+      // note the user edited (or cleared) takes that note, not the source's.
+      return editedDayNotes.has(entry.date)
+        ? {
+            ...entry,
+            comment: editedDayNotes.get(entry.date) ?? null,
+            localEdits: { comment: true }
+          }
+        : entry
+    })
   )
+}
+
+// The current note of each given day whose note the user edited locally.
+async function getEditedDayNotes(dates: string[]) {
+  const notes = new Map<string, string | null>()
+
+  if (dates.length === 0) {
+    return notes
+  }
+
+  const dayEntries = await db.tagEntries
+    .where("date")
+    .anyOf(Array.from(new Set(dates)))
+    .toArray()
+
+  for (const entry of dayEntries) {
+    if (entry.localEdits?.comment && !notes.has(entry.date)) {
+      notes.set(
+        entry.date,
+        getDayNote(dayEntries.filter((other) => other.date === entry.date))
+      )
+    }
+  }
+
+  return notes
 }
 
 export function resolveUserTagLabel(input: string, existingTags: string[]) {
@@ -212,7 +254,10 @@ export async function restoreTagEntries(rows: DeletedTagIdRow[]) {
 
   await db.transaction("rw", db.tagEntries, db.deletedTagIds, async () => {
     for (const row of rows) {
-      const entry = row.entry
+      // Prefer the stored snapshot: renames and note edits since the
+      // deletion updated it (with their localEdits flags), while the
+      // in-memory session row can be older.
+      const entry = (await db.deletedTagIds.get(row.id))?.entry ?? row.entry
 
       if (!entry) {
         await db.deletedTagIds.delete(row.id)
@@ -239,9 +284,18 @@ export async function restoreTagEntries(rows: DeletedTagIdRow[]) {
 
       // The day has one note, shared by its active entries. A snapshot
       // taken before a later note edit must not bring the old note back.
+      // A note adopted from an edited day stays marked as a local edit, so
+      // a re-import cannot bring the source note back.
+      const dayNoteEdited = dayEntries.some((dayEntry) => dayEntry.localEdits?.comment)
       const restoredEntry =
         dayEntries.length > 0
-          ? { ...entry, comment: getDayNote(dayEntries) }
+          ? {
+              ...entry,
+              comment: getDayNote(dayEntries),
+              ...(dayNoteEdited
+                ? { localEdits: { ...entry.localEdits, comment: true as const } }
+                : {})
+            }
           : entry
 
       await db.deletedTagIds.delete(row.id)
