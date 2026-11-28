@@ -300,7 +300,7 @@
     if (inseparable) {
       return [
         {
-          helper: `can't be separated from ${formatConfounders(effect.confoundedWith)}: they always occur together in your history`,
+          helper: `can't be separated from ${formatConfounders(effect.confoundedWith)}: your history does not have enough independent examples to tell their effects apart`,
           label: "Adjusted",
           unit: "",
           value: "n/a"
