@@ -9,7 +9,7 @@ import {
   OuraImportError,
   UNEXPECTED_IMPORT_ERROR_MESSAGE
 } from "./import"
-import { isCalendarDate, mergeDailyMetrics } from "./normalizer"
+import { isCalendarDate, mapTagEntries, mergeDailyMetrics } from "./normalizer"
 
 const marker = "SENSITIVE-MARKER-7f3a"
 
@@ -217,5 +217,56 @@ describe("stable source records", () => {
     })
 
     expect(row).toMatchObject({ workoutCalories: 350, workoutCount: 1 })
+  })
+})
+
+describe("tag record shapes", () => {
+  it("maps the enhanced tag API shape", () => {
+    expect(
+      mapTagEntries([
+        {
+          id: "e1",
+          start_day: "2026-01-01",
+          tag_type_code: "tag_generic_alcohol",
+          custom_name: null,
+          comment: "two glasses"
+        },
+        {
+          id: "e2",
+          start_day: "2026-01-02",
+          tag_type_code: "custom",
+          custom_name: "Sauna",
+          comment: null
+        }
+      ]).map(({ id, date, tag, comment }) => ({ id, date, tag, comment }))
+    ).toEqual([
+      { id: "e1", date: "2026-01-01", tag: "alcohol", comment: "two glasses" },
+      { id: "e2", date: "2026-01-02", tag: "Sauna", comment: null }
+    ])
+  })
+
+  it("reads labels from a legacy tags array instead of the note", () => {
+    expect(
+      mapTagEntries([
+        {
+          id: "t1",
+          day: "2026-01-01",
+          text: null,
+          tags: ["tag_generic_alcohol"],
+          timestamp: "2026-01-01T21:00:00+01:00"
+        },
+        {
+          id: "t2",
+          day: "2026-01-01",
+          text: "two glasses",
+          tags: ["tag_generic_alcohol", "tag_generic_late_meal"],
+          timestamp: "2026-01-01T21:00:00+01:00"
+        }
+      ]).map(({ id, tag, comment }) => ({ id, tag, comment }))
+    ).toEqual([
+      { id: "t1", tag: "alcohol", comment: null },
+      { id: "t2", tag: "alcohol", comment: "two glasses" },
+      { id: "t2-2", tag: "late meal", comment: "two glasses" }
+    ])
   })
 })

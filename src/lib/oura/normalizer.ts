@@ -485,7 +485,7 @@ export function mapTagEntries(tags: OuraTag[]) {
   // stored rows and tombstones still match.
   const fallbackIdCounts = new Map<string, number>()
 
-  return tags.flatMap((tag): TagEntryRow[] => {
+  return tags.flatMap(expandLegacyTagRecord).flatMap((tag): TagEntryRow[] => {
     const date = getRecordDay(tag)
     const namedLabel =
       getString(tag, "custom_tag_name", "CustomTagName", "CustomName") ??
@@ -525,6 +525,36 @@ export function mapTagEntries(tags: OuraTag[]) {
       }
     ]
   })
+}
+
+// Oura's legacy `tag` collection stores labels in a `tags` string array and
+// uses `text` as a free-text note. Split such a record into one
+// enhanced-tag-shaped record per label so the note never becomes the label.
+// The first label keeps the record id so stored rows and tombstones match.
+function expandLegacyTagRecord(tag: OuraTag): OuraTag[] {
+  const legacyLabels = parseRecordValue(tag.tags ?? tag.Tags)
+
+  if (
+    !Array.isArray(legacyLabels) ||
+    getString(tag, "custom_tag_name", "CustomTagName", "CustomName") ||
+    getString(tag, "tag_type_code", "TagTypeCode")
+  ) {
+    return [tag]
+  }
+
+  const labels = legacyLabels.filter(
+    (label): label is string => typeof label === "string" && label.trim() !== ""
+  )
+  const id = getString(tag, "id", "ID")
+  const comment = getString(tag, "text")
+  const { tags: _tags, Tags: _legacyTags, text: _text, ...rest } = tag
+
+  return labels.map((label, index) => ({
+    ...rest,
+    ...(id ? { id: index === 0 ? id : `${id}-${index + 1}` } : {}),
+    comment,
+    tag_type_code: label
+  }))
 }
 
 function getDailyRow(

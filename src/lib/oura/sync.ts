@@ -50,7 +50,10 @@ export async function syncOuraRange(
           start_date: startDate,
           end_date: endDate
         }),
-        fetchOuraCollection<OuraTag>(accessToken, "tag", {
+        // The enhanced tag collection matches the shape file imports use
+        // (custom names and tag type codes); the legacy "tag" collection
+        // stores labels differently.
+        fetchOuraCollection<OuraTag>(accessToken, "enhanced_tag", {
           start_date: startDate,
           end_date: endDate
         })
