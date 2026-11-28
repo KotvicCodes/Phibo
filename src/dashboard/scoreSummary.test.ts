@@ -1,0 +1,48 @@
+import { describe, expect, it } from "vitest"
+import type { DailyMetricRow } from "../lib/db/types"
+import { shiftDate } from "./format"
+import { formatScoreWeekDetail, summarizeScoreWeek } from "./scoreSummary"
+
+function day(date: string, sleepScore: number | null) {
+  return { date, sleepScore } as DailyMetricRow
+}
+
+describe("weekly score summary (#22)", () => {
+  it("uses calendar windows rather than the last seven rows", () => {
+    // One tagged day per week: rows a week apart, like a weekly tagger with
+    // untagged days excluded.
+    const metrics = Array.from({ length: 14 }, (_, index) =>
+      day(shiftDate("2026-01-01", index * 7), index < 7 ? 70 : 80)
+    )
+    const summary = summarizeScoreWeek(metrics, "sleepScore", "2026-04-02")
+
+    expect(summary.anchor).toBe("2026-04-02")
+    expect(summary.daysWithValue).toBe(1)
+    expect(summary.value).toBe(80)
+    // Each window holds one weekly row, both from the 80-point half, so the
+    // old 70-vs-80 "10 higher than last week" comparison is gone.
+    expect(summary.trend).toBe(0)
+    expect(formatScoreWeekDetail(summary)).toBe("last 7 days · 1 of 7 scored")
+  })
+
+  it("compares two adjacent 7-day windows", () => {
+    const metrics = Array.from({ length: 14 }, (_, index) =>
+      day(shiftDate("2026-03-01", index), index < 7 ? 70 : 80)
+    )
+    const summary = summarizeScoreWeek(metrics, "sleepScore", "2026-03-14")
+
+    expect(summary.value).toBe(80)
+    expect(summary.trend).toBe(10)
+    expect(formatScoreWeekDetail(summary)).toBe("last 7 days")
+  })
+
+  it("labels an old import by its end date instead of as the current week", () => {
+    const metrics = Array.from({ length: 7 }, (_, index) =>
+      day(shiftDate("2025-06-24", index), 75)
+    )
+    const summary = summarizeScoreWeek(metrics, "sleepScore", "2026-11-28")
+
+    expect(summary.isCurrent).toBe(false)
+    expect(formatScoreWeekDetail(summary)).toBe("7 days to Jun 30")
+  })
+})

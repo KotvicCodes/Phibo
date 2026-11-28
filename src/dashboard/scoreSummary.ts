@@ -1,0 +1,79 @@
+import type { DailyMetricRow } from "../lib/db/types"
+import { average, formatDate, formatInputDate, shiftDate } from "./format"
+
+export type SummaryScoreKey = keyof Pick<
+  DailyMetricRow,
+  "activityScore" | "readinessScore" | "sleepScore"
+>
+
+const windowDays = 7
+
+export interface ScoreWeekSummary {
+  // Last day of the current window: the latest day with data.
+  anchor: string | null
+  // Days in the current window that have this score.
+  daysWithValue: number
+  // True when the window reaches today, so "last 7 days" is accurate.
+  isCurrent: boolean
+  value: number | null
+  // Change against the 7 calendar days before the window, or null when
+  // either window has no scores.
+  trend: number | null
+}
+
+// Summarizes a score over calendar windows, not row counts: the current
+// window is the 7 calendar days ending on the latest day with data, and the
+// trend compares it with the 7 calendar days before. Missing days (or days
+// left out of the analysis) shrink a window's sample instead of stretching
+// it across older weeks.
+export function summarizeScoreWeek(
+  metrics: DailyMetricRow[],
+  key: SummaryScoreKey,
+  today = formatInputDate(new Date())
+): ScoreWeekSummary {
+  const anchor = metrics.reduce<string | null>(
+    (latest, day) => (latest === null || day.date > latest ? day.date : latest),
+    null
+  )
+
+  if (anchor === null) {
+    return { anchor, daysWithValue: 0, isCurrent: false, value: null, trend: null }
+  }
+
+  const currentStart = shiftDate(anchor, -(windowDays - 1))
+  const previousStart = shiftDate(anchor, -(windowDays * 2 - 1))
+  const valuesBetween = (start: string, end: string) =>
+    metrics
+      .filter((day) => day.date >= start && day.date <= end)
+      .map((day) => day[key])
+      .filter((value): value is number => value != null)
+  const currentValues = valuesBetween(currentStart, anchor)
+  const previousValues = valuesBetween(previousStart, shiftDate(currentStart, -1))
+  const value = average(currentValues)
+  const previous = average(previousValues)
+
+  return {
+    anchor,
+    daysWithValue: currentValues.length,
+    isCurrent: anchor >= shiftDate(today, -(windowDays - 1)),
+    value,
+    trend:
+      value === null || previous === null
+        ? null
+        : Math.round((value - previous) * 10) / 10
+  }
+}
+
+export function formatScoreWeekDetail(summary: ScoreWeekSummary) {
+  if (summary.anchor === null || summary.daysWithValue === 0) {
+    return "0-100 scale"
+  }
+
+  const window = summary.isCurrent
+    ? "last 7 days"
+    : `7 days to ${formatDate(summary.anchor)}`
+
+  return summary.daysWithValue < windowDays
+    ? `${window} · ${summary.daysWithValue} of 7 scored`
+    : window
+}
