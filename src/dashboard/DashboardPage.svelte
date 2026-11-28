@@ -303,27 +303,30 @@
     syncMessage = "Checking Oura key..."
 
     try {
-      await validateOuraToken(token)
+      // The key check runs inside the sync's import run, so deleting local
+      // data while it is pending cancels the whole connect-and-sync.
+      await syncWithToken(token, async () => {
+        await validateOuraToken(token)
 
-      const now = new Date().toISOString()
-      const authToken: AuthTokenRow = {
-        id: "oura",
-        accessToken: token,
-        expiresAt: null,
-        lastSyncedAt: null,
-        lastValidatedAt: now,
-        scopes: ["daily", "tag"],
-        source: "user_token",
-        tokenType: "bearer",
-        updatedAt: now
-      }
+        const now = new Date().toISOString()
+        const authToken: AuthTokenRow = {
+          id: "oura",
+          accessToken: token,
+          expiresAt: null,
+          lastSyncedAt: null,
+          lastValidatedAt: now,
+          scopes: ["daily", "tag"],
+          source: "user_token",
+          tokenType: "bearer",
+          updatedAt: now
+        }
 
-      await db.authTokens.put(authToken)
-      savedOuraToken = authToken
-      isEditingToken = false
-      accessToken = ""
-
-      await syncWithToken(token)
+        await db.authTokens.put(authToken)
+        savedOuraToken = authToken
+        isEditingToken = false
+        accessToken = ""
+        syncMessage = "Syncing Oura data..."
+      })
     } catch (error) {
       syncMessage = formatOuraConnectionError(error)
     } finally {
@@ -356,8 +359,13 @@
     }
   }
 
-  async function syncWithToken(token: string) {
-    const result = await syncOuraRange(token, startDate, endDate)
+  async function syncWithToken(
+    token: string,
+    beforeFetch?: () => Promise<void>
+  ) {
+    const result = await syncOuraRange(token, startDate, endDate, {
+      beforeFetch
+    })
     const lastSyncedAt = new Date().toISOString()
 
     await loadLocalOuraData()

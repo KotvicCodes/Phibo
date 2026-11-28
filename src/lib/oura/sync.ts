@@ -12,10 +12,13 @@ import {
   type OuraTag
 } from "./normalizer"
 
+// `beforeFetch` runs after the import run is registered, so slow work the
+// caller needs first (checking a new key) is covered by the wipe guard too.
 export async function syncOuraRange(
   accessToken: string,
   startDate: string,
-  endDate: string
+  endDate: string,
+  options: { beforeFetch?: () => Promise<void> } = {}
 ) {
   const importRunId = crypto.randomUUID()
   const startedAt = new Date().toISOString()
@@ -33,6 +36,8 @@ export async function syncOuraRange(
   })
 
   try {
+    await options.beforeFetch?.()
+
     const [dailySleep, dailyReadiness, dailyActivity, sleepSessions, tags] =
       await Promise.all([
         fetchOuraCollection<OuraDailySummary>(accessToken, "daily_sleep", {

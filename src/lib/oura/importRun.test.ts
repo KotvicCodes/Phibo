@@ -84,6 +84,23 @@ it("drops a sync's pending write when local data is wiped mid-sync", async () =>
   expect(await db.importRuns.count()).toBe(0)
 })
 
+it("covers work done before the sync fetches, such as checking a new key", async () => {
+  const keyCheck = deferred<void>()
+  const fetchMock = vi.fn(async () => Response.json({ data: [] }))
+  vi.stubGlobal("fetch", fetchMock)
+
+  const pendingSync = syncOuraRange("token", "2026-01-01", "2026-01-01", {
+    beforeFetch: () => keyCheck.promise
+  })
+  await vi.waitFor(async () => expect(await db.importRuns.count()).toBe(1))
+
+  await wipeLocalData()
+  keyCheck.resolve()
+
+  await expect(pendingSync).rejects.toBeInstanceOf(ImportRunCancelledError)
+  expect(await db.importRuns.count()).toBe(0)
+})
+
 it("still imports normally when no wipe happens", async () => {
   await importOuraFiles([
     new File([JSON.stringify([{ day: "2026-01-01", score: 80 }])], "dailysleep.json")
