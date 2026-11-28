@@ -188,8 +188,15 @@ export function calculateOptimalDay(
             usedObservedFallback[key] = true
             return observed
           }
-          if (metrics.length === 0) return null
-          return guarded * (1 - daysWithTag.length / metrics.length)
+          // The absence share comes from this score's own observations,
+          // the same population its baseline and model use: rows without
+          // this score (an import of unrelated metrics) must not dilute it.
+          const scoredDays = metrics.filter((day) => day[key] != null).length
+          if (scoredDays === 0) return null
+          const scoredTagDays = daysWithTag.filter(
+            (day) => day[key] != null
+          ).length
+          return guarded * (1 - scoredTagDays / scoredDays)
         }
         if (rawSum !== null) {
           if (opposes(rawSum)) {

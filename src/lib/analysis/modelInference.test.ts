@@ -4,11 +4,13 @@ import type { DailyMetricRow, TagEntryRow } from "../db/types"
 import { calculateTagCorrelations } from "./correlations"
 import { calculateInsightConfidence } from "./insightConfidence"
 import { getAdjustedTagInsights } from "./insightRanking"
+import { calculateOptimalDay } from "./optimal"
 import { createSeededRng } from "./stats"
 import {
   adjustedHeadlineEffect,
   calculateTagEffects,
-  summedEffectConfidence
+  summedEffectConfidence,
+  type TagEffectsModel
 } from "./tagEffects"
 import { isoDate, tagRow } from "./testHelpers"
 
@@ -199,5 +201,65 @@ describe("one badge per quantity (#25)", () => {
     expect(habit.daysWithTag).toBe(9)
     expect(summedEffectConfidence(model, "habit")).not.toBe("high")
     expect(card?.adjustedConfidence).toBe(summedEffectConfidence(model, "habit"))
+  })
+})
+
+describe("Optimal frequency scaling (#8)", () => {
+  it("uses the score's own observations for the absence share", () => {
+    const metrics: DailyMetricRow[] = []
+    const tags: TagEntryRow[] = []
+    for (let index = 0; index < 100; index += 1) {
+      const date = isoDate(index)
+      metrics.push(sleepDay(date, index < 20 ? 90 : 70))
+      if (index < 20) tags.push(tagRow(date, "tea"))
+    }
+    const model: TagEffectsModel = {
+      metric: "sleepScore",
+      effects: new Map([
+        [
+          "tea",
+          {
+            tag: "tea",
+            daysWithTag: 20,
+            sameDayEffect: 10,
+            sameDayConfidence: "high",
+            sameDayStandardError: 1,
+            sameDayIndex: 0,
+            nextDayEffect: null,
+            nextDayConfidence: null,
+            nextDayStandardError: null,
+            nextDayIndex: null,
+            sameDayIdentifiable: true,
+            nextDayIdentifiable: true,
+            confoundedWith: [],
+            steadyStateEffect: 10,
+            steadyStateStandardError: 1,
+            steadyStateConfidence: "high"
+          }
+        ]
+      ]),
+      modeledDays: 100,
+      untaggedDays: 80,
+      lambda: 4,
+      covariance: [[1]]
+    }
+    const contribution = (rows: DailyMetricRow[], rowTags: TagEntryRow[]) =>
+      calculateOptimalDay(rows, rowTags, {
+        target: "sleep",
+        includedTags: ["tea"],
+        adjustedModels: { sleepScore: model }
+      }).contributions.find((row) => row.tag === "tea")?.deltas.sleepScore
+
+    const before = contribution(metrics, tags)
+    const extraRows: DailyMetricRow[] = []
+    const extraTags: TagEntryRow[] = []
+    for (let index = 100; index < 1000; index += 1) {
+      const date = isoDate(index)
+      extraRows.push({ ...sleepDay(date, null), readinessScore: 75 } as DailyMetricRow)
+      if (index < 900) extraTags.push(tagRow(date, "tea"))
+    }
+
+    expect(before).toBe(8)
+    expect(contribution([...metrics, ...extraRows], [...tags, ...extraTags])).toBe(before)
   })
 })
