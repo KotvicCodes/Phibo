@@ -1,7 +1,7 @@
 {
   "name": "phibo",
   "displayName": "Phibo",
-  "version": "0.4.38",
+  "version": "0.4.39",
   "description": "Local-first Oura dashboard for exploring how your daily tags relate to sleep, readiness, and activity.",
   "private": true,
   "scripts": {
@@ -13,21 +13,21 @@
     "audit:css": "node scripts/audit-shared-css.mjs"
   },
   "dependencies": {
-    "dexie": "^4.4.2",
+    "dexie": "^4.4.7",
     "echarts": "^6.1.0",
-    "jszip": "^3.10.1",
-    "papaparse": "^5.5.3",
+    "jszip": "^3.10.2",
+    "papaparse": "^5.7.1",
     "plasmo": "^0.90.5",
     "svelte": "^4.2.20"
   },
   "devDependencies": {
-    "@types/chrome": "^0.1.40",
-    "@types/node": "^24.0.2",
+    "@types/chrome": "^0.3.9",
+    "@types/node": "^24.19.4",
     "@types/papaparse": "^5.5.2",
-    "fake-indexeddb": "^6.2.5",
-    "svelte-preprocess": "^6.0.3",
-    "typescript": "^5.9.3",
-    "vitest": "^4.1.10"
+    "fake-indexeddb": "^6.2.8",
+    "svelte-preprocess": "^6.0.5",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.2"
   },
   "manifest": {
     "permissions": [
