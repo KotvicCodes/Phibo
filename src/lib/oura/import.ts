@@ -115,10 +115,12 @@ export async function importOuraFiles(files: File[]) {
 
       parsedFileSummaries.push(summarizeParsedFile(file.name, rows))
 
-      if (file.kind === "tags") {
-        tags.push(...rows)
-      } else {
-        metricInput[file.kind].push(...rows)
+      // Append row by row: spreading a large file's rows into push() as
+      // arguments overflows the call stack.
+      const target = file.kind === "tags" ? tags : metricInput[file.kind]
+
+      for (const row of rows) {
+        target.push(row)
       }
     }
 
