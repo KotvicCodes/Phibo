@@ -82,6 +82,15 @@ export function blockPermutationTestDelta(
     resamples?: number
     seed?: number
     stopAfterHits?: number
+    // Test seam: receives each resample's two groups and the contrast the
+    // test computed for them, so a test can check the fast path against a
+    // plain recomputation. Building the groups costs O(days), so it only
+    // happens when a callback is given.
+    inspectResample?: (sample: {
+      tagged: number[]
+      untagged: number[]
+      delta: number
+    }) => void
   }
 ): PermutationResult | null {
   const n = Math.min(values.length, tagged.length)
@@ -211,6 +220,15 @@ export function blockPermutationTestDelta(
         ? minorityMean - majorityMean
         : majorityMean - minorityMean
       isHit = Math.abs(shuffledDelta) >= observedMagnitude - tolerance
+
+      if (options?.inspectResample) {
+        const majority = sortedValues.filter((_, rank) => !marked[rank])
+        options.inspectResample({
+          tagged: minorityIsTagged ? [...minorityValues] : majority,
+          untagged: minorityIsTagged ? majority : [...minorityValues],
+          delta: shuffledDelta
+        })
+      }
     }
 
     for (const rank of markedRanks) marked[rank] = 0
@@ -314,9 +332,17 @@ export function estimateBlockLength(
     { length: n },
     (_, index) => values[index] - (tagged[index] ? taggedMean : untaggedMean)
   )
+  // The product is what matters, so two negative autocorrelations (a tag
+  // that alternates against a score that alternates) count as persistence
+  // too. When gaps leave too few nearby score pairs to measure the score's
+  // persistence, it is assumed to be as strong as possible rather than
+  // absent, so missing days can never switch the protection off.
+  const tagPersistence = perDayAutocorrelation(tagSeries) ?? 0
+  const scorePersistence = perDayAutocorrelation(residuals)
   const persistence =
-    Math.max(0, lagOneAutocorrelation(tagSeries)) *
-    Math.max(0, lagOneAutocorrelation(residuals))
+    scorePersistence === null
+      ? Math.abs(tagPersistence)
+      : tagPersistence * scorePersistence
 
   if (persistence < 0.1) return 1
 
@@ -326,10 +352,26 @@ export function estimateBlockLength(
   return Math.max(1, Math.min(Math.ceil(8 * tau), Math.floor(n / 5)))
 }
 
-// Lag-1 autocorrelation over adjacent pairs where both values are finite.
-function lagOneAutocorrelation(series: number[]) {
+// Per-day autocorrelation of a series with gaps: the autocorrelation at
+// the shortest calendar lag (up to a week) that has at least 10 pairs of
+// finite values, converted to one day as for an AR(1) process. A score
+// recorded only every other day is measured at lag 2 instead of looking
+// independent for lack of adjacent pairs. Null when no lag qualifies.
+function perDayAutocorrelation(series: number[]) {
+  for (let lag = 1; lag <= 7; lag += 1) {
+    const result = autocorrelationAtLag(series, lag)
+    if (result === null) continue
+    const magnitude = Math.abs(result) ** (1 / lag)
+    return result < 0 && lag % 2 === 1 ? -magnitude : magnitude
+  }
+  return null
+}
+
+// Autocorrelation at `lag` over pairs where both values are finite, or null
+// with fewer than 10 such pairs.
+function autocorrelationAtLag(series: number[], lag: number) {
   const finite = series.filter((value) => Number.isFinite(value))
-  if (finite.length < 3) return 0
+  if (finite.length < 3) return null
   const mean = finite.reduce((sum, value) => sum + value, 0) / finite.length
   let variance = 0
   for (const value of finite) variance += (value - mean) ** 2
@@ -337,14 +379,14 @@ function lagOneAutocorrelation(series: number[]) {
 
   let covariance = 0
   let pairs = 0
-  for (let index = 1; index < series.length; index += 1) {
-    const previous = series[index - 1]
+  for (let index = lag; index < series.length; index += 1) {
+    const previous = series[index - lag]
     const current = series[index]
     if (!Number.isFinite(previous) || !Number.isFinite(current)) continue
     covariance += (previous - mean) * (current - mean)
     pairs += 1
   }
-  if (pairs === 0) return 0
+  if (pairs < 10) return null
 
   return covariance / pairs / (variance / finite.length)
 }

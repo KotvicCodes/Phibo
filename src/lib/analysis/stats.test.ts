@@ -87,7 +87,11 @@ function gaussian(rng: () => number) {
 
 // The issue #12 experiment: a streaky tag and an AR(1) score that are
 // independent by construction.
-function persistentNullHistory(replicate: number, days = 365) {
+function persistentNullHistory(
+  replicate: number,
+  days = 365,
+  { flip = 0.05, phi = 0.9 } = {}
+) {
   const rngTag = createSeededRng(1000 + replicate)
   const rngOutcome = createSeededRng(9000 + replicate)
   let x = rngTag() < 0.5 ? 1 : 0
@@ -95,8 +99,8 @@ function persistentNullHistory(replicate: number, days = 365) {
   const values: number[] = []
   const tagged: boolean[] = []
   for (let index = -200; index < days; index += 1) {
-    if (rngTag() < 0.05) x = 1 - x
-    y = 0.9 * y + Math.sqrt(1 - 0.81) * gaussian(rngOutcome)
+    if (rngTag() < flip) x = 1 - x
+    y = phi * y + Math.sqrt(1 - phi * phi) * gaussian(rngOutcome)
     if (index >= 0) {
       values.push(70 + 5 * y)
       tagged.push(x === 1)
@@ -196,6 +200,79 @@ describe("blockPermutationTestDelta", () => {
       if (result && result.pValue < 0.05) significant += 1
     }
     expect(significant / replicates).toBeLessThan(0.1)
+  })
+
+  const nullRejectionRate = (
+    history: (replicate: number) => { values: number[]; tagged: boolean[] }
+  ) => {
+    let significant = 0
+    const replicates = 200
+    for (let replicate = 0; replicate < replicates; replicate += 1) {
+      const { values, tagged } = history(replicate)
+      const result = blockPermutationTestDelta(values, tagged, {
+        resamples: 1000,
+        seed: replicate + 1
+      })
+      if (result && result.pValue < 0.05) significant += 1
+    }
+    return significant / replicates
+  }
+
+  it("keeps the protection when scores are only recorded every other day", () => {
+    const everyOtherDay = (replicate: number) => {
+      const history = persistentNullHistory(replicate)
+      return {
+        tagged: history.tagged,
+        values: history.values.map((value, index) =>
+          index % 2 === 0 ? value : Number.NaN
+        )
+      }
+    }
+    const sample = everyOtherDay(0)
+    expect(estimateBlockLength(sample.values, sample.tagged)).toBeGreaterThan(5)
+    expect(nullRejectionRate(everyOtherDay)).toBeLessThan(0.1)
+  })
+
+  it("treats two alternating series as jointly persistent", () => {
+    // A tag that flips almost every day against a score that alternates:
+    // both lag-1 autocorrelations are negative, their product is not.
+    const alternating = (replicate: number) =>
+      persistentNullHistory(replicate, 365, { flip: 0.95, phi: -0.9 })
+    const sample = alternating(0)
+    expect(estimateBlockLength(sample.values, sample.tagged)).toBeGreaterThan(5)
+    expect(nullRejectionRate(alternating)).toBeLessThan(0.1)
+  })
+
+  it("computes every resample's contrast like a plain recomputation would", () => {
+    // Both orientations (tag on a minority and on a majority of days), with
+    // calendar gaps and a final partial block (97 days, blocks of 10).
+    for (const share of [0.3, 0.7]) {
+      const rng = createSeededRng(share * 100)
+      const values: number[] = []
+      const tagged: boolean[] = []
+      for (let day = 0; day < 97; day += 1) {
+        tagged.push(rng() < share)
+        values.push(day % 9 === 4 ? Number.NaN : 60 + Math.floor(rng() * 40))
+      }
+      let checked = 0
+      blockPermutationTestDelta(values, tagged, {
+        blockLength: 10,
+        resamples: 300,
+        stopAfterHits: 1000,
+        inspectResample: ({ tagged: taggedSide, untagged, delta }) => {
+          checked += 1
+          expect(taggedSide.length + untagged.length).toBe(
+            values.filter(Number.isFinite).length
+          )
+          expect(delta).toBeCloseTo(
+            (winsorizedMean(taggedSide) as number) -
+              (winsorizedMean(untagged) as number),
+            9
+          )
+        }
+      })
+      expect(checked).toBe(300)
+    }
   })
 
   it("chooses longer blocks for persistent data and single days otherwise", () => {
