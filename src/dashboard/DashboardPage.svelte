@@ -9,6 +9,7 @@
     type ExploreMetricKey
   } from "../lib/analysis/correlations"
   import { db } from "../lib/db"
+  import { onExternalDataChange } from "../lib/db/changeFeed"
   import type {
     AuthTokenRow,
     DailyMetricRow,
@@ -198,7 +199,41 @@
     }
   }
 
-  onMount(async () => {
+  onMount(() => {
+    // Another dashboard tab (the popup opens a new one each time) can
+    // import, edit tags, or delete everything. Reload when it commits so
+    // this tab never keeps showing or analyzing stale or wiped data.
+    const stopListening = onExternalDataChange(() => {
+      void refreshFromOtherTab()
+    })
+
+    void restoreDashboard()
+
+    return stopListening
+  })
+
+  async function refreshFromOtherTab() {
+    const hadData = dailyMetrics.length > 0 || tagEntries.length > 0
+    const [savedToken] = await Promise.all([
+      db.authTokens.get("oura"),
+      loadLocalOuraData()
+    ])
+
+    savedOuraToken = savedToken ?? null
+    lastDedupeIds = getSavedDedupeIds(deletedTagRows)
+
+    // Crossed-out chips only make sense while their tombstone still exists.
+    const tombstoneIds = new Set(deletedTagRows.map((row) => row.id))
+    sessionDeletedTagRows = sessionDeletedTagRows.filter((row) =>
+      tombstoneIds.has(row.id)
+    )
+
+    if (hadData && dailyMetrics.length === 0 && tagEntries.length === 0) {
+      handleDataDeleted()
+    }
+  }
+
+  async function restoreDashboard() {
     activeView = getSavedActiveView()
     exploreFavoriteMetrics = getSavedMetricList(
       exploreFavoriteMetricsSettingKey
@@ -232,7 +267,7 @@
     } else if (savedToken) {
       syncMessage = "Oura key is connected. Your data stays on this device."
     }
-  })
+  }
 
   function setTagSortMode(mode: TagSortMode) {
     tagSortMode = mode
@@ -562,10 +597,10 @@
 
     tagEntries = savedTags
     deletedTagRows = savedDeletedRows
-
-    if (savedMetrics.length > 0) {
-      dailyMetrics = withDerivedMetricFields(savedMetrics)
-    }
+    // Always replace the metrics, even with an empty list: after a wipe in
+    // another tab, keeping the old rows would show deleted data.
+    dailyMetrics =
+      savedMetrics.length > 0 ? withDerivedMetricFields(savedMetrics) : []
   }
 
 

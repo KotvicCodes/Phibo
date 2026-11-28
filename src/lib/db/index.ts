@@ -1,4 +1,5 @@
 import Dexie, { type Table } from "dexie"
+import { changeBroadcastMiddleware } from "./changeFeed"
 import type {
   AuthTokenRow,
   DailyMetricRow,
@@ -49,6 +50,8 @@ class PhiboDb extends Dexie {
             }
           })
       })
+
+    this.use(changeBroadcastMiddleware)
   }
 }
 
