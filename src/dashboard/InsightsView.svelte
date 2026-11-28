@@ -14,13 +14,10 @@
     type InsightConfidenceModel,
     type InsightPairConfidence
   } from "../lib/analysis/insightConfidence"
-  import type { ConfidenceLevel } from "../lib/analysis/stats"
   import {
-    adjustedHeadlineEffectWithSe,
     calculateTagEffectsMemoized,
     peekTagEffects,
     summedEffectConfidence,
-    type TagEffect,
     type TagEffectsModel
   } from "../lib/analysis/tagEffects"
   import type { DailyMetricRow, TagEntryRow } from "../lib/db/types"
@@ -295,6 +292,21 @@
       ]
     }
     const effect = model.effects.get(item.tag)
+    // A coefficient the data cannot separate from another column is an
+    // arbitrary split, so it is not shown as an effect at all.
+    const inseparable =
+      effect !== undefined &&
+      (!effect.sameDayIdentifiable || !effect.nextDayIdentifiable)
+    if (inseparable) {
+      return [
+        {
+          helper: `can't be separated from ${formatConfounders(effect.confoundedWith)}: they always occur together in your history`,
+          label: "Adjusted",
+          unit: "",
+          value: "n/a"
+        }
+      ]
+    }
     const stats: InsightStat[] = [
       {
         helper:
@@ -324,18 +336,16 @@
         value: "n/a"
       })
     }
-    // When both components clear the trust bar the card ranks on their sum,
-    // and the sum has its own precision: the two coefficients come from
-    // overlapping design columns, so it is neither the weaker component's
-    // confidence nor what adding their errors separately would suggest.
-    const headline = adjustedHeadlineEffectWithSe(model, item.tag)
-    if (headline !== null && usesBothComponents(effect)) {
-      const level = summedEffectConfidence(
-        model,
-        item.tag,
-        item.daysWithTag,
-        model.modeledDays - item.daysWithTag
-      )
+    // With both components the card ranks on their full sum, which has its
+    // own precision (the two columns overlap) and its own family-corrected
+    // badge, the same one the card shows. Both components always count:
+    // dropping a nonsignificant one would change the quantity.
+    if (
+      effect?.sameDayEffect != null &&
+      effect.nextDayEffect != null &&
+      effect.steadyStateEffect !== null
+    ) {
+      const level = summedEffectConfidence(model, item.tag)
       stats.push({
         helper:
           level === null
@@ -343,22 +353,21 @@
             : `same-day plus carry-over, the effect the card ranks on (${confidenceBadgeLabel(level).toLowerCase()} confidence)`,
         label: "Steady state",
         unit: "pts",
-        value: formatDelta(headline.effect)
+        value: formatDelta(effect.steadyStateEffect)
       })
     }
     return stats
   }
 
-  function usesBothComponents(effect: TagEffect | undefined) {
-    const trusted = (level: ConfidenceLevel | null) =>
-      level === "medium" || level === "high"
-
-    return (
-      effect?.sameDayEffect != null &&
-      trusted(effect.sameDayConfidence) &&
-      effect.nextDayEffect != null &&
-      trusted(effect.nextDayConfidence)
+  function formatConfounders(labels: string[]) {
+    const names = labels.map((label) =>
+      label.startsWith("a combination") || label.startsWith("the ") || /days$/.test(label)
+        ? label
+        : formatTagLabel(label)
     )
+    return names.length <= 1
+      ? (names[0] ?? "another tag")
+      : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
   }
 
   function createInsightStats(
@@ -815,7 +824,16 @@
           A tag logged on back-to-back nights makes its same-day and next-day
           effects hard to separate; the model then splits the effect between
           them, so both can look smaller than the observed difference. That
-          is caution, not a bug.
+          is caution, not a bug. A tag that always comes with another tag, or
+          only ever falls on one weekday, cannot be separated at all, so it
+          gets no adjusted effect and the panel says what it is tied to.
+        </p>
+        <p>
+          The <strong>model badge</strong> rates the steady-state effect,
+          same-day plus next-day together, corrected for every tag the model
+          checked. Its errors allow for good and bad spells lasting several
+          days, so a habit that runs in streaks is not mistaken for a strong
+          effect.
         </p>
       </details>
     </div>

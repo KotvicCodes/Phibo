@@ -16,7 +16,7 @@ import {
   type TagEffectsModel
 } from "./tagEffects"
 import { confidenceFromEffectSe, createSeededRng } from "./stats"
-import { isoDate, shiftIso, tagRow } from "./testHelpers"
+import { isoDate, shiftIso, tagRow, withSteadyState } from "./testHelpers"
 
 function metricRow(date: string, sleepScore: number | null): DailyMetricRow {
   return {
@@ -338,7 +338,10 @@ function guardEffect(partial: Partial<TagEffect> & { tag: string }): TagEffect {
     nextDayConfidence: null,
     nextDayStandardError: null,
     nextDayIndex: null,
-    ...partial
+    sameDayIdentifiable: true,
+    nextDayIdentifiable: true,
+    confoundedWith: [],
+    ...withSteadyState(partial)
   }
 }
 
@@ -354,44 +357,22 @@ function guardModel(effects: TagEffect[]): TagEffectsModel {
 }
 
 describe("adjustedHeadlineEffect", () => {
-  it("sums only medium-plus components", () => {
+  it("uses the full steady-state sum once its own confidence is medium-plus", () => {
     expect(
       adjustedHeadlineEffect(
         guardEffect({
           tag: "a",
           sameDayEffect: 3,
           sameDayConfidence: "high",
-          nextDayEffect: 2,
-          nextDayConfidence: "medium"
-        })
-      )
-    ).toBe(5)
-    // A low-confidence next-day component must not swing the headline.
-    expect(
-      adjustedHeadlineEffect(
-        guardEffect({
-          tag: "a",
-          sameDayEffect: 3,
-          sameDayConfidence: "medium",
-          nextDayEffect: 4,
-          nextDayConfidence: "low"
-        })
-      )
-    ).toBe(3)
-    expect(
-      adjustedHeadlineEffect(
-        guardEffect({
-          tag: "a",
-          sameDayEffect: 3,
-          sameDayConfidence: "low",
           nextDayEffect: -2,
-          nextDayConfidence: "medium"
+          nextDayConfidence: "low",
+          steadyStateConfidence: "medium"
         })
       )
-    ).toBe(-2)
+    ).toBe(1)
   })
 
-  it("returns null when no component is trustworthy or present", () => {
+  it("returns null when the steady state is not trustworthy or present", () => {
     expect(adjustedHeadlineEffect(null)).toBeNull()
     expect(adjustedHeadlineEffect(undefined)).toBeNull()
     expect(
@@ -399,9 +380,10 @@ describe("adjustedHeadlineEffect", () => {
         guardEffect({
           tag: "a",
           sameDayEffect: 3,
-          sameDayConfidence: "low",
+          sameDayConfidence: "high",
           nextDayEffect: 4,
-          nextDayConfidence: "low"
+          nextDayConfidence: "high",
+          steadyStateConfidence: "low"
         })
       )
     ).toBeNull()
@@ -444,14 +426,26 @@ describe("weakestTagSupport", () => {
     guardEffect({ tag: "middling", daysWithTag: 25 })
   ])
 
-  it("reports the thinnest selected tag's tagged and untagged counts", () => {
+  it("reports the smallest tagged and the smallest comparison count separately (#16)", () => {
     expect(weakestTagSupport(model, ["plentiful", "thin", "middling"])).toEqual(
-      { taggedCount: 8, untaggedCount: 192 }
+      { taggedCount: 8, untaggedCount: 160 }
     )
-    // Order does not matter: the minimum tagged count wins either way.
     expect(weakestTagSupport(model, ["middling", "plentiful"])).toEqual({
       taggedCount: 25,
-      untaggedCount: 175
+      untaggedCount: 160
+    })
+  })
+
+  it("keeps a common tag's thin comparison side as the binding limit (#16)", () => {
+    const rareAndCommon = {
+      ...guardModel([
+        guardEffect({ tag: "rare", daysWithTag: 20 }),
+        guardEffect({ tag: "common", daysWithTag: 190 })
+      ])
+    }
+    expect(weakestTagSupport(rareAndCommon, ["rare", "common"])).toEqual({
+      taggedCount: 20,
+      untaggedCount: 10
     })
   })
 
@@ -475,76 +469,13 @@ describe("weakestTagSupport", () => {
 })
 
 describe("summedEffectConfidence", () => {
-  // The shared rule Insights and Optimal both rate the guarded headline by:
-  // the summed effect over medium-plus components, priced by the covariance-
-  // aware standard error of that sum, then gated on the tagged/untagged
-  // counts the caller passes.
-  function modelWith(effect: TagEffect, covariance: number[][]): TagEffectsModel {
-    return { ...guardModel([effect]), covariance }
-  }
-
-  it("rates a strong ratio high once the counts clear the gate", () => {
-    const model = modelWith(
-      guardEffect({
-        tag: "a",
-        sameDayEffect: 6,
-        sameDayConfidence: "high",
-        sameDayIndex: 0
-      }),
-      [[4]] // SE 2, ratio 6/2 = 3 > 2
-    )
-    expect(summedEffectConfidence(model, "a", 15, 100)).toBe("high")
-    // Thin tagged sample caps it regardless of the ratio.
-    expect(summedEffectConfidence(model, "a", 3, 100)).toBe("low")
-  })
-
-  it("prices the sum with the off-diagonal covariance, not variances alone", () => {
-    const model = modelWith(
-      guardEffect({
-        tag: "a",
-        sameDayEffect: 3,
-        sameDayConfidence: "medium",
-        sameDayIndex: 0,
-        nextDayEffect: 3,
-        nextDayConfidence: "medium",
-        nextDayIndex: 1
-      }),
-      [
-        [4, 1],
-        [1, 4]
-      ] // var(sum) = 4+1+1+4 = 10, SE sqrt(10), ratio 6/3.16 = 1.9 -> medium
-    )
-    expect(summedEffectConfidence(model, "a", 20, 100)).toBe("medium")
-    // Treating the two as independent (var 8, ratio 2.12) would read high,
-    // so a medium here proves the positive covariance is in the price.
-    const ratio =
-      6 /
-      Math.sqrt(4 + 4) // independent-variance ratio
-    expect(ratio).toBeGreaterThan(2)
-  })
-
-  it("returns null when no component qualifies or the SE is unavailable", () => {
-    const untrusted = modelWith(
-      guardEffect({
-        tag: "a",
-        sameDayEffect: 6,
-        sameDayConfidence: "low",
-        sameDayIndex: 0
-      }),
-      [[4]]
-    )
-    expect(summedEffectConfidence(untrusted, "a", 20, 100)).toBeNull()
-    // Medium component but the model exported no covariance to price it.
-    const noCov = guardModel([
-      guardEffect({
-        tag: "a",
-        sameDayEffect: 6,
-        sameDayConfidence: "medium",
-        sameDayIndex: 0
-      })
+  it("returns the model's steady-state confidence for the tag", () => {
+    const model = guardModel([
+      guardEffect({ tag: "a", sameDayEffect: 6, steadyStateConfidence: "high" })
     ])
-    expect(summedEffectConfidence(noCov, "a", 20, 100)).toBeNull()
-    expect(summedEffectConfidence(null, "a", 20, 100)).toBeNull()
+    expect(summedEffectConfidence(model, "a")).toBe("high")
+    expect(summedEffectConfidence(model, "missing")).toBeNull()
+    expect(summedEffectConfidence(null, "a")).toBeNull()
   })
 })
 
@@ -615,33 +546,25 @@ describe("standard errors for summed effects", () => {
     expect(combined.standardError! / independent).toBeLessThan(1.15)
   })
 
-  it("prices an identical-twin pair above the independent-errors guess", () => {
+  it("refuses individual confidence for an identical-twin pair (#11)", () => {
     // Two tags always logged on the same nights are one column as far as the
-    // fit is concerned: it splits the effect evenly and noise moves both
-    // halves together, so their errors add rather than cancel. Treating the
-    // pair as independent would understate how loose the sum really is,
-    // which is the case a diagonal-only fit gets backwards.
+    // data goes: +8 for one and 0 for the other fits exactly as well as an
+    // even split, so neither individual effect is evidence.
     const { metrics, tags } = build({
       days: 300,
       tagEvery: { twinA: 4, twinB: 4 },
       sameDayBoost: { twinA: -4, twinB: -4 }
     })
     const model = calculateTagEffects(metrics, tags, "sleepScore")!
-    const first = model.effects.get("twinA")!
-    const second = model.effects.get("twinB")!
-    const combined = combinedGuardedSameDayEffectWithSe(model, [
-      "twinA",
-      "twinB"
-    ])!
-    const independent = Math.hypot(
-      first.sameDayStandardError!,
-      second.sameDayStandardError!
-    )
-
-    expect(combined.standardError!).toBeGreaterThan(independent)
-    expect(
-      model.covariance![first.sameDayIndex!][second.sameDayIndex!]
-    ).toBeGreaterThan(0)
+    for (const tag of ["twinA", "twinB"]) {
+      const effect = model.effects.get(tag)!
+      expect(effect.sameDayIdentifiable).toBe(false)
+      expect(effect.sameDayConfidence).toBe("low")
+      expect(effect.steadyStateEffect).toBeNull()
+      expect(adjustedHeadlineEffect(effect)).toBeNull()
+    }
+    expect(model.effects.get("twinA")!.confoundedWith).toContain("twinB")
+    expect(combinedGuardedSameDayEffectWithSe(model, ["twinA"])).toBeNull()
   })
 
   it("prices the steady-state sum of a tag's own two coefficients", () => {
@@ -743,7 +666,11 @@ describe("coefficient confidence multiplicity", () => {
   it("still trusts one clearly real effect standing among noise", () => {
     const { metrics, tags } = buildNoiseTags(24, 12)
     const realDates = new Set<string>()
-    for (let i = 0; i < 300; i += 4) realDates.add(isoDate(i))
+    // Random days: a fixed cadence would line up exactly with the cadenced
+    // noise tags, their next-day columns, or a weekday, and such a column
+    // is rightly unidentifiable.
+    const pick = createSeededRng(77)
+    for (let i = 0; i < 300; i += 1) if (pick() < 0.25) realDates.add(isoDate(i))
     for (const date of realDates) tags.push(tagRow(date, "alcohol"))
     const shifted = metrics.map((day) =>
       realDates.has(day.date)

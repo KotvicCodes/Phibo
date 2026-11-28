@@ -245,19 +245,11 @@ export function calculateOptimalDay(
       const confidences = mapCategories((key) => {
         if (!adjustedCategories.has(key)) return null
         if (usedObservedFallback[key]) return "low"
-        // Same rule as Insights: rate the guarded headline by the covariance-
-        // aware standard error of the summed effect, gated on the tag's own
-        // model sample. Both views now describe one model's confidence one
-        // way instead of Optimal taking the weakest component confidence.
+        // The same steady-state confidence Insights shows: one quantity,
+        // one badge, family corrected and gated on the model's own sample.
         const model = adjustedModels[key]
         if (model == null) return null
-        const modeledTagDays = model.effects.get(tag)?.daysWithTag ?? 0
-        return summedEffectConfidence(
-          model,
-          tag,
-          modeledTagDays,
-          model.modeledDays - modeledTagDays
-        )
+        return summedEffectConfidence(model, tag)
       })
 
       const rawTargetContribution = targetCategories.reduce(

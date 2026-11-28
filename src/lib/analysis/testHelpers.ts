@@ -1,4 +1,5 @@
 import type { TagEntryRow } from "../db/types"
+import type { ConfidenceLevel } from "./stats"
 
 // Shared builders for the analysis test suites. Only test files import
 // this module, so it never reaches the shipped bundle.
@@ -27,5 +28,44 @@ export function tagRow(date: string, tag: string): TagEntryRow {
     comment: null,
     sourceUpdatedAt: null,
     syncedAt: "2026-01-01T00:00:00Z"
+  }
+}
+
+// Fills the steady-state fields a mocked TagEffect leaves out: the sum of
+// its components, with the weakest component confidence standing in for
+// the family-corrected steady-state confidence. Explicit values win.
+export function withSteadyState<
+  T extends {
+    sameDayEffect?: number | null
+    nextDayEffect?: number | null
+    sameDayConfidence?: ConfidenceLevel | null
+    nextDayConfidence?: ConfidenceLevel | null
+    steadyStateEffect?: number | null
+    steadyStateStandardError?: number | null
+    steadyStateConfidence?: ConfidenceLevel | null
+  }
+>(partial: T) {
+  const components = [
+    [partial.sameDayEffect, partial.sameDayConfidence],
+    [partial.nextDayEffect, partial.nextDayConfidence]
+  ].filter(([effect]) => effect != null) as Array<[number, ConfidenceLevel | null]>
+  const rank = { low: 0, medium: 1, high: 2 } as const
+  const weakest = components.reduce<ConfidenceLevel | null>(
+    (current, [, level]) =>
+      level === null
+        ? current
+        : current === null || rank[level] < rank[current]
+          ? level
+          : current,
+    null
+  )
+  return {
+    steadyStateEffect:
+      components.length === 0
+        ? null
+        : components.reduce((sum, [effect]) => sum + effect, 0),
+    steadyStateStandardError: null,
+    steadyStateConfidence: components.length === 0 ? null : weakest,
+    ...partial
   }
 }

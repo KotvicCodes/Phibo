@@ -21,7 +21,7 @@ import {
   type TagEffect,
   type TagEffectsModel
 } from "./tagEffects"
-import { isoDate, tagRow } from "./testHelpers"
+import { isoDate, tagRow, withSteadyState } from "./testHelpers"
 
 function mockEffect(partial: Partial<TagEffect> & { tag: string }): TagEffect {
   return {
@@ -34,7 +34,10 @@ function mockEffect(partial: Partial<TagEffect> & { tag: string }): TagEffect {
     nextDayConfidence: null,
     nextDayStandardError: null,
     nextDayIndex: null,
-    ...partial
+    sameDayIdentifiable: true,
+    nextDayIdentifiable: true,
+    confoundedWith: [],
+    ...withSteadyState(partial)
   }
 }
 
@@ -162,7 +165,7 @@ describe("getAdjustedTagInsights", () => {
     )
   })
 
-  it("excludes low-confidence components from the headline", () => {
+  it("ranks on the full steady-state contrast, not only significant components (#14)", () => {
     const { metrics, tags } = buildConfounded()
     const correlations = calculateTagCorrelations(metrics, tags)
     const model = mockModel([
@@ -171,7 +174,8 @@ describe("getAdjustedTagInsights", () => {
         sameDayEffect: 2,
         sameDayConfidence: "high",
         nextDayEffect: 4,
-        nextDayConfidence: "low"
+        nextDayConfidence: "low",
+        steadyStateConfidence: "high"
       })
     ])
     const adjusted = getAdjustedTagInsights(
@@ -182,8 +186,9 @@ describe("getAdjustedTagInsights", () => {
     const alcohol = adjusted.rewarding.find(
       (insight) => insight.tag === "alcohol"
     )
-    // Headline is the guarded 2, not 6; the low next-day does not count.
-    expect(alcohol?.delta).toBe(2)
+    // The whole contrast counts: dropping the low next-day part would change
+    // the quantity, not just its precision.
+    expect(alcohol?.delta).toBe(6)
     expect(alcohol?.evidence).toBe("adjusted")
   })
 
@@ -470,14 +475,16 @@ describe("getAdjustedTagInsights model confidence", () => {
     ).toBe(true)
   })
 
-  it("shows no model badge when the fit exported no covariance", () => {
+  it("shows no model badge when the fit could not price the steady state", () => {
     const { metrics, tags } = buildConfounded()
     const correlations = calculateTagCorrelations(metrics, tags)
     const model = mockModel([
       mockEffect({
         tag: "alcohol",
         sameDayEffect: -6,
-        sameDayConfidence: "high"
+        sameDayConfidence: "high",
+        steadyStateEffect: -6,
+        steadyStateConfidence: null
       })
     ])
     const adjusted = getAdjustedTagInsights(
@@ -489,7 +496,8 @@ describe("getAdjustedTagInsights model confidence", () => {
       (insight) => insight.tag === "alcohol"
     )
 
-    expect(alcohol?.evidence).toBe("adjusted")
+    // Without a priced steady state the model cannot speak at all, so the
+    // card is not model-sourced and carries no model badge.
     expect(alcohol?.adjustedConfidence).toBeUndefined()
   })
 })

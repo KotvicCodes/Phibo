@@ -5,7 +5,6 @@ import { fitRidge, selectRidgeLambda } from "./regression"
 import { groupTagsByName } from "./shared"
 import {
   benjaminiHochberg,
-  confidenceFromEffectSe,
   confidenceFromPValue,
   normalPValueFromZ,
   type ConfidenceLevel
@@ -30,6 +29,23 @@ export interface TagEffect {
   nextDayConfidence: ConfidenceLevel | null
   nextDayStandardError: number | null
   nextDayIndex: number | null
+  // False when the design cannot separate the column from others (a tag
+  // always logged with another tag, or only on one weekday): the
+  // coefficient is then an arbitrary split chosen by the penalty, so it
+  // gets no confidence and no standalone predictions use it.
+  sameDayIdentifiable: boolean
+  nextDayIdentifiable: boolean
+  // Columns the tag cannot be told apart from, for the explanation shown in
+  // place of its effect ("another tag", "Mondays", ...). Empty when none.
+  confoundedWith: string[]
+  // The repeated-routine contrast: same-day plus next-day effect (whichever
+  // columns the tag earned), its covariance-aware standard error, and a
+  // confidence that is Benjamini-Hochberg corrected across every tag's
+  // steady-state contrast in this model and gated on the model's own day
+  // counts. Null when the tag has no identifiable columns.
+  steadyStateEffect: number | null
+  steadyStateStandardError: number | null
+  steadyStateConfidence: ConfidenceLevel | null
 }
 
 export interface TagEffectsModel {
@@ -44,6 +60,11 @@ export interface TagEffectsModel {
 }
 
 const MIN_MODELED_DAYS = 60
+// Variance inflation above this (R^2 >= 0.95 against the other columns)
+// means the data cannot tell the column apart from the rest of the design.
+const MAX_IDENTIFIABLE_VIF = 20
+// Pairwise correlation that names a specific column as the confounder.
+const CONFOUNDER_CORRELATION = 0.9
 // Days a tag must be ABSENT for, inside the sample, before its coefficient
 // has anything to contrast against.
 const MIN_COMPARISON_DAYS = 8
@@ -183,8 +204,28 @@ export function calculateTagEffects(
   }
 
   const lambda = selectRidgeLambda(rows, outcomes)
-  const fit = fitRidge(rows, outcomes, { lambda })
+  // Serial-correlation-robust errors over calendar lags: persistent scores
+  // and streaky tags otherwise pass for many independent observations.
+  const fit = fitRidge(rows, outcomes, {
+    lambda,
+    neweyWestLags: "auto",
+    rowDays: sampleDays.map((day) => dayNumber(day.date))
+  })
   if (fit === null) return null
+
+  const tagColumnCount = sameDayTags.length + lagTags.length
+  const columnLabels = [
+    ...sameDayTags.map((column) => column.tag),
+    ...lagTags.map((column) => `${column.tag} (the day before)`),
+    ...["Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"],
+    "the season",
+    "the season",
+    "the long-term trend"
+  ]
+  const identifiable = (index: number) =>
+    (fit.varianceInflation?.[index] ?? 0) < MAX_IDENTIFIABLE_VIF
+  const confoundersOf = (index: number) =>
+    identifiable(index) ? [] : strongCorrelates(rows, index, columnLabels)
 
   const effects = new Map<string, TagEffect>()
   const effectFor = (tag: string): TagEffect => {
@@ -200,7 +241,13 @@ export function calculateTagEffects(
       nextDayEffect: null,
       nextDayConfidence: null,
       nextDayStandardError: null,
-      nextDayIndex: null
+      nextDayIndex: null,
+      sameDayIdentifiable: true,
+      nextDayIdentifiable: true,
+      confoundedWith: [],
+      steadyStateEffect: null,
+      steadyStateStandardError: null,
+      steadyStateConfidence: null
     }
     effects.set(tag, created)
     return created
@@ -215,12 +262,13 @@ export function calculateTagEffects(
   // metric, so a cross-metric family would couple them. The observed side
   // spans tags and metrics together, which makes this the narrower of the
   // two corrections.
-  const tagColumnCount = sameDayTags.length + lagTags.length
+  // Unidentifiable columns are left out of the family: their p-values
+  // would describe an arbitrary split, not evidence.
   const coefficientPValues: Array<number | null> = []
   for (let index = 0; index < tagColumnCount; index += 1) {
     const standardError = fit.standardErrors[index]
     coefficientPValues.push(
-      standardError > 0
+      standardError > 0 && identifiable(index)
         ? normalPValueFromZ(fit.coefficients[index] / standardError)
         : null
     )
@@ -233,6 +281,8 @@ export function calculateTagEffects(
     effect.sameDayEffect = fit.coefficients[index]
     effect.sameDayStandardError = fit.standardErrors[index]
     effect.sameDayIndex = index
+    effect.sameDayIdentifiable = identifiable(index)
+    effect.confoundedWith.push(...confoundersOf(index))
     effect.sameDayConfidence = confidenceFromPValue(
       coefficientQValues[index],
       column.count,
@@ -255,10 +305,48 @@ export function calculateTagEffects(
     // deliberate: the lag coefficient is estimated from the treated next-day
     // observations, so lagCount is its actual support. The tag-day count would
     // overstate it whenever a tag day has no valid following day in the sample.
+    effect.nextDayIdentifiable = identifiable(index)
+    effect.confoundedWith.push(...confoundersOf(index))
     effect.nextDayConfidence = confidenceFromPValue(
       coefficientQValues[index],
       column.count,
       modeledDays - column.count
+    )
+  })
+
+  // The steady-state contrast is the quantity the cards rank, Optimal sums,
+  // and the detail panel calls Steady state, so it is assessed as a whole:
+  // both components with their covariance, never a subset picked by their
+  // individual significance (a nonsignificant opposing component is not
+  // evidence that it is zero). Each tag's contrast is one test in a family
+  // across all tags, corrected with Benjamini-Hochberg, because the cards
+  // are the winners of a search over that family.
+  const steadyStates = Array.from(effects.values()).map((effect) => {
+    const indices = [effect.sameDayIndex, effect.nextDayIndex].filter(
+      (index): index is number => index !== null
+    )
+    const usable =
+      indices.length > 0 && indices.every((index) => identifiable(index))
+    const sum = indices.reduce((total, index) => total + fit.coefficients[index], 0)
+    const standardError = usable ? sumStandardError(fit.covariance, indices) : null
+    const pValue =
+      standardError !== null && standardError > 0
+        ? normalPValueFromZ(sum / standardError)
+        : null
+    return { effect, usable, sum, standardError, pValue }
+  })
+  const steadyStateQValues = benjaminiHochberg(
+    steadyStates.map((state) => state.pValue)
+  )
+  steadyStates.forEach((state, index) => {
+    if (!state.usable) return
+    state.effect.steadyStateEffect = state.sum
+    state.effect.steadyStateStandardError = state.standardError
+    // Gated on the model's own sample, the same counts every view uses.
+    state.effect.steadyStateConfidence = confidenceFromPValue(
+      steadyStateQValues[index],
+      state.effect.daysWithTag,
+      modeledDays - state.effect.daysWithTag
     )
   })
 
@@ -301,61 +389,46 @@ function meetsMediumConfidence(level: ConfidenceLevel | null) {
 }
 
 // The steady-state effect a headline (ranking, optimal contribution) may
-// use: only components the model is at least medium-confident about count,
-// so a noisy lag coefficient cannot swing a verdict. Null when neither
-// component qualifies, which callers treat as "the model cannot speak".
-// Confidence here measures precision, not truth: a confounded coefficient
-// can be tightly estimated, so callers must still guard the sign against
-// the observed effect.
+// use: the full same-day plus next-day contrast, only when its own
+// family-corrected confidence is at least medium. Null otherwise, which
+// callers treat as "the model cannot speak". Confidence here measures
+// precision, not truth: a confounded coefficient can be tightly estimated,
+// so callers must still guard the sign against the observed effect.
 export function adjustedHeadlineEffect(
   effect: TagEffect | null | undefined
 ): number | null {
-  return guardedComponents(effect)?.sum ?? null
+  return effect != null && meetsMediumConfidence(effect.steadyStateConfidence)
+    ? effect.steadyStateEffect
+    : null
 }
 
-// The same guarded steady-state effect with a standard error for the SUM,
-// which needs the covariance between the two coefficients and therefore the
-// whole model, not just the tag's own row. A tag logged on consecutive days
-// puts correlated columns in the design, so adding the two variances alone
-// would misstate the precision in either direction.
+// The same headline effect with its covariance-aware standard error.
 export function adjustedHeadlineEffectWithSe(
   model: TagEffectsModel | null,
   tag: string
 ): { effect: number; standardError: number | null } | null {
   if (model === null) return null
-  const parts = guardedComponents(model.effects.get(tag))
-  if (parts === null) return null
-  return {
-    effect: parts.sum,
-    standardError: sumStandardError(model.covariance, parts.indices)
-  }
+  const effect = model.effects.get(tag)
+  const headline = adjustedHeadlineEffect(effect)
+  if (headline === null || effect == null) return null
+  return { effect: headline, standardError: effect.steadyStateStandardError }
 }
 
-// The one confidence rule for a tag's guarded headline effect, shared by
-// Insights and Optimal so both views rate the same model the same way: the
-// summed effect over its medium-plus components, priced by the covariance-
-// aware standard error of that sum. Each view passes the tagged/untagged
-// counts it already tracks. Null when nothing qualifies or the SE is
-// unavailable, matching the headline value's own null.
+// The one confidence for a tag's steady-state effect, shared by the
+// Insights cards, the detail panel, and Optimal, so one quantity always
+// gets one badge: the family-corrected confidence gated on the model's own
+// day counts. Null when the model has no identifiable steady state.
 export function summedEffectConfidence(
   model: TagEffectsModel | null,
-  tag: string,
-  taggedCount: number,
-  untaggedCount: number
+  tag: string
 ): ConfidenceLevel | null {
-  const headline = adjustedHeadlineEffectWithSe(model, tag)
-  if (headline === null || headline.standardError === null) return null
-  return confidenceFromEffectSe(
-    headline.effect,
-    headline.standardError,
-    taggedCount,
-    untaggedCount
-  )
+  return model?.effects.get(tag)?.steadyStateConfidence ?? null
 }
 
 // Guarded variant of the combined same-day prediction for a tag selection:
 // every selected tag must carry a medium+ same-day coefficient, otherwise
 // the sum would predict a different combination than the one selected.
+// Unidentifiable coefficients are always low, so they never qualify.
 export function combinedGuardedSameDayEffect(
   model: TagEffectsModel | null,
   tags: string[]
@@ -374,6 +447,7 @@ export function combinedGuardedSameDayEffectWithSe(
     const effect = model.effects.get(tag)
     if (
       effect?.sameDayEffect == null ||
+      !effect.sameDayIdentifiable ||
       !meetsMediumConfidence(effect.sameDayConfidence)
     ) {
       return null
@@ -387,53 +461,58 @@ export function combinedGuardedSameDayEffectWithSe(
   }
 }
 
-// Weakest-link support for a tag selection: the tagged/untagged counts of
-// the selected tag the model saw the fewest days of. The combined effect's
-// standard error is built from each tag's own model sample, so its count
-// gate should reflect the same samples, not the co-occurrence intersection.
-// The thinnest tag is the binding constraint. Null when the model is absent
-// or any selected tag never earned a modeled row.
+// Support for a tag selection under the per-tag count policy: the smallest
+// tagged count AND the smallest comparison count across the selected tags,
+// each from that tag's own model sample. Both sides gate a badge, so one
+// tag's thin comparison side must not be hidden behind another tag's
+// thin tagged side. Null when the model is absent or any selected tag never
+// earned a modeled row.
 export function weakestTagSupport(
   model: TagEffectsModel | null,
   tags: string[]
 ): { taggedCount: number; untaggedCount: number } | null {
   if (model === null || tags.length === 0) return null
-  let weakest: number | null = null
+  let taggedCount = Number.POSITIVE_INFINITY
+  let untaggedCount = Number.POSITIVE_INFINITY
   for (const tag of tags) {
     const effect = model.effects.get(tag)
     if (effect == null || effect.daysWithTag <= 0) return null
-    if (weakest === null || effect.daysWithTag < weakest) {
-      weakest = effect.daysWithTag
-    }
+    taggedCount = Math.min(taggedCount, effect.daysWithTag)
+    untaggedCount = Math.min(untaggedCount, model.modeledDays - effect.daysWithTag)
   }
-  if (weakest === null) return null
-  return {
-    taggedCount: weakest,
-    untaggedCount: model.modeledDays - weakest
-  }
+  return { taggedCount, untaggedCount }
 }
 
-// The components that clear the medium-plus bar, with their design columns
-// so a caller can price the sum. Null when nothing qualifies.
-function guardedComponents(effect: TagEffect | null | undefined) {
-  if (effect == null) return null
-  let sum = 0
-  const indices: Array<number | null> = []
-  if (
-    effect.sameDayEffect !== null &&
-    meetsMediumConfidence(effect.sameDayConfidence)
-  ) {
-    sum += effect.sameDayEffect
-    indices.push(effect.sameDayIndex)
+// Labels of the design columns most correlated with column `index`, used to
+// explain an unidentifiable coefficient. When no single column stands out,
+// the overlap comes from a combination of them.
+function strongCorrelates(rows: number[][], index: number, labels: string[]) {
+  const n = rows.length
+  const columnStats = (column: number) => {
+    let mean = 0
+    for (let i = 0; i < n; i += 1) mean += rows[i][column]
+    mean /= n
+    let variance = 0
+    for (let i = 0; i < n; i += 1) variance += (rows[i][column] - mean) ** 2
+    return { mean, variance }
   }
-  if (
-    effect.nextDayEffect !== null &&
-    meetsMediumConfidence(effect.nextDayConfidence)
-  ) {
-    sum += effect.nextDayEffect
-    indices.push(effect.nextDayIndex)
+  const target = columnStats(index)
+  if (target.variance === 0) return []
+  const names = new Set<string>()
+  for (let other = 0; other < labels.length; other += 1) {
+    if (other === index) continue
+    const stats = columnStats(other)
+    if (stats.variance === 0) continue
+    let covariance = 0
+    for (let i = 0; i < n; i += 1) {
+      covariance += (rows[i][index] - target.mean) * (rows[i][other] - stats.mean)
+    }
+    const correlation = covariance / Math.sqrt(target.variance * stats.variance)
+    if (Math.abs(correlation) >= CONFOUNDER_CORRELATION) names.add(labels[other])
   }
-  return indices.length === 0 ? null : { sum, indices }
+  return names.size > 0
+    ? Array.from(names)
+    : ["a combination of other tags and the weekday, season, and trend"]
 }
 
 // Var(sum of coefficients) is the sum of every entry of their covariance

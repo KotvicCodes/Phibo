@@ -1,0 +1,203 @@
+import { describe, expect, it } from "vitest"
+
+import type { DailyMetricRow, TagEntryRow } from "../db/types"
+import { calculateTagCorrelations } from "./correlations"
+import { calculateInsightConfidence } from "./insightConfidence"
+import { getAdjustedTagInsights } from "./insightRanking"
+import { createSeededRng } from "./stats"
+import {
+  adjustedHeadlineEffect,
+  calculateTagEffects,
+  summedEffectConfidence
+} from "./tagEffects"
+import { isoDate, tagRow } from "./testHelpers"
+
+// Reproductions from the model-inference issues, with synthetic data only.
+
+function gaussian(rng: () => number) {
+  return (
+    Math.sqrt(-2 * Math.log(Math.max(1e-12, rng()))) *
+    Math.cos(2 * Math.PI * rng())
+  )
+}
+
+function sleepDay(date: string, sleepScore: number | null): DailyMetricRow {
+  return { date, sleepScore, readinessScore: null, activityScore: null } as DailyMetricRow
+}
+
+describe("unidentifiable contrasts (#11)", () => {
+  it("gives no confidence to a tag that only ever falls on Mondays", () => {
+    const rng = createSeededRng(42)
+    const metrics: DailyMetricRow[] = []
+    const tags: TagEntryRow[] = []
+    for (let index = 0; index < 365; index += 1) {
+      const date = isoDate(index)
+      const monday = new Date(`${date}T12:00:00`).getDay() === 1
+      metrics.push(sleepDay(date, 70 + (monday ? 10 : 0) + (rng() - 0.5) * 2))
+      if (monday) tags.push(tagRow(date, "gym"))
+    }
+
+    const gym = calculateTagEffects(metrics, tags, "sleepScore")!.effects.get("gym")!
+
+    expect(gym.sameDayIdentifiable).toBe(false)
+    expect(gym.sameDayConfidence).toBe("low")
+    expect(gym.confoundedWith).toContain("Mondays")
+    expect(adjustedHeadlineEffect(gym)).toBeNull()
+  })
+
+  it("does not credit either of two always-paired tags individually", () => {
+    const rng = createSeededRng(51)
+    const metrics: DailyMetricRow[] = []
+    const tags: TagEntryRow[] = []
+    for (let index = 0; index < 365; index += 1) {
+      const date = isoDate(index)
+      const tagged = index % 4 === 0
+      metrics.push(sleepDay(date, 70 + (tagged ? 10 : 0) + (rng() - 0.5) * 2))
+      if (tagged) tags.push(tagRow(date, "real"), tagRow(date, "passenger"))
+      tags.push(tagRow(date, "anchor"))
+    }
+
+    const model = calculateTagEffects(metrics, tags, "sleepScore")!
+
+    for (const tag of ["real", "passenger"]) {
+      const effect = model.effects.get(tag)!
+      expect(effect.sameDayIdentifiable).toBe(false)
+      expect(effect.sameDayConfidence).toBe("low")
+      expect(effect.steadyStateConfidence).toBeNull()
+    }
+    expect(model.effects.get("real")!.confoundedWith).toContain("passenger")
+  })
+})
+
+describe("serially correlated errors (#12)", () => {
+  it("keeps persistent null histories near the rate of independent ones", () => {
+    // The issue's experiment: an AR(0.9) score and a streaky tag that are
+    // independent by construction. Independent-error covariance gave about a
+    // third of these fits a High coefficient.
+    const highFits = (phi: number) => {
+      let high = 0
+      for (let replicate = 0; replicate < 150; replicate += 1) {
+        const rngTag = createSeededRng(1000 + replicate)
+        const rngOutcome = createSeededRng(9000 + replicate)
+        let x = rngTag() < 0.5 ? 1 : 0
+        let y = gaussian(rngOutcome)
+        const metrics: DailyMetricRow[] = []
+        const tags: TagEntryRow[] = []
+        for (let index = -200; index < 365; index += 1) {
+          if (rngTag() < 0.05) x = 1 - x
+          y = phi * y + Math.sqrt(1 - phi * phi) * gaussian(rngOutcome)
+          if (index < 0) continue
+          const date = isoDate(index)
+          metrics.push(sleepDay(date, 70 + 5 * y))
+          tags.push(tagRow(date, "anchor"))
+          if (x === 1) tags.push(tagRow(date, "habit"))
+        }
+        const habit = calculateTagEffects(metrics, tags, "sleepScore")?.effects.get(
+          "habit"
+        )
+        if (habit?.sameDayConfidence === "high" || habit?.nextDayConfidence === "high") {
+          high += 1
+        }
+      }
+      return high / 150
+    }
+
+    expect(highFits(0.9)).toBeLessThan(0.15)
+  })
+})
+
+describe("steady-state contrast (#14) and its multiplicity (#15)", () => {
+  it("tests the full same-day plus next-day contrast instead of dropping a component", () => {
+    // True repeated-routine effect: +5 today, -5 tomorrow, so zero.
+    const rng = createSeededRng(139)
+    const metrics: DailyMetricRow[] = []
+    const tags: TagEntryRow[] = []
+    let x = 0
+    let previous = 0
+    for (let index = 0; index < 180; index += 1) {
+      if (rng() < 0.06) x = 1 - x
+      const date = isoDate(index)
+      metrics.push(sleepDay(date, 70 + 5 * x - 5 * previous + gaussian(rng) * 5))
+      tags.push(tagRow(date, "anchor"))
+      if (x === 1) tags.push(tagRow(date, "habit"))
+      previous = x
+    }
+
+    const model = calculateTagEffects(metrics, tags, "sleepScore")!
+    const habit = model.effects.get("habit")!
+
+    expect(habit.steadyStateEffect).toBeCloseTo(
+      (habit.sameDayEffect ?? 0) + (habit.nextDayEffect ?? 0),
+      10
+    )
+    expect(habit.steadyStateConfidence).not.toBe("high")
+    const headline = adjustedHeadlineEffect(habit)
+    expect(headline === null || headline === habit.steadyStateEffect).toBe(true)
+  })
+
+  it("does not promote a noise tag to a High model card", () => {
+    const rng = createSeededRng(1)
+    const metrics: DailyMetricRow[] = []
+    const tags: TagEntryRow[] = []
+    for (let index = 0; index < 300; index += 1) {
+      const date = isoDate(index)
+      metrics.push(sleepDay(date, 70 + gaussian(rng) * 7))
+      tags.push(tagRow(date, "anchor"))
+      for (let tag = 0; tag < 24; tag += 1) {
+        if (rng() < 0.2) tags.push(tagRow(date, `noise${tag}`))
+      }
+    }
+
+    const model = calculateTagEffects(metrics, tags, "sleepScore")!
+    const cards = getAdjustedTagInsights(
+      { sleepScore: model, readinessScore: null },
+      calculateTagCorrelations(metrics, tags),
+      calculateInsightConfidence(metrics, tags)
+    )
+
+    for (const effect of model.effects.values()) {
+      expect(effect.steadyStateConfidence).not.toBe("high")
+    }
+    for (const card of [...cards.rewarding, ...cards.concerning]) {
+      expect(card.adjustedConfidence).not.toBe("high")
+    }
+  })
+})
+
+describe("one badge per quantity (#25)", () => {
+  it("rates the card and the detail Steady state row from the model's own counts", () => {
+    const rng = createSeededRng(7)
+    const metrics: DailyMetricRow[] = []
+    const tags: TagEntryRow[] = []
+    const habitDays = new Set<number>()
+    for (let index = 3; index < 200; index += 16) habitDays.add(index)
+    let nulled = 0
+    for (let index = 0; index < 200; index += 1) {
+      const date = isoDate(index)
+      const habit = habitDays.has(index)
+      let score: number | null =
+        70 + (habit ? 12 : 0) + (habitDays.has(index - 1) ? 12 : 0) + (rng() - 0.5) * 2
+      if (habit && nulled < 4) {
+        score = null
+        nulled += 1
+      }
+      metrics.push({ ...sleepDay(date, score), readinessScore: 70 } as DailyMetricRow)
+      tags.push(tagRow(date, "anchor"))
+      if (habit) tags.push(tagRow(date, "habit"))
+    }
+
+    const model = calculateTagEffects(metrics, tags, "sleepScore")!
+    const habit = model.effects.get("habit")!
+    const cards = getAdjustedTagInsights(
+      { sleepScore: model, readinessScore: null },
+      calculateTagCorrelations(metrics, tags),
+      calculateInsightConfidence(metrics, tags)
+    )
+    const card = cards.rewarding.find((insight) => insight.tag === "habit")
+
+    // The model saw 9 of the 13 habit days; 9 tagged days cannot reach High.
+    expect(habit.daysWithTag).toBe(9)
+    expect(summedEffectConfidence(model, "habit")).not.toBe("high")
+    expect(card?.adjustedConfidence).toBe(summedEffectConfidence(model, "habit"))
+  })
+})

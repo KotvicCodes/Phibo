@@ -8,9 +8,10 @@ import {
 } from "./correlations"
 import type { InsightConfidenceModel } from "./insightConfidence"
 import { roundToOne } from "./shared"
-import { confidenceFromEffectSe, type ConfidenceLevel } from "./stats"
+import type { ConfidenceLevel } from "./stats"
 import {
   adjustedHeadlineEffectWithSe,
+  summedEffectConfidence,
   type TagEffectsModel
 } from "./tagEffects"
 
@@ -140,29 +141,14 @@ export function getAdjustedTagInsights(
         } else {
           value = guarded
           evidence = "adjusted"
-          // The summed effect is priced on its own z-score, outside the
-          // Benjamini-Hochberg family that corrects the individual
-          // coefficients. It is one pre-specified quantity per card, not a
-          // winner picked out of many, the same reason Explore's primary
-          // scores sit outside its exploratory FDR family.
-          //
-          // No standard error means no badge at all: a fabricated "low"
-          // would read as a claim about precision the fit never made.
-          //
-          // The counts come from the model's own sample, never from the
-          // correlations: those are computed over the analysis sample,
-          // which by default drops untagged days, so subtracting one from
-          // the model's day count would mix two different histories.
-          const standardError = guardedWithSe?.standardError ?? null
-          adjustedConfidence =
-            standardError === null
-              ? undefined
-              : confidenceFromEffectSe(
-                  guarded,
-                  standardError,
-                  effect?.daysWithTag ?? 0,
-                  model.modeledDays - (effect?.daysWithTag ?? 0)
-                )
+          // The steady-state confidence is Benjamini-Hochberg corrected
+          // across every tag's steady-state contrast in the model, because
+          // the cards are the winners of a search over exactly that family;
+          // an unadjusted z-score would undo the correction. It is gated on
+          // the model's own sample, never on the correlations' counts
+          // (which by default drop untagged days), so the card and the
+          // detail panel always show the same badge.
+          adjustedConfidence = summedEffectConfidence(model, correlation.tag) ?? undefined
         }
       } else if (rawSum !== null) {
         // All components are low confidence. The model still estimated
@@ -251,9 +237,6 @@ export function getDiscoveryImpact(
       observedDelta !== null
     const model = models[metric]
     const guarded = adjustedHeadlineEffectWithSe(model, correlation.tag)
-    // From the model's own sample, not the correlation's: the two count
-    // different histories, since the analysis sample drops untagged days.
-    const modeledTagDays = model?.effects.get(correlation.tag)?.daysWithTag ?? 0
 
     let candidate: DiscoveryImpact | null = null
     if (
@@ -263,15 +246,8 @@ export function getDiscoveryImpact(
       candidate = {
         metric,
         delta: roundToOne(guarded.effect),
-        confidence:
-          guarded.standardError === null || model === null
-            ? null
-            : confidenceFromEffectSe(
-                guarded.effect,
-                guarded.standardError,
-                modeledTagDays,
-                model.modeledDays - modeledTagDays
-              ),
+        // The same family-corrected steady-state badge the cards show.
+        confidence: summedEffectConfidence(model, correlation.tag),
         evidence: "adjusted"
       }
     } else if (observedDelta !== null) {
