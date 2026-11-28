@@ -1,4 +1,5 @@
 import { db } from "../db"
+import { getDayNoteStates } from "./store"
 import type { DeletedTagIdRow, TagEntryRow } from "../db/types"
 
 interface PhiboTagBackup {
@@ -215,9 +216,52 @@ export async function restoreTagBackup(
     added = entriesToAdd.length
 
     if (entriesToAdd.length > 0) {
-      await db.tagEntries.bulkPut(entriesToAdd)
+      // A day keeps one note. Entries joining a day that still has active
+      // entries take that day's current note (and its edit marker), so an
+      // older backup cannot bring back a note the user since changed or
+      // cleared. Days without active entries keep the backup's values.
+      const activeDates = new Set(
+        (
+          await db.tagEntries
+            .where("date")
+            .anyOf(Array.from(new Set(entriesToAdd.map((entry) => entry.date))))
+            .toArray()
+        ).map((entry) => entry.date)
+      )
+      const dayStates = await getDayNoteStates(
+        entriesToAdd
+          .map((entry) => entry.date)
+          .filter((date) => activeDates.has(date))
+      )
+
+      await db.tagEntries.bulkPut(
+        entriesToAdd.map((entry) => {
+          const state = activeDates.has(entry.date)
+            ? dayStates.get(entry.date)
+            : undefined
+
+          return state ? withDayNote(entry, state) : entry
+        })
+      )
     }
   })
 
   return { added, skipped, deleted }
+}
+
+function withDayNote(
+  entry: TagEntryRow,
+  state: { note: string | null; edited: boolean }
+): TagEntryRow {
+  const { localEdits: previousEdits, ...rest } = entry
+  const { comment: _comment, ...otherEdits } = previousEdits ?? {}
+  const localEdits = state.edited
+    ? { ...otherEdits, comment: true as const }
+    : otherEdits
+
+  return {
+    ...rest,
+    comment: state.note,
+    ...(Object.keys(localEdits).length > 0 ? { localEdits } : {})
+  }
 }

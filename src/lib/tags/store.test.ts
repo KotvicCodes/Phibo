@@ -471,3 +471,62 @@ describe("day note edits stay local across restores and new rows", () => {
     expect((await db.tagEntries.get("new"))?.comment).toBe("other note")
   })
 })
+
+describe("day notes against backups and fully deleted days", () => {
+  it("gives a restored backup entry the day's current note and edit marker", async () => {
+    await importOuraFiles([
+      enhancedTagCsv([
+        { id: "a", day: "2026-01-05", code: "tag_generic_alcohol", comment: "old note" },
+        { id: "b", day: "2026-01-05", code: "tag_generic_caffeine", comment: "old note" }
+      ])
+    ])
+    const olderBackup = buildTagBackup(
+      await db.tagEntries.toArray(),
+      await db.deletedTagIds.toArray()
+    )
+    await db.tagEntries.delete("b")
+    await updateDayComment("2026-01-05", null)
+
+    await restoreTagBackup(olderBackup)
+
+    expect(await db.tagEntries.get("b")).toMatchObject({
+      comment: null,
+      localEdits: { comment: true }
+    })
+  })
+
+  it("keeps the backup's note for a day with no current entries", async () => {
+    await importOuraFiles([
+      enhancedTagCsv([
+        { id: "a", day: "2026-01-05", code: "tag_generic_alcohol", comment: "backup note" }
+      ])
+    ])
+    const backup = buildTagBackup(await db.tagEntries.toArray(), [])
+    await db.tagEntries.clear()
+
+    await restoreTagBackup(backup)
+
+    expect((await db.tagEntries.get("a"))?.comment).toBe("backup note")
+  })
+
+  it("remembers a cleared note after the day's last tag is deleted", async () => {
+    await importOuraFiles([
+      enhancedTagCsv([
+        { id: "a", day: "2026-01-05", code: "tag_generic_alcohol", comment: "source note" }
+      ])
+    ])
+    await updateDayComment("2026-01-05", null)
+    await deleteTagEntries(["a"])
+
+    await importOuraFiles([
+      enhancedTagCsv([
+        { id: "new", day: "2026-01-05", code: "tag_generic_caffeine", comment: "source note" }
+      ])
+    ])
+
+    expect(await db.tagEntries.get("new")).toMatchObject({
+      comment: null,
+      localEdits: { comment: true }
+    })
+  })
+})

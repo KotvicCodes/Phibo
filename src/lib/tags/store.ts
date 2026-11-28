@@ -78,25 +78,68 @@ export async function writeIncomingTagEntries(entries: TagEntryRow[]) {
 async function getEditedDayNotes(dates: string[]) {
   const notes = new Map<string, string | null>()
 
-  if (dates.length === 0) {
-    return notes
-  }
-
-  const dayEntries = await db.tagEntries
-    .where("date")
-    .anyOf(Array.from(new Set(dates)))
-    .toArray()
-
-  for (const entry of dayEntries) {
-    if (entry.localEdits?.comment && !notes.has(entry.date)) {
-      notes.set(
-        entry.date,
-        getDayNote(dayEntries.filter((other) => other.date === entry.date))
-      )
+  for (const [date, state] of await getDayNoteStates(dates)) {
+    if (state.edited) {
+      notes.set(date, state.note)
     }
   }
 
   return notes
+}
+
+// The current note of each given day and whether the user edited it. Active
+// entries are authoritative; a day whose entries were all deleted falls back
+// to its tombstone snapshots, which note edits also update, so a cleared or
+// edited note survives deleting the day's last tag. Days with neither are
+// absent from the map. Must run inside a transaction covering tagEntries
+// and deletedTagIds when called from one.
+export async function getDayNoteStates(dates: string[]) {
+  const states = new Map<string, { note: string | null; edited: boolean }>()
+  const wanted = new Set(dates)
+
+  if (wanted.size === 0) {
+    return states
+  }
+
+  const dayEntries = await db.tagEntries
+    .where("date")
+    .anyOf(Array.from(wanted))
+    .toArray()
+
+  for (const date of wanted) {
+    const entries = dayEntries.filter((entry) => entry.date === date)
+
+    if (entries.length > 0) {
+      states.set(date, {
+        note: getDayNote(entries),
+        edited: entries.some((entry) => entry.localEdits?.comment)
+      })
+    }
+  }
+
+  const missing = Array.from(wanted).filter((date) => !states.has(date))
+
+  if (missing.length > 0) {
+    const missingSet = new Set(missing)
+    const snapshots = (await db.deletedTagIds.toArray())
+      .map((row) => row.entry)
+      .filter(
+        (entry): entry is TagEntryRow =>
+          entry !== undefined &&
+          missingSet.has(entry.date) &&
+          entry.localEdits?.comment === true
+      )
+
+    for (const date of missing) {
+      const edited = snapshots.filter((entry) => entry.date === date)
+
+      if (edited.length > 0) {
+        states.set(date, { note: getDayNote(edited), edited: true })
+      }
+    }
+  }
+
+  return states
 }
 
 export function resolveUserTagLabel(input: string, existingTags: string[]) {
