@@ -1,4 +1,5 @@
 import { db } from "../db"
+import { isCalendarDate } from "../oura/normalizer"
 import type { DeletedTagIdRow, TagEntryRow } from "../db/types"
 
 interface PhiboTagBackup {
@@ -20,7 +21,6 @@ interface TagRestoreResult {
 // labels, comments, or dates.
 export class TagBackupError extends Error {}
 
-const datePattern = /^\d{4}-\d{2}-\d{2}$/
 
 export function buildTagBackup(
   tagEntries: TagEntryRow[],
@@ -104,7 +104,7 @@ function parseTagEntryRow(row: unknown): TagEntryRow | null {
     typeof record.id !== "string" ||
     record.id.length === 0 ||
     typeof record.date !== "string" ||
-    !datePattern.test(record.date) ||
+    !isCalendarDate(record.date) ||
     typeof record.tag !== "string" ||
     record.tag.trim().length === 0
   ) {

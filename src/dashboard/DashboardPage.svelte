@@ -16,7 +16,11 @@
     TagEntryRow
   } from "../lib/db/types"
   import { OuraApiError, validateOuraToken } from "../lib/oura/client"
-  import { importOuraFiles, OuraImportError } from "../lib/oura/import"
+  import {
+    getSafeImportErrorMessage,
+    importOuraFiles
+  } from "../lib/oura/import"
+  import { isCalendarDate } from "../lib/oura/normalizer"
   import { syncOuraRange } from "../lib/oura/sync"
   import { daysAgo, formatInputDate, shiftDate } from "./format"
   import { exploreMetricCategories } from "./exploreCharts"
@@ -206,13 +210,13 @@
       ])
 
     savedOuraToken = savedToken ?? null
-    tagEntries = savedTags
+    tagEntries = withValidDates(savedTags)
     deletedTagRows = savedDeletedRows
     lastDedupeIds = getSavedDedupeIds(savedDeletedRows)
     dedupeUndoRestored = true
 
     if (savedMetrics.length > 0) {
-      dailyMetrics = withDerivedMetricFields(savedMetrics)
+      dailyMetrics = withDerivedMetricFields(withValidDates(savedMetrics))
       importMessage = `Loaded ${savedMetrics.length} saved Oura days from local storage.`
       syncMessage = `Loaded ${savedMetrics.length} saved Oura days.`
     } else if (savedToken) {
@@ -254,10 +258,13 @@
       await loadLocalOuraData()
       const skippedParts = [
         result.skippedFiles > 0
-          ? `${result.skippedFiles} unreadable files`
+          ? `${result.skippedFiles} unreadable ${pluralize(result.skippedFiles, "file")}`
           : null,
         result.unsupportedFiles > 0
-          ? `${result.unsupportedFiles} unrecognized files`
+          ? `${result.unsupportedFiles} unrecognized ${pluralize(result.unsupportedFiles, "file")}`
+          : null,
+        result.invalidDateRows > 0
+          ? `${result.invalidDateRows} ${pluralize(result.invalidDateRows, "row")} with an invalid date`
           : null
       ].filter((part): part is string => part !== null)
       const skippedText =
@@ -271,7 +278,9 @@
           ? `Imported ${result.dailyMetrics.length} days and ${result.tagEntries.length} tags from ${result.filesImported} Oura files.${skippedText}${ignoredText}`
           : `Imported ${result.dailyMetrics.length} days. No tags were found in this export; existing local tags remain available.${skippedText}${ignoredText}`
     } catch (error) {
-      importMessage = formatOuraImportError(error)
+      // Only fixed text and counts are shown; anything else could quote
+      // file names or file content.
+      importMessage = getSafeImportErrorMessage(error)
     } finally {
       isImporting = false
     }
@@ -496,14 +505,8 @@
       : "Sync failed."
   }
 
-  function formatOuraImportError(error: unknown) {
-    if (error instanceof OuraImportError) {
-      return error.message
-    }
-
-    return error instanceof Error
-      ? "Could not import that Oura export. Check the file and try again."
-      : "Import failed."
+  function pluralize(count: number, noun: string) {
+    return count === 1 ? noun : `${noun}s`
   }
 
   function handleDataDeleted() {
@@ -546,12 +549,19 @@
       db.deletedTagIds.toArray()
     ])
 
-    tagEntries = savedTags
+    tagEntries = withValidDates(savedTags)
     deletedTagRows = savedDeletedRows
 
     if (savedMetrics.length > 0) {
-      dailyMetrics = withDerivedMetricFields(savedMetrics)
+      dailyMetrics = withDerivedMetricFields(withValidDates(savedMetrics))
     }
+  }
+
+  // Imports now reject invalid dates, but rows stored by older versions can
+  // still carry one, and a single bad date would break date formatting in
+  // every view. Leave such rows out of the loaded data.
+  function withValidDates<T extends { date: string }>(rows: T[]) {
+    return rows.filter((row) => isCalendarDate(row.date))
   }
 
 

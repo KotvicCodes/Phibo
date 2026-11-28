@@ -1,6 +1,6 @@
 import { db } from "../db"
 import { filterTombstonedTagEntries, getDeletedTagIdSet } from "../tags/store"
-import { fetchOuraCollection } from "./client"
+import { fetchOuraCollection, OuraApiError } from "./client"
 import {
   mapTagEntries,
   mergeDailyMetrics,
@@ -115,7 +115,12 @@ export async function syncOuraRange(
     await db.importRuns.update(importRunId, {
       finishedAt: new Date().toISOString(),
       status: "error",
-      errorMessage: error instanceof Error ? error.message : "Unknown sync error"
+      // Persist only fixed text and the HTTP status: Oura's error detail is
+      // untrusted text, and other exceptions can carry arbitrary content.
+      errorMessage:
+        error instanceof OuraApiError
+          ? `Oura sync failed (HTTP ${error.status}).`
+          : "Oura sync failed."
     })
 
     throw error
