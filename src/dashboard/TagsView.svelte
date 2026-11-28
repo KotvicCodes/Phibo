@@ -343,18 +343,22 @@
     }
 
     const comment = input.value.replace(/\s+/g, " ").trim() || null
+    // The change event fires on blur, often from clicking another day, so
+    // the selection can move while the write is pending. Capture the day
+    // the editor belonged to and use it for both the write and the update.
+    const date = tagsViewDate
 
     try {
-      await updateDayComment(tagsViewDate, comment)
+      await updateDayComment(date, comment)
       tagEntries = tagEntries.map((entry) =>
-        entry.date === tagsViewDate ? { ...entry, comment } : entry
+        entry.date === date ? { ...entry, comment } : entry
       )
       // Deleted snapshots of the day carry the new note too, matching the
       // store, so a later restore keeps it.
-      deletedTagRows = withSnapshotNote(deletedTagRows, tagsViewDate, comment)
+      deletedTagRows = withSnapshotNote(deletedTagRows, date, comment)
       sessionDeletedTagRows = withSnapshotNote(
         sessionDeletedTagRows,
-        tagsViewDate,
+        date,
         comment
       )
       tagsMessage = ""
