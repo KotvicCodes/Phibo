@@ -122,8 +122,23 @@ function parseTagEntryRow(row: unknown): TagEntryRow | null {
     syncedAt:
       typeof record.syncedAt === "string"
         ? record.syncedAt
-        : new Date().toISOString()
+        : new Date().toISOString(),
+    ...parseLocalEdits(record.localEdits)
   }
+}
+
+function parseLocalEdits(value: unknown): Pick<TagEntryRow, "localEdits"> {
+  if (typeof value !== "object" || value === null) {
+    return {}
+  }
+
+  const record = value as Record<string, unknown>
+  const localEdits = {
+    ...(record.tag === true ? { tag: true as const } : {}),
+    ...(record.comment === true ? { comment: true as const } : {})
+  }
+
+  return Object.keys(localEdits).length > 0 ? { localEdits } : {}
 }
 
 function parseDeletedTagIdRow(row: unknown): DeletedTagIdRow | null {

@@ -19,6 +19,44 @@ export function filterTombstonedTagEntries(
   return entries.filter((entry) => !deletedIds.has(entry.id))
 }
 
+// Keeps the user's own edits when a source row arrives again: a renamed
+// label or an edited day note stays, while fields the user never touched
+// take the source's latest values.
+export function mergeIncomingTagEntry(
+  stored: TagEntryRow | undefined,
+  incoming: TagEntryRow
+): TagEntryRow {
+  const localEdits = stored?.localEdits
+
+  if (!stored || !localEdits) {
+    return incoming
+  }
+
+  return {
+    ...incoming,
+    ...(localEdits.tag ? { tag: stored.tag } : {}),
+    ...(localEdits.comment ? { comment: stored.comment } : {}),
+    localEdits
+  }
+}
+
+// Writes imported or synced tag rows. Must run inside a transaction that
+// covers tagEntries and deletedTagIds. Rows the user deleted stay deleted,
+// and rows the user edited keep their local label and note.
+export async function writeIncomingTagEntries(entries: TagEntryRow[]) {
+  const deletedIds = await getDeletedTagIdSet()
+  const liveEntries = filterTombstonedTagEntries(entries, deletedIds)
+  const storedRows = await db.tagEntries.bulkGet(
+    liveEntries.map((entry) => entry.id)
+  )
+
+  await db.tagEntries.bulkPut(
+    liveEntries.map((entry, index) =>
+      mergeIncomingTagEntry(storedRows[index], entry)
+    )
+  )
+}
+
 export function resolveUserTagLabel(input: string, existingTags: string[]) {
   const trimmed = input.replace(/\s+/g, " ").trim()
 
@@ -89,6 +127,7 @@ export async function renameTag(fromLabel: string, toLabel: string) {
     await db.tagEntries.toCollection().modify((entry) => {
       if (entry.tag.toLocaleLowerCase() === fromKey) {
         entry.tag = toLabel
+        entry.localEdits = { ...entry.localEdits, tag: true }
         renamedCount += 1
       }
     })
@@ -96,6 +135,7 @@ export async function renameTag(fromLabel: string, toLabel: string) {
     await db.deletedTagIds.toCollection().modify((row) => {
       if (row.entry && row.entry.tag.toLocaleLowerCase() === fromKey) {
         row.entry.tag = toLabel
+        row.entry.localEdits = { ...row.entry.localEdits, tag: true }
       }
     })
   })
@@ -112,6 +152,7 @@ export async function updateDayComment(date: string, comment: string | null) {
     .equals(date)
     .modify((entry) => {
       entry.comment = comment
+      entry.localEdits = { ...entry.localEdits, comment: true }
     })
 }
 

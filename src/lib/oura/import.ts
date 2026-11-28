@@ -1,7 +1,7 @@
 import JSZip from "jszip"
 import Papa from "papaparse"
 import { db } from "../db"
-import { filterTombstonedTagEntries, getDeletedTagIdSet } from "../tags/store"
+import { writeIncomingTagEntries } from "../tags/store"
 import {
   mapTagEntries,
   mergeDailyMetrics,
@@ -155,13 +155,9 @@ export async function importOuraFiles(files: File[]) {
         }
 
         if (tagEntries.length > 0) {
-          // Skip tags the user deleted in the app so a re-import of the
-          // same export does not resurrect them.
-          const deletedIds = await getDeletedTagIdSet()
-
-          await db.tagEntries.bulkPut(
-            filterTombstonedTagEntries(tagEntries, deletedIds)
-          )
+          // Skips tags the user deleted and keeps local renames and notes,
+          // so a re-import of the same export does not undo app edits.
+          await writeIncomingTagEntries(tagEntries)
         }
 
         await db.importRuns.update(importRunId, {

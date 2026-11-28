@@ -241,3 +241,52 @@ describe("store helpers", () => {
     expect(first[1].id.startsWith(first[0].id)).toBe(true)
   })
 })
+
+describe("local edits survive re-imports (#4)", () => {
+  it("keeps a renamed label and an edited note when the same export is imported again", async () => {
+    await importOuraFiles([
+      enhancedTagCsv([
+        { id: "oura-1", day: "2026-01-01", code: "tag_generic_alcohol", comment: "original note" },
+        { id: "oura-9", day: "2026-01-03", code: "tag_generic_caffeine", comment: "source note" }
+      ])
+    ])
+    await renameTag("alcohol", "wine")
+    await updateDayComment("2026-01-01", "edited note")
+
+    await importOuraFiles([
+      enhancedTagCsv([
+        { id: "oura-1", day: "2026-01-01", code: "tag_generic_alcohol", comment: "original note" },
+        { id: "oura-9", day: "2026-01-03", code: "tag_generic_caffeine", comment: "updated source note" }
+      ])
+    ])
+
+    expect(await db.tagEntries.get("oura-1")).toMatchObject({
+      tag: "wine",
+      comment: "edited note"
+    })
+    // Untouched rows still take the source's latest values.
+    expect(await db.tagEntries.get("oura-9")).toMatchObject({
+      tag: "caffeine",
+      comment: "updated source note"
+    })
+  })
+
+  it("keeps only the edited field local", async () => {
+    await importOuraFiles([
+      enhancedTagCsv([
+        { id: "oura-1", day: "2026-01-01", code: "tag_generic_alcohol", comment: "first" }
+      ])
+    ])
+    await renameTag("alcohol", "wine")
+    await importOuraFiles([
+      enhancedTagCsv([
+        { id: "oura-1", day: "2026-01-01", code: "tag_generic_alcohol", comment: "second" }
+      ])
+    ])
+
+    expect(await db.tagEntries.get("oura-1")).toMatchObject({
+      tag: "wine",
+      comment: "second"
+    })
+  })
+})
