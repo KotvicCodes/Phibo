@@ -19,7 +19,10 @@
   import { importOuraFiles, OuraImportError } from "../lib/oura/import"
   import { syncOuraRange } from "../lib/oura/sync"
   import { daysAgo, formatInputDate, shiftDate } from "./format"
-  import { exploreMetricCategories } from "./exploreCharts"
+  import {
+    exploreMetricCategories,
+    getVisibleExploreMetricKeys
+  } from "./exploreCharts"
   import {
     clearOptimalOverrides,
     renameOptimalOverrideTags
@@ -125,6 +128,17 @@
   // Each click cycles a metric through normal, favorite, and hidden.
   function cycleExploreMetricPreference(key: ExploreMetricKey) {
     if (exploreFavoriteMetrics.includes(key)) {
+      // Explore needs at least one metric for its axes, so the last
+      // visible metric goes back to normal instead of hidden.
+      if (
+        getVisibleExploreMetricKeys(exploreHiddenMetrics, []).length <= 1
+      ) {
+        exploreFavoriteMetrics = exploreFavoriteMetrics.filter(
+          (metricKey) => metricKey !== key
+        )
+        return
+      }
+
       exploreFavoriteMetrics = exploreFavoriteMetrics.filter(
         (metricKey) => metricKey !== key
       )
