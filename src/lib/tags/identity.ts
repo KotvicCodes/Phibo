@@ -57,3 +57,19 @@ export function matchSavedTagLabels(saved: string[], available: string[]) {
 
   return matched
 }
+
+// Applies a rename to a saved list of labels: the old tag (in any case)
+// becomes the new label, and the list never holds the same tag twice.
+export function renameTagInList(labels: string[], fromLabel: string, toLabel: string) {
+  const renamed: string[] = []
+
+  for (const label of labels) {
+    const next = isSameTag(label, fromLabel) ? toLabel : label
+
+    if (!renamed.some((existing) => isSameTag(existing, next))) {
+      renamed.push(next)
+    }
+  }
+
+  return renamed
+}

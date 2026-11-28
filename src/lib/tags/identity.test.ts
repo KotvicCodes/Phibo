@@ -3,7 +3,11 @@ import { getAvailableTags, buildExploreDays } from "../analysis/correlations"
 import { groupTagsByName } from "../analysis/shared"
 import type { DailyMetricRow, TagEntryRow } from "../db/types"
 import { buildAllKnownTags, getEffectiveTagEntries } from "../../dashboard/tagDays"
-import { canonicalizeTagEntries, matchSavedTagLabels } from "./identity"
+import {
+  canonicalizeTagEntries,
+  matchSavedTagLabels,
+  renameTagInList
+} from "./identity"
 
 function tag(id: string, date: string, label: string): TagEntryRow {
   return {
@@ -56,5 +60,18 @@ describe("case-insensitive tag identity (#20)", () => {
     expect(matchSavedTagLabels(["sauna", "SAUNA", "gone"], ["Sauna", "Tea"])).toEqual([
       "Sauna"
     ])
+  })
+})
+
+describe("renames carry into saved selections (#30)", () => {
+  it("renames the old tag in any case instead of dropping it", () => {
+    expect(renameTagInList(["Alcohol", "tea"], "alcohol", "wine")).toEqual([
+      "wine",
+      "tea"
+    ])
+  })
+
+  it("does not list the same tag twice after a rename onto a selected tag", () => {
+    expect(renameTagInList(["alcohol", "Wine"], "alcohol", "wine")).toEqual(["wine"])
   })
 })
