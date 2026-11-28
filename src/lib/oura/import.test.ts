@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto"
 
+import JSZip from "jszip"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { db } from "../db"
 import {
@@ -117,5 +118,26 @@ describe("invalid dates", () => {
 
     expect(error.message).toContain("Skipped 1 row with an invalid date.")
     expect(error.message).not.toContain(marker)
+  })
+})
+
+describe("archive metadata", () => {
+  it("ignores macOS metadata entries instead of reporting them as unreadable", async () => {
+    const zip = new JSZip()
+    zip.file("export/dailysleep.csv", "day;score\n2026-01-01;80\n")
+    zip.file(
+      "__MACOSX/export/._dailysleep.csv",
+      new Uint8Array([0, 5, 22, 7, 0, 2, 0, 0, 77, 97, 99])
+    )
+    zip.file("export/._enhancedtag.json", new Uint8Array([0, 5, 22, 7]))
+    zip.file("export/.DS_Store", new Uint8Array([0, 0, 0, 1]))
+    const bytes = await zip.generateAsync({ type: "arraybuffer" })
+
+    const result = await importOuraFiles([new File([bytes], "export.zip")])
+
+    expect(result.filesImported).toBe(1)
+    expect(result.skippedFiles).toBe(0)
+    expect(result.unsupportedFiles).toBe(0)
+    expect(result.ignoredFiles).toBe(0)
   })
 })

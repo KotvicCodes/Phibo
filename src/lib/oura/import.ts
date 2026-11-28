@@ -287,6 +287,10 @@ async function expandImportFiles(files: File[]) {
         const entries = Object.values(archive.files).filter((entry) => !entry.dir)
 
         for (const entry of entries) {
+          if (isArchiveMetadataEntry(entry.name)) {
+            continue
+          }
+
           const kind = classifyOuraFile(entry.name)
 
           if (!kind) {
@@ -326,6 +330,22 @@ async function expandImportFiles(files: File[]) {
     supported,
     unsupported
   }
+}
+
+// Archive tools add metadata entries that are not export files: macOS
+// Finder writes AppleDouble resource forks (`__MACOSX/` and `._name`) and
+// `.DS_Store`. Skip them before classification so `._dailysleep.csv` is not
+// mistaken for a daily sleep file, and do not count them as skipped files.
+function isArchiveMetadataEntry(name: string) {
+  const segments = name.split(/[\\/]/)
+  const fileName = segments.at(-1) ?? name
+
+  return (
+    segments.some((segment) => segment === "__MACOSX") ||
+    fileName.startsWith("._") ||
+    fileName === ".DS_Store" ||
+    fileName === "Thumbs.db"
+  )
 }
 
 // Oura export files Phibo deliberately does not import: raw time series,
