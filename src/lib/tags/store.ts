@@ -146,14 +146,27 @@ export async function renameTag(fromLabel: string, toLabel: string) {
 // Oura keeps the app's single per-day note on the enhanced tag rows of that
 // day (there is no separate day-note store), so the day note is written to
 // every tag entry of the day, matching what an Oura-native export looks like.
+// Deleted entries of the day get the new note too, so restoring one later
+// (a crossed-out chip or the duplicate cleanup undo) cannot roll the day's
+// note back to what it was at deletion time.
 export async function updateDayComment(date: string, comment: string | null) {
-  await db.tagEntries
-    .where("date")
-    .equals(date)
-    .modify((entry) => {
-      entry.comment = comment
-      entry.localEdits = { ...entry.localEdits, comment: true }
-    })
+  await db.transaction("rw", db.tagEntries, db.deletedTagIds, async () => {
+    await db.tagEntries
+      .where("date")
+      .equals(date)
+      .modify((entry) => {
+        entry.comment = comment
+        entry.localEdits = { ...entry.localEdits, comment: true }
+      })
+    await db.deletedTagIds
+      .filter((row) => row.entry?.date === date)
+      .modify((row) => {
+        if (row.entry) {
+          row.entry.comment = comment
+          row.entry.localEdits = { ...row.entry.localEdits, comment: true }
+        }
+      })
+  })
 }
 
 export async function deleteTagEntries(ids: string[]) {
@@ -191,26 +204,27 @@ export async function deleteTagEntries(ids: string[]) {
   return { deletedIds: ids, tombstones, sessionRows }
 }
 
-// Takes the session rows themselves rather than ids: user-created tags have
-// no tombstone in the database, so the entry to restore only exists on the
-// in-memory row.
+// Takes the session rows (the crossed-out chip's group) rather than ids, so
+// the chip can be cleared even for rows whose tombstone is already gone.
 export async function restoreTagEntries(rows: DeletedTagIdRow[]) {
   const restoredEntries: TagEntryRow[] = []
-  const removedTombstoneIds = rows.map((row) => row.id)
+  const removedTombstoneIds: string[] = []
 
   await db.transaction("rw", db.tagEntries, db.deletedTagIds, async () => {
     for (const row of rows) {
-      await db.deletedTagIds.delete(row.id)
-
       const entry = row.entry
 
       if (!entry) {
+        await db.deletedTagIds.delete(row.id)
+        removedTombstoneIds.push(row.id)
         continue
       }
 
-      // If the same tag is already active on the day, dropping the tombstone
-      // is enough; re-adding would duplicate it. This also collapses a
-      // restored group of identical tags into a single active entry.
+      // If the same tag is already active on the day, re-adding would
+      // duplicate it. This also collapses a restored group of identical tags
+      // into a single active entry. A skipped entry keeps its tombstone, so
+      // the next re-import or sync cannot bring it back and undo the
+      // collapse.
       const dayEntries = await db.tagEntries
         .where("date")
         .equals(entry.date)
@@ -219,14 +233,30 @@ export async function restoreTagEntries(rows: DeletedTagIdRow[]) {
         (dayEntry) => dayEntry.tag.toLowerCase() === entry.tag.toLowerCase()
       )
 
-      if (!hasDuplicate) {
-        await db.tagEntries.put(entry)
-        restoredEntries.push(entry)
+      if (hasDuplicate) {
+        continue
       }
+
+      // The day has one note, shared by its active entries. A snapshot
+      // taken before a later note edit must not bring the old note back.
+      const restoredEntry =
+        dayEntries.length > 0
+          ? { ...entry, comment: getDayNote(dayEntries) }
+          : entry
+
+      await db.deletedTagIds.delete(row.id)
+      await db.tagEntries.put(restoredEntry)
+      removedTombstoneIds.push(row.id)
+      restoredEntries.push(restoredEntry)
     }
   })
 
   return { removedTombstoneIds, restoredEntries }
+}
+
+// The note shown for a day: the first non-empty comment in stored order.
+function getDayNote(dayEntries: TagEntryRow[]) {
+  return dayEntries.find((entry) => entry.comment)?.comment ?? null
 }
 
 // Restores rows exactly as they were, even when the same tag is already

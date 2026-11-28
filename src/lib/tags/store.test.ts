@@ -145,20 +145,24 @@ describe("import and tombstone round trips", () => {
     expect(await db.deletedTagIds.count()).toBe(0)
   })
 
-  it("restore drops the tombstone without duplicating an already-active tag", async () => {
+  it("restore does not duplicate an already-active tag, and keeps the skipped tombstone", async () => {
     await importSampleTags()
     const { sessionRows } = await deleteTagEntries(["oura-1"])
     // The same label returns on the same day as a user tag before restore.
     await addUserTagEntry({ date: "2026-01-01", tag: "Alcohol", comment: null })
-    const { restoredEntries } = await restoreTagEntries(sessionRows)
+    const { restoredEntries, removedTombstoneIds } =
+      await restoreTagEntries(sessionRows)
     expect(restoredEntries).toHaveLength(0)
-    expect(await db.deletedTagIds.count()).toBe(0)
-    expect(
+    expect(removedTombstoneIds).toEqual([])
+    const alcoholOnDay = async () =>
       (await db.tagEntries.toArray()).filter(
         (entry) =>
           entry.date === "2026-01-01" && entry.tag.toLowerCase() === "alcohol"
       )
-    ).toHaveLength(1)
+    expect(await alcoholOnDay()).toHaveLength(1)
+    // The kept tombstone stops a re-import from adding the duplicate back.
+    await importSampleTags()
+    expect(await alcoholOnDay()).toHaveLength(1)
   })
 
   it("restoreTagEntriesExact brings duplicates back verbatim for the cleanup undo", async () => {
@@ -342,5 +346,68 @@ describe("user-created deletions (#6, #10)", () => {
 
     expect(labels).toContain("caffeine")
     expect(labels).not.toContain("sauna")
+  })
+})
+
+describe("restoring a deleted group (#26) and its note (#19)", () => {
+  it("keeps tombstones for group entries the restore collapses away", async () => {
+    const groupFile = () =>
+      enhancedTagCsv([
+        { id: "a", day: "2026-01-05", code: "tag_generic_alcohol" },
+        { id: "b", day: "2026-01-05", code: "tag_generic_alcohol" }
+      ])
+    await importOuraFiles([groupFile()])
+    const { sessionRows } = await deleteTagEntries(["a", "b"])
+    await restoreTagEntries(sessionRows)
+
+    expect((await db.tagEntries.toArray()).map((entry) => entry.id)).toEqual(["a"])
+    expect(await db.deletedTagIds.toCollection().primaryKeys()).toEqual(["b"])
+
+    await importOuraFiles([groupFile()])
+    expect((await db.tagEntries.toArray()).map((entry) => entry.id)).toEqual(["a"])
+  })
+
+  it("does not bring back an old day note when restoring a deleted tag", async () => {
+    await importOuraFiles([
+      enhancedTagCsv([
+        { id: "a", day: "2026-01-05", code: "tag_generic_alcohol", comment: "old note" },
+        { id: "b", day: "2026-01-05", code: "tag_generic_caffeine", comment: "old note" }
+      ])
+    ])
+    const { sessionRows } = await deleteTagEntries(["a"])
+    await updateDayComment("2026-01-05", "new note")
+    await restoreTagEntries(sessionRows)
+
+    const dayNotes = (await db.tagEntries.where("date").equals("2026-01-05").toArray())
+      .map((entry) => entry.comment)
+    expect(dayNotes).toEqual(["new note", "new note"])
+  })
+
+  it("does not bring back a cleared note", async () => {
+    await importOuraFiles([
+      enhancedTagCsv([
+        { id: "a", day: "2026-01-05", code: "tag_generic_alcohol", comment: "old note" },
+        { id: "b", day: "2026-01-05", code: "tag_generic_caffeine", comment: "old note" }
+      ])
+    ])
+    const { sessionRows } = await deleteTagEntries(["a"])
+    await updateDayComment("2026-01-05", null)
+    await restoreTagEntries(sessionRows)
+
+    expect((await db.tagEntries.get("a"))?.comment).toBeNull()
+  })
+
+  it("keeps the cleanup undo from rolling back a note edited after the cleanup", async () => {
+    await importOuraFiles([
+      enhancedTagCsv([
+        { id: "a", day: "2026-01-05", code: "tag_generic_alcohol", comment: "old note" },
+        { id: "b", day: "2026-01-05", code: "tag_generic_alcohol", comment: "old note" }
+      ])
+    ])
+    await deleteTagEntries(["b"])
+    await updateDayComment("2026-01-05", "new note")
+    await restoreTagEntriesExact(["b"])
+
+    expect((await db.tagEntries.get("b"))?.comment).toBe("new note")
   })
 })

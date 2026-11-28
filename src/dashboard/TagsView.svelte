@@ -300,12 +300,15 @@
     try {
       const result = await restoreTagEntries(group.rows)
       const removedTombstoneIds = new Set(result.removedTombstoneIds)
+      const groupRowIds = new Set(group.rows.map((row) => row.id))
 
+      // Entries the restore collapsed away keep their tombstones, but the
+      // whole crossed-out chip goes away.
       deletedTagRows = deletedTagRows.filter(
         (row) => !removedTombstoneIds.has(row.id)
       )
       sessionDeletedTagRows = sessionDeletedTagRows.filter(
-        (row) => !removedTombstoneIds.has(row.id)
+        (row) => !groupRowIds.has(row.id)
       )
 
       if (result.restoredEntries.length > 0) {
@@ -318,6 +321,18 @@
     } catch {
       tagsMessage = "Could not restore that tag. Try again."
     }
+  }
+
+  function withSnapshotNote(
+    rows: DeletedTagIdRow[],
+    date: string,
+    comment: string | null
+  ) {
+    return rows.map((row) =>
+      row.entry?.date === date
+        ? { ...row, entry: { ...row.entry, comment } }
+        : row
+    )
   }
 
   async function saveDayComment(event: Event) {
@@ -333,6 +348,14 @@
       await updateDayComment(tagsViewDate, comment)
       tagEntries = tagEntries.map((entry) =>
         entry.date === tagsViewDate ? { ...entry, comment } : entry
+      )
+      // Deleted snapshots of the day carry the new note too, matching the
+      // store, so a later restore keeps it.
+      deletedTagRows = withSnapshotNote(deletedTagRows, tagsViewDate, comment)
+      sessionDeletedTagRows = withSnapshotNote(
+        sessionDeletedTagRows,
+        tagsViewDate,
+        comment
       )
       tagsMessage = ""
     } catch {
