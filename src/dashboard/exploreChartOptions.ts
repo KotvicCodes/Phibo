@@ -198,38 +198,56 @@ function linearFit(points: Array<readonly [number, number]>) {
 }
 
 // Centered rolling mean over a calendar window, gap-aware: days with too
-// little surrounding data yield null so the trend breaks instead of
-// bridging holes in the dataset.
+// little surrounding data yield null, and the series is computed per
+// segment between the raw line's gap breaks with a null separator at each
+// break, so the trend never averages across or bridges a long hole in the
+// data, even when both sides have plenty of values.
 function rollingAverageSeries(
   usable: ExploreDay[],
   metric: ExploreMetricDefinition,
+  breakBefore: Set<number>,
   windowDays = 30,
   minWindowValues = 3
 ) {
   const halfWindow = windowDays / 2
-  const epochs = usable.map((day) => dateMs(day.date) / dayMs)
+  const times = usable.map((day) => dateMs(day.date))
+  const epochs = times.map((time) => time / dayMs)
   const values = usable.map((day) => day.metric[metric.key] as number)
-  let start = 0
-  let end = 0
+  const data: Array<{ value: [number, number | null] }> = []
+  const segmentStarts = [0, ...Array.from(breakBefore).sort((a, b) => a - b)]
 
-  return usable.map((day, index) => {
-    while (epochs[start] < epochs[index] - halfWindow) {
-      start += 1
+  segmentStarts.forEach((segmentStart, segmentIndex) => {
+    const segmentEnd = segmentStarts[segmentIndex + 1] ?? usable.length
+    let start = segmentStart
+    let end = segmentStart
+
+    if (segmentIndex > 0) {
+      data.push({
+        value: [(times[segmentStart] + times[segmentStart - 1]) / 2, null]
+      })
     }
 
-    while (end < usable.length && epochs[end] <= epochs[index] + halfWindow) {
-      end += 1
+    for (let index = segmentStart; index < segmentEnd; index += 1) {
+      while (epochs[start] < epochs[index] - halfWindow) {
+        start += 1
+      }
+
+      while (end < segmentEnd && epochs[end] <= epochs[index] + halfWindow) {
+        end += 1
+      }
+
+      const windowValues = values.slice(start, end)
+      const average =
+        windowValues.length >= minWindowValues
+          ? windowValues.reduce((total, value) => total + value, 0) /
+            windowValues.length
+          : null
+
+      data.push({ value: [times[index], average] })
     }
-
-    const windowValues = values.slice(start, end)
-    const average =
-      windowValues.length >= minWindowValues
-        ? windowValues.reduce((total, value) => total + value, 0) /
-          windowValues.length
-        : null
-
-    return { value: [dateMs(day.date), average] }
   })
+
+  return data
 }
 
 // Break the line where the calendar gap between points is unusually large:
@@ -245,8 +263,10 @@ function timelineSeriesData(days: ExploreDay[], metric: ExploreMetricDefinition)
   const joinThreshold = Math.max(3, medianGap * 2)
 
   const data: TimelineDatum[] = []
+  const breakBefore = new Set<number>()
   usable.forEach((day, index) => {
     if (index > 0 && gaps[index - 1] > joinThreshold) {
+      breakBefore.add(index)
       data.push({
         name: "",
         value: [(dateMs(day.date) + dateMs(usable[index - 1].date)) / 2, null]
@@ -259,7 +279,7 @@ function timelineSeriesData(days: ExploreDay[], metric: ExploreMetricDefinition)
     })
   })
 
-  return { data, usable }
+  return { breakBefore, data, usable }
 }
 
 export function buildTimelineOption(
@@ -267,7 +287,7 @@ export function buildTimelineOption(
   metric: ExploreMetricDefinition,
   selectedDate: string
 ): EChartsCoreOption {
-  const { data, usable } = timelineSeriesData(days, metric)
+  const { breakBefore, data, usable } = timelineSeriesData(days, metric)
   const bounds = niceAxisBounds(metricValues(days, metric), metric)
   const dayByDate = new Map(usable.map((day) => [day.date, day]))
   const matchedData = usable
@@ -343,7 +363,7 @@ export function buildTimelineOption(
       {
         type: "line",
         name: "30-day average",
-        data: rollingAverageSeries(usable, metric),
+        data: rollingAverageSeries(usable, metric, breakBefore),
         connectNulls: false,
         showSymbol: false,
         silent: true,
