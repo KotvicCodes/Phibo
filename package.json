@@ -4,6 +4,9 @@
   "version": "0.4.39",
   "description": "Local-first Oura dashboard for exploring how your daily tags relate to sleep, readiness, and activity.",
   "private": true,
+  "engines": {
+    "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
+  },
   "scripts": {
     "dev": "plasmo dev",
     "build": "plasmo build",
