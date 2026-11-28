@@ -2,8 +2,12 @@ import { describe, expect, it } from "vitest"
 import { getAvailableTags, buildExploreDays } from "../analysis/correlations"
 import { groupTagsByName } from "../analysis/shared"
 import type { DailyMetricRow, TagEntryRow } from "../db/types"
+import { shiftDate } from "../../dashboard/format"
 import { buildAllKnownTags, getEffectiveTagEntries } from "../../dashboard/tagDays"
+import { calculateOptimalDay } from "../analysis/optimal"
 import {
+  alignTagLabels,
+  buildCanonicalTagLabels,
   canonicalizeTagEntries,
   matchSavedTagLabels,
   renameTagInList
@@ -73,5 +77,42 @@ describe("renames carry into saved selections (#30)", () => {
 
   it("does not list the same tag twice after a rename onto a selected tag", () => {
     expect(renameTagInList(["alcohol", "Wine"], "alcohol", "wine")).toEqual(["wine"])
+  })
+})
+
+describe("saved Optimal overrides follow the display spelling", () => {
+  it("moves a mixed-case saved override onto the current spelling so it still applies", () => {
+    const effective = getEffectiveTagEntries(entries, "morning")
+    const canonical = buildCanonicalTagLabels(effective)
+
+    expect(alignTagLabels(["sauna", "gone", "SAUNA"], canonical)).toEqual([
+      "Sauna",
+      "gone"
+    ])
+
+    const metrics = Array.from({ length: 40 }, (_, index) => ({
+      date: shiftDate("2026-01-01", index),
+      sleepScore: 70 - (index % 4 === 0 ? 3 : 0),
+      readinessScore: 70,
+      activityScore: 70
+    })) as DailyMetricRow[]
+    const saunaEntries = getEffectiveTagEntries(
+      metrics
+        .filter((_, index) => index % 4 === 0)
+        .map((day, index) =>
+          tag(`s${index}`, day.date, index % 2 === 0 ? "Sauna" : "sauna")
+        ),
+      "morning"
+    )
+    const included = (labels: string[]) =>
+      calculateOptimalDay(metrics, saunaEntries, {
+        target: "sleep",
+        includedTags: labels
+      }).contributions.map((row) => row.tag)
+
+    expect(included(["sauna"])).not.toContain("Sauna")
+    expect(
+      included(alignTagLabels(["sauna"], buildCanonicalTagLabels(saunaEntries)))
+    ).toContain("Sauna")
   })
 })

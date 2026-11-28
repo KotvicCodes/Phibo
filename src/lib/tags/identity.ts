@@ -73,3 +73,20 @@ export function renameTagInList(labels: string[], fromLabel: string, toLabel: st
 
   return renamed
 }
+
+// Moves saved labels onto the current display spelling of the same tag,
+// keeping labels for tags not in the data (they may come back with the
+// next import) and dropping case duplicates.
+export function alignTagLabels(labels: string[], canonical: Map<string, string>) {
+  const aligned: string[] = []
+
+  for (const label of labels) {
+    const current = canonical.get(getTagIdentityKey(label)) ?? label
+
+    if (!aligned.some((existing) => isSameTag(existing, current))) {
+      aligned.push(current)
+    }
+  }
+
+  return aligned
+}
