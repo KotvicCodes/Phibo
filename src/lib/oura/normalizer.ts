@@ -305,7 +305,7 @@ export function mergeDailyMetrics(input: OuraMetricInput) {
     row.vo2Max = getNumber(record, "vo2_max", "Vo2Max") ?? null
   })
 
-  input.workouts.forEach((record) => {
+  dedupeSourceRecords(input.workouts).forEach((record) => {
     const day = getRecordDay(record)
 
     if (!day) {
@@ -331,7 +331,7 @@ export function mergeDailyMetrics(input: OuraMetricInput) {
 
   const sleepSessionsByDay = new Map<string, OuraRecord[]>()
 
-  input.sleepSessions.forEach((record) => {
+  dedupeSourceRecords(input.sleepSessions).forEach((record) => {
     const day = getRecordDay(record)
 
     if (!day || !isSleepSession(record)) {
@@ -414,6 +414,45 @@ export function mergeDailyMetrics(input: OuraMetricInput) {
   return Array.from(rowsByDate.values()).sort((left, right) =>
     left.date.localeCompare(right.date)
   )
+}
+
+// Workouts and sleep sessions are summed per day, so the same source entity
+// arriving twice (overlapping export files, or two ZIPs selected together)
+// would be counted twice. Keep one copy per stable source id: the most
+// recently updated one, or the later copy when neither carries a usable
+// update time. Records without an id are distinct entities and all kept.
+export function dedupeSourceRecords(records: OuraRecord[]) {
+  const byId = new Map<string, OuraRecord>()
+  const result: (OuraRecord | string)[] = []
+
+  for (const record of records) {
+    const id = getString(record, "id", "ID")
+
+    if (!id) {
+      result.push(record)
+      continue
+    }
+
+    const existing = byId.get(id)
+
+    if (!existing) {
+      result.push(id)
+      byId.set(id, record)
+    } else if (getUpdatedAtTime(record) >= getUpdatedAtTime(existing)) {
+      byId.set(id, record)
+    }
+  }
+
+  return result.map((item) =>
+    typeof item === "string" ? (byId.get(item) as OuraRecord) : item
+  )
+}
+
+function getUpdatedAtTime(record: OuraRecord) {
+  const value = getString(record, "updated_at", "UpdatedAt", "InsertedDate")
+  const time = value ? new Date(value).getTime() : Number.NaN
+
+  return Number.isFinite(time) ? time : Number.NEGATIVE_INFINITY
 }
 
 // Merge an incoming row into any previously stored row so importing or

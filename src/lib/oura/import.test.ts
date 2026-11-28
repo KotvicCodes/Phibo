@@ -9,7 +9,7 @@ import {
   OuraImportError,
   UNEXPECTED_IMPORT_ERROR_MESSAGE
 } from "./import"
-import { isCalendarDate } from "./normalizer"
+import { isCalendarDate, mergeDailyMetrics } from "./normalizer"
 
 const marker = "SENSITIVE-MARKER-7f3a"
 
@@ -139,5 +139,83 @@ describe("archive metadata", () => {
     expect(result.skippedFiles).toBe(0)
     expect(result.unsupportedFiles).toBe(0)
     expect(result.ignoredFiles).toBe(0)
+  })
+})
+
+describe("stable source records", () => {
+  const workout = {
+    id: "workout-1",
+    day: "2026-01-01",
+    calories: 300,
+    start_datetime: "2026-01-01T10:00:00Z",
+    end_datetime: "2026-01-01T11:00:00Z"
+  }
+  const sleep = {
+    id: "sleep-1",
+    day: "2026-01-01",
+    type: "long_sleep",
+    total_sleep_duration: 28800
+  }
+
+  it("counts an entity present in overlapping files once", async () => {
+    await importOuraFiles([
+      jsonFile("workout.json", [workout]),
+      jsonFile("oura_workout.json", [workout]),
+      jsonFile("sleepmodel.json", [sleep]),
+      jsonFile("oura_sleepmodel.json", [sleep])
+    ])
+
+    expect(await db.dailyMetrics.get("2026-01-01")).toMatchObject({
+      totalSleepMinutes: 480,
+      workoutCalories: 300,
+      workoutCount: 1,
+      workoutMinutes: 60
+    })
+  })
+
+  it("keeps distinct same-day workouts and naps", () => {
+    const [row] = mergeDailyMetrics({
+      cardiovascularAge: [],
+      dailyActivity: [],
+      dailyReadiness: [],
+      dailyResilience: [],
+      dailySleep: [],
+      dailySpo2: [],
+      dailyStress: [],
+      sleepSessions: [
+        sleep,
+        { ...sleep, id: "nap-1", type: "sleep", total_sleep_duration: 1800 }
+      ],
+      smoothedCardiovascularAge: [],
+      vo2Max: [],
+      workouts: [workout, { ...workout, id: "workout-2", calories: 100 }, { ...workout, id: undefined }]
+    })
+
+    expect(row).toMatchObject({
+      totalSleepMinutes: 510,
+      workoutCalories: 700,
+      workoutCount: 3
+    })
+  })
+
+  it("keeps the most recently updated copy of a conflicting entity", () => {
+    const [row] = mergeDailyMetrics({
+      cardiovascularAge: [],
+      dailyActivity: [],
+      dailyReadiness: [],
+      dailyResilience: [],
+      dailySleep: [],
+      dailySpo2: [],
+      dailyStress: [],
+      sleepSessions: [],
+      smoothedCardiovascularAge: [],
+      vo2Max: [],
+      workouts: [
+        { ...workout, calories: 350, updated_at: "2026-01-02T00:00:00Z" },
+        { ...workout, calories: 300, updated_at: "2026-01-01T12:00:00Z" }
+      ]
+    })
+
+    expect(row).toMatchObject({ workoutCalories: 350, workoutCount: 1 })
   })
 })
