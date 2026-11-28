@@ -36,6 +36,15 @@ describe("weekly score summary (#22)", () => {
     expect(formatScoreWeekDetail(summary)).toBe("last 7 days")
   })
 
+  it("uses the dated label unless the window ends today", () => {
+    const metrics = Array.from({ length: 7 }, (_, index) =>
+      day(shiftDate("2026-11-16", index), 75)
+    )
+    const summary = summarizeScoreWeek(metrics, "sleepScore", "2026-11-28")
+
+    expect(formatScoreWeekDetail(summary)).toBe("7 days to Nov 22")
+  })
+
   it("labels an old import by its end date instead of as the current week", () => {
     const metrics = Array.from({ length: 7 }, (_, index) =>
       day(shiftDate("2025-06-24", index), 75)

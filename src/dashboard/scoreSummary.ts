@@ -13,7 +13,7 @@ export interface ScoreWeekSummary {
   anchor: string | null
   // Days in the current window that have this score.
   daysWithValue: number
-  // True when the window reaches today, so "last 7 days" is accurate.
+  // True when the window ends today, so "last 7 days" is accurate.
   isCurrent: boolean
   value: number | null
   // Change against the 7 calendar days before the window, or null when
@@ -55,7 +55,7 @@ export function summarizeScoreWeek(
   return {
     anchor,
     daysWithValue: currentValues.length,
-    isCurrent: anchor >= shiftDate(today, -(windowDays - 1)),
+    isCurrent: anchor === today,
     value,
     trend:
       value === null || previous === null
