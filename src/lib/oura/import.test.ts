@@ -265,9 +265,24 @@ describe("tag record shapes", () => {
         }
       ]).map(({ id, tag, comment }) => ({ id, tag, comment }))
     ).toEqual([
-      { id: "t1", tag: "alcohol", comment: null },
-      { id: "t2", tag: "alcohol", comment: "two glasses" },
-      { id: "t2-2", tag: "late meal", comment: "two glasses" }
+      { id: "t1:tag_generic_alcohol", tag: "alcohol", comment: null },
+      { id: "t2:tag_generic_alcohol", tag: "alcohol", comment: "two glasses" },
+      { id: "t2:tag_generic_late_meal", tag: "late meal", comment: "two glasses" }
     ])
+  })
+
+  it("keeps each legacy label's id when an updated record reorders or drops labels", () => {
+    const ids = (labels: string[]) =>
+      new Map(
+        mapTagEntries([{ id: "t2", day: "2026-01-01", tags: labels }]).map(
+          (entry) => [entry.tag, entry.id]
+        )
+      )
+    const original = ids(["tag_generic_alcohol", "tag_generic_late_meal"])
+
+    expect(ids(["tag_generic_late_meal", "tag_generic_alcohol"])).toEqual(original)
+    expect(ids(["tag_generic_late_meal"]).get("late meal")).toBe(
+      original.get("late meal")
+    )
   })
 })

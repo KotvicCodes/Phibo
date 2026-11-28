@@ -531,7 +531,9 @@ export function mapTagEntries(tags: OuraTag[]) {
 // Oura's legacy `tag` collection stores labels in a `tags` string array and
 // uses `text` as a free-text note. Split such a record into one
 // enhanced-tag-shaped record per label so the note never becomes the label.
-// The first label keeps the record id so stored rows and tombstones match.
+// Each entry's id pairs the record id with its label, not its array
+// position, so reordering or removing labels in an updated record cannot
+// hand one label's id (and any deletion tombstone) to another.
 function expandLegacyTagRecord(tag: OuraTag): OuraTag[] {
   const legacyLabels = parseRecordValue(tag.tags ?? tag.Tags)
 
@@ -543,16 +545,21 @@ function expandLegacyTagRecord(tag: OuraTag): OuraTag[] {
     return [tag]
   }
 
-  const labels = legacyLabels.filter(
-    (label): label is string => typeof label === "string" && label.trim() !== ""
+  const labels = Array.from(
+    new Set(
+      legacyLabels
+        .filter((label): label is string => typeof label === "string")
+        .map((label) => label.trim())
+        .filter((label) => label !== "")
+    )
   )
   const id = getString(tag, "id", "ID")
   const comment = getString(tag, "text")
   const { tags: _tags, Tags: _legacyTags, text: _text, ...rest } = tag
 
-  return labels.map((label, index) => ({
+  return labels.map((label) => ({
     ...rest,
-    ...(id ? { id: index === 0 ? id : `${id}-${index + 1}` } : {}),
+    ...(id ? { id: `${id}:${label}` } : {}),
     comment,
     tag_type_code: label
   }))
