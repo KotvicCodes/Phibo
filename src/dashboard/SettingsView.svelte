@@ -103,7 +103,10 @@
     link.href = url
     link.download = `phibo-tags-${formatInputDate(new Date())}.json`
     link.click()
-    URL.revokeObjectURL(url)
+    // The browser reads the blob after click() returns, so revoking right
+    // away can abort the download. Release it once the download has had
+    // time to start.
+    setTimeout(() => URL.revokeObjectURL(url), 60_000)
 
     return allTagEntries.length
   }
@@ -112,7 +115,7 @@
     try {
       const count = await downloadTagBackup()
 
-      tagBackupMessage = `Exported ${count} tag entries.`
+      tagBackupMessage = `Started a download of ${count} tag entries.`
     } catch {
       tagBackupMessage = "Could not export the tag backup. Try again."
     }
@@ -296,8 +299,10 @@
     isDeduping = true
 
     try {
-      // Back up before touching anything. If the download fails, stop so the
-      // user is never left without the safety net they asked for.
+      // Start the backup download before touching anything. If building it
+      // fails, stop. A started download cannot be confirmed as saved (the
+      // user can cancel a Save As prompt), so the Undo journal below, kept
+      // in the tombstones, is the guaranteed way back.
       if (withBackup) {
         try {
           await downloadTagBackup()
@@ -314,7 +319,7 @@
       deletedTagRows = [...deletedTagRows, ...result.tombstones]
       lastDedupeIds = result.tombstones.map((tombstone) => tombstone.id)
       dedupeMessage = withBackup
-        ? `Backed up, then removed ${result.deletedIds.length} duplicate tag entries.`
+        ? `Started a tag backup download, then removed ${result.deletedIds.length} duplicate tag entries. Check that the file saved. Undo works until the next cleanup.`
         : `Removed ${result.deletedIds.length} duplicate tag entries. Undo works until the next cleanup.`
     } catch {
       dedupeMessage = "Could not remove duplicates. Try again."
@@ -673,9 +678,10 @@
           >
             <h2>Remove {duplicateTagIds.length} duplicate tag entries?</h2>
             <p>
-              This keeps one of each tag per day. It cannot be reliably undone
-              once you close the dashboard, so save a backup first. A backup is
-              a small file you can restore later if you change your mind.
+              This keeps one of each tag per day. Undo restores the removed
+              entries until the next cleanup, also after a reload. A backup is
+              an extra copy in a small file you can restore later; Phibo
+              starts the download but cannot confirm the file was saved.
             </p>
             <div class="confirm-modal-actions">
               <button
@@ -684,7 +690,7 @@
                 disabled={isDeduping}
                 on:click={() => confirmRemoveDuplicates(true)}
               >
-                {isDeduping ? "Working" : "Back up, then remove"}
+                {isDeduping ? "Working" : "Download backup, then remove"}
               </button>
               <button
                 type="button"
