@@ -87,6 +87,10 @@ Other export files (raw heart rate and temperature time series, intraday stress,
 
 ## Development
 
+Use Node.js 24 LTS for development. The supported Node.js versions are
+22.12 or later in the 22.x line, 24.x, and 26 or later, as required by Vitest 5.
+Node.js 20 is not supported.
+
 Install dependencies:
 
 ```sh
