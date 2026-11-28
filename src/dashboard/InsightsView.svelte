@@ -795,8 +795,12 @@
           allowed to argue away what your nights actually looked like.
         </p>
         <p>
-          <strong>Confidence</strong> reflects a shuffle test: how often
-          chance alone would produce a gap at least this large. Because
+          <strong>Confidence</strong> reflects a shuffle test of the same
+          gap shown here: how often chance alone would produce a gap at
+          least this large. When a tag comes in streaks and your scores
+          drift slowly, whole stretches of days are shuffled together, so a
+          streak lining up with a good or bad spell is not mistaken for an
+          effect. Because
           these cards show your most extreme tags, the test is corrected
           for every tag and score pair that was searched; picking winners
           means chance alone always produces a few big gaps, so the bar

@@ -6,9 +6,12 @@ import {
   confidenceFromPValue,
   createSeededRng,
   hashSeed,
-  normalPValueFromZ,
-  permutationTestDelta
+  blockPermutationTestDelta,
+  buildCalendarSeries,
+  estimateBlockLength,
+  normalPValueFromZ
 } from "./stats"
+import { winsorizedMean } from "./shared"
 
 describe("createSeededRng", () => {
   it("is deterministic for the same seed", () => {
@@ -67,63 +70,109 @@ describe("hashSeed", () => {
   })
 })
 
-describe("permutationTestDelta", () => {
+// Lays iid groups out on consecutive calendar days, tagged days first.
+function asSeries(tagged: number[], untagged: number[]) {
+  return {
+    values: [...tagged, ...untagged],
+    tagged: [...tagged.map(() => true), ...untagged.map(() => false)]
+  }
+}
+
+function gaussian(rng: () => number) {
+  return (
+    Math.sqrt(-2 * Math.log(Math.max(1e-12, rng()))) *
+    Math.cos(2 * Math.PI * rng())
+  )
+}
+
+// The issue #12 experiment: a streaky tag and an AR(1) score that are
+// independent by construction.
+function persistentNullHistory(replicate: number, days = 365) {
+  const rngTag = createSeededRng(1000 + replicate)
+  const rngOutcome = createSeededRng(9000 + replicate)
+  let x = rngTag() < 0.5 ? 1 : 0
+  let y = gaussian(rngOutcome)
+  const values: number[] = []
+  const tagged: boolean[] = []
+  for (let index = -200; index < days; index += 1) {
+    if (rngTag() < 0.05) x = 1 - x
+    y = 0.9 * y + Math.sqrt(1 - 0.81) * gaussian(rngOutcome)
+    if (index >= 0) {
+      values.push(70 + 5 * y)
+      tagged.push(x === 1)
+    }
+  }
+  return { values, tagged }
+}
+
+describe("blockPermutationTestDelta", () => {
   const noise = (seed: number, count: number, mean: number, spread: number) => {
     const rng = createSeededRng(seed)
     return Array.from({ length: count }, () => mean + (rng() - 0.5) * spread)
   }
+  const test = (
+    tagged: number[],
+    untagged: number[],
+    options?: Parameters<typeof blockPermutationTestDelta>[2]
+  ) => {
+    const series = asSeries(tagged, untagged)
+    return blockPermutationTestDelta(series.values, series.tagged, options)
+  }
 
   it("returns null when either group is empty", () => {
-    expect(permutationTestDelta([], [1, 2, 3])).toBeNull()
-    expect(permutationTestDelta([1, 2], [])).toBeNull()
-  })
-
-  it("returns null when a group holds only non-finite values", () => {
-    expect(permutationTestDelta([Number.NaN], [1, 2, 3])).toBeNull()
-  })
-
-  it("filters non-finite values instead of poisoning sums", () => {
-    const clean = permutationTestDelta([70, 72], [60, 61, 62], { seed: 5 })
-    const dirty = permutationTestDelta(
-      [70, Number.NaN, 72],
-      [60, 61, Number.POSITIVE_INFINITY, 62],
-      { seed: 5 }
-    )
-    expect(dirty).toEqual(clean)
+    expect(test([], [1, 2, 3])).toBeNull()
+    expect(test([1, 2], [])).toBeNull()
+    expect(test([Number.NaN], [1, 2, 3])).toBeNull()
   })
 
   it("reports the observed tagged-minus-untagged delta", () => {
-    const result = permutationTestDelta([80, 90], [60, 70], { resamples: 50 })
-    expect(result?.delta).toBe(20)
+    expect(test([80, 90], [60, 70], { resamples: 50 })?.delta).toBe(20)
   })
 
-  it("scores the plain-mean contrast, not a winsorized one", () => {
-    // The significance test deliberately stays on the raw mean difference: the
-    // winsorized deltas live in the classification path, not here. Twelve
-    // tagged values at 72 with one 0 average 66, giving a plain delta of -4.
+  it("tests the per-group winsorized contrast the views display (#7)", () => {
+    // Twelve tagged values at 72 except one 0, twelve untagged at 70: the
+    // displayed winsorized delta is +2, while a plain mean would read -4.
     const tagged = Array.from({ length: 12 }, (_, i) => (i === 0 ? 0 : 72))
     const untagged = Array.from({ length: 12 }, () => 70)
-    const result = permutationTestDelta(tagged, untagged, { resamples: 100 })
-    expect(result?.delta).toBeCloseTo(-4, 10)
+    const result = test(tagged, untagged, { resamples: 200 })
+    expect(result?.delta).toBeCloseTo(
+      (winsorizedMean(tagged) as number) - (winsorizedMean(untagged) as number),
+      10
+    )
+    expect(result?.delta).toBeCloseTo(2, 10)
+  })
+
+  it("cannot rate a displayed delta by evidence for the opposite raw contrast (#7)", () => {
+    // The issue's reproduction: displayed +2 (winsorized), raw -3.2. The
+    // reported delta is the displayed one, so the badge describes it.
+    const tagged = [...Array(10).fill(0), ...Array(90).fill(52)]
+    const untagged = Array(100).fill(50)
+    const result = test(tagged, untagged, { resamples: 400, seed: 1 })
+    expect(result?.delta).toBeCloseTo(2, 10)
+  })
+
+  it("matches the walked winsorized mean of the larger group", () => {
+    // A tag on most days makes the untagged side the mapped minority, so
+    // the tagged side's mean comes from the presorted walk.
+    const tagged = noise(5, 80, 75, 30)
+    const untagged = noise(6, 20, 70, 30)
+    const result = test(tagged, untagged, { resamples: 100, blockLength: 1 })
+    expect(result?.delta).toBeCloseTo(
+      (winsorizedMean(tagged) as number) - (winsorizedMean(untagged) as number),
+      10
+    )
   })
 
   it("does not flag a no-effect dataset as significant", () => {
-    const tagged = noise(11, 30, 70, 20)
-    const untagged = noise(22, 200, 70, 20)
-    const result = permutationTestDelta(tagged, untagged, { seed: 3 })
-    expect(result).not.toBeNull()
+    const result = test(noise(11, 30, 70, 20), noise(22, 200, 70, 20), { seed: 3 })
     expect(result!.pValue).toBeGreaterThan(0.05)
   })
 
-  it("is roughly calibrated: null data rarely produces small p-values", () => {
-    // Under the null, p-values are close to uniform, so the share below 0.1
-    // over many independent null datasets should sit near 10%.
+  it("is roughly calibrated on independent days", () => {
     let small = 0
     const datasets = 200
     for (let i = 0; i < datasets; i += 1) {
-      const tagged = noise(1000 + i, 15, 70, 20)
-      const untagged = noise(2000 + i, 80, 70, 20)
-      const result = permutationTestDelta(tagged, untagged, {
+      const result = test(noise(1000 + i, 15, 70, 20), noise(2000 + i, 80, 70, 20), {
         resamples: 300,
         seed: i
       })
@@ -133,48 +182,60 @@ describe("permutationTestDelta", () => {
     expect(small / datasets).toBeLessThan(0.2)
   })
 
-  it("gives a low p-value for a strong injected effect", () => {
-    const tagged = noise(11, 30, 78, 6)
-    const untagged = noise(22, 200, 70, 6)
-    const result = permutationTestDelta(tagged, untagged, { seed: 3 })
-    expect(result).not.toBeNull()
-    expect(result!.pValue).toBeLessThan(0.01)
+  it("stays calibrated when a streaky tag meets a persistent score (#12)", () => {
+    // Shuffling single days flagged about half of these independent
+    // histories at p < 0.05; calendar blocks keep it near the nominal rate.
+    let significant = 0
+    const replicates = 200
+    for (let replicate = 0; replicate < replicates; replicate += 1) {
+      const { values, tagged } = persistentNullHistory(replicate)
+      const result = blockPermutationTestDelta(values, tagged, {
+        resamples: 1000,
+        seed: replicate + 1
+      })
+      if (result && result.pValue < 0.05) significant += 1
+    }
+    expect(significant / replicates).toBeLessThan(0.1)
+  })
+
+  it("chooses longer blocks for persistent data and single days otherwise", () => {
+    const { values, tagged } = persistentNullHistory(0)
+    expect(estimateBlockLength(values, tagged)).toBeGreaterThan(5)
+    const iid = asSeries(noise(1, 40, 70, 20), noise(2, 200, 70, 20))
+    expect(estimateBlockLength(iid.values, iid.tagged)).toBe(1)
+  })
+
+  it("keeps a strong effect significant, in both directions", () => {
+    const strong = test(noise(11, 30, 78, 6), noise(22, 200, 70, 6), { seed: 3 })
+    expect(strong!.pValue).toBeLessThan(0.01)
+    const negative = test(noise(11, 30, 62, 6), noise(22, 200, 70, 6), { seed: 3 })
+    expect(negative!.delta).toBeLessThan(0)
+    expect(negative!.pValue).toBeLessThan(0.01)
+  })
+
+  it("stops early once a result is clearly not significant", () => {
+    const result = test(noise(11, 30, 70, 20), noise(22, 200, 70, 20), {
+      resamples: 5000,
+      seed: 3
+    })
+    expect(result!.resamples).toBeLessThan(500)
   })
 
   it("is deterministic for the same seed and never exactly zero", () => {
-    const tagged = noise(1, 12, 75, 8)
-    const untagged = noise(2, 60, 70, 8)
-    const first = permutationTestDelta(tagged, untagged, { seed: 99 })
-    const second = permutationTestDelta(tagged, untagged, { seed: 99 })
+    const first = test(noise(1, 12, 75, 8), noise(2, 60, 70, 8), { seed: 99 })
+    const second = test(noise(1, 12, 75, 8), noise(2, 60, 70, 8), { seed: 99 })
     expect(first).toEqual(second)
     expect(first!.pValue).toBeGreaterThan(0)
   })
 
-  it("is two-sided: a strong negative effect is also significant", () => {
-    const tagged = noise(11, 30, 62, 6)
-    const untagged = noise(22, 200, 70, 6)
-    const result = permutationTestDelta(tagged, untagged, { seed: 3 })
-    expect(result!.delta).toBeLessThan(0)
-    expect(result!.pValue).toBeLessThan(0.01)
-  })
-
-  it("respects the resamples option", () => {
-    const result = permutationTestDelta([70, 71], [60, 61, 62], {
-      resamples: 25,
-      seed: 1
-    })
-    expect(result?.resamples).toBe(25)
-  })
-
-  it("approximates the exact p-value on a tiny known case", () => {
-    // One tagged value 10 vs untagged {0, 0, 0}: 1 of 4 possible subsets of
-    // size 1 gives |delta| >= observed, so the exact two-sided p is 0.25.
-    const result = permutationTestDelta([10], [0, 0, 0], {
-      resamples: 4000,
-      seed: 8
-    })
-    expect(result!.pValue).toBeGreaterThan(0.2)
-    expect(result!.pValue).toBeLessThan(0.3)
+  it("treats missing calendar days as gaps", () => {
+    const { values, tagged } = buildCalendarSeries([
+      { date: "2026-01-01", value: 70, tagged: true },
+      { date: "2026-01-04", value: 60, tagged: false },
+      { date: "2026-01-05", value: null, tagged: true }
+    ])
+    expect(values).toEqual([70, Number.NaN, Number.NaN, 60, Number.NaN])
+    expect(tagged).toEqual([true, false, false, false, true])
   })
 })
 
