@@ -9,7 +9,8 @@ import {
   OuraImportError,
   UNEXPECTED_IMPORT_ERROR_MESSAGE
 } from "./import"
-import { isCalendarDate, mapTagEntries, mergeDailyMetrics } from "./normalizer"
+import { isCalendarDate } from "../calendarDate"
+import { mapTagEntries, mergeDailyMetrics } from "./normalizer"
 
 const marker = "SENSITIVE-MARKER-7f3a"
 

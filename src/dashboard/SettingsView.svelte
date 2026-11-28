@@ -1,5 +1,6 @@
 <script lang="ts">
   import { db } from "../lib/db"
+  import { loadStoredTagEntries } from "../lib/db/loaders"
   import type {
     DailyMetricRow,
     DeletedTagIdRow,
@@ -86,7 +87,7 @@
   $: filteredRenameTags = filterTagsByQuery(allKnownTags, renameSearch)
 
   async function reloadTagEntries() {
-    tagEntries = await db.tagEntries.orderBy("date").toArray()
+    tagEntries = await loadStoredTagEntries()
     deletedTagRows = await db.deletedTagIds.toArray()
   }
 

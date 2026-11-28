@@ -1,5 +1,5 @@
 import { db } from "../db"
-import { isCalendarDate } from "../oura/normalizer"
+import { isCalendarDate } from "../calendarDate"
 import type { DeletedTagIdRow, TagEntryRow } from "../db/types"
 
 interface PhiboTagBackup {

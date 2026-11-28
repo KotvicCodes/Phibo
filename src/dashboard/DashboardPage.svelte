@@ -9,6 +9,10 @@
     type ExploreMetricKey
   } from "../lib/analysis/correlations"
   import { db } from "../lib/db"
+  import {
+    loadStoredDailyMetrics,
+    loadStoredTagEntries
+  } from "../lib/db/loaders"
   import type {
     AuthTokenRow,
     DailyMetricRow,
@@ -20,7 +24,6 @@
     getSafeImportErrorMessage,
     importOuraFiles
   } from "../lib/oura/import"
-  import { isCalendarDate } from "../lib/oura/normalizer"
   import { syncOuraRange } from "../lib/oura/sync"
   import { daysAgo, formatInputDate, shiftDate } from "./format"
   import { exploreMetricCategories } from "./exploreCharts"
@@ -204,19 +207,19 @@
     const [savedToken, savedMetrics, savedTags, savedDeletedRows] =
       await Promise.all([
         db.authTokens.get("oura"),
-        db.dailyMetrics.orderBy("date").toArray(),
-        db.tagEntries.orderBy("date").toArray(),
+        loadStoredDailyMetrics(),
+        loadStoredTagEntries(),
         db.deletedTagIds.toArray()
       ])
 
     savedOuraToken = savedToken ?? null
-    tagEntries = withValidDates(savedTags)
+    tagEntries = savedTags
     deletedTagRows = savedDeletedRows
     lastDedupeIds = getSavedDedupeIds(savedDeletedRows)
     dedupeUndoRestored = true
 
     if (savedMetrics.length > 0) {
-      dailyMetrics = withDerivedMetricFields(withValidDates(savedMetrics))
+      dailyMetrics = withDerivedMetricFields(savedMetrics)
       importMessage = `Loaded ${savedMetrics.length} saved Oura days from local storage.`
       syncMessage = `Loaded ${savedMetrics.length} saved Oura days.`
     } else if (savedToken) {
@@ -544,24 +547,17 @@
 
   async function loadLocalOuraData() {
     const [savedMetrics, savedTags, savedDeletedRows] = await Promise.all([
-      db.dailyMetrics.orderBy("date").toArray(),
-      db.tagEntries.orderBy("date").toArray(),
+      loadStoredDailyMetrics(),
+      loadStoredTagEntries(),
       db.deletedTagIds.toArray()
     ])
 
-    tagEntries = withValidDates(savedTags)
+    tagEntries = savedTags
     deletedTagRows = savedDeletedRows
 
     if (savedMetrics.length > 0) {
-      dailyMetrics = withDerivedMetricFields(withValidDates(savedMetrics))
+      dailyMetrics = withDerivedMetricFields(savedMetrics)
     }
-  }
-
-  // Imports now reject invalid dates, but rows stored by older versions can
-  // still carry one, and a single bad date would break date formatting in
-  // every view. Leave such rows out of the loaded data.
-  function withValidDates<T extends { date: string }>(rows: T[]) {
-    return rows.filter((row) => isCalendarDate(row.date))
   }
 
 
