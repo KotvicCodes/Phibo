@@ -92,6 +92,8 @@
   let hoveredExploreDate = ""
   let openExploreImpactCategories: ExploreMetricCategory[] = []
   let selectedInsightKey = ""
+  // Bumped by a wipe in another tab to remount the open view ({#key} below).
+  let dataResetCount = 0
   // Guards the reactive save below, like the Explore settings restore.
   let dedupeUndoRestored = false
 
@@ -222,14 +224,24 @@
     savedOuraToken = savedToken ?? null
     lastDedupeIds = getSavedDedupeIds(deletedTagRows)
 
-    // Crossed-out chips only make sense while their tombstone still exists.
+    // A crossed-out chip goes once its entry is active again (restored in
+    // the other tab), or, for an Oura entry, once its tombstone is gone.
+    // User-created deletions have no tombstone, so their session row is the
+    // only copy that can restore them and stays.
     const tombstoneIds = new Set(deletedTagRows.map((row) => row.id))
-    sessionDeletedTagRows = sessionDeletedTagRows.filter((row) =>
-      tombstoneIds.has(row.id)
+    const activeIds = new Set(tagEntries.map((entry) => entry.id))
+    sessionDeletedTagRows = sessionDeletedTagRows.filter(
+      (row) =>
+        !activeIds.has(row.id) &&
+        (row.entry?.source === "user" || tombstoneIds.has(row.id))
     )
 
     if (hadData && dailyMetrics.length === 0 && tagEntries.length === 0) {
       handleDataDeleted()
+      // The open view may hold tag choices in memory; remount it. A wipe
+      // in this tab happens on Settings, which holds none, and keeps its
+      // confirmation message.
+      dataResetCount += 1
     }
   }
 
@@ -689,71 +701,76 @@
     />
   {/if}
 
-  {#if activeView === "insights"}
-    <InsightsView
-      analysisMetrics={analysisDailyMetrics}
-      analysisEntries={effectiveTagEntries}
-      {dailyMetrics}
-      bind:selectedInsightKey
-    />
-  {:else if activeView === "explore"}
-    <ExploreView
-      analysisMetrics={analysisDailyMetrics}
-      analysisEntries={effectiveTagEntries}
-      {dailyMetrics}
-      {availableTags}
-      {tagNightCounts}
-      {showTagCounts}
-      {tagSortMode}
-      {setTagSortMode}
-      {exploreFavoriteMetrics}
-      {exploreHiddenMetrics}
-      bind:selectedExploreDate
-      bind:hoveredExploreDate
-      bind:openExploreImpactCategories
-    />
-  {:else if activeView === "optimal"}
-    <OptimalView
-      analysisMetrics={analysisDailyMetrics}
-      analysisEntries={effectiveTagEntries}
-      {dailyMetrics}
-    />
-  {:else if activeView === "tags"}
-    <TagsView
-      bind:tagEntries
-      bind:deletedTagRows
-      bind:sessionDeletedTagRows
-      bind:tagsViewDate
-      bind:tagsFilterSearch
-      bind:tagsFilterTags
-      {dailyMetrics}
-      {availableTags}
-      {tagNightCounts}
-      {showTagCounts}
-      {tagSortMode}
-      {setTagSortMode}
-    />
-  {:else}
-    <SettingsView
-      bind:dailyMetrics
-      bind:tagEntries
-      bind:deletedTagRows
-      bind:lastDedupeIds
-      {excludeUntaggedDays}
-      {showTagCounts}
-      {tagTimingMode}
-      {exploreFavoriteMetrics}
-      {exploreHiddenMetrics}
-      analysisDayCount={analysisDailyMetrics.length}
-      {excludedUntaggedDayCount}
-      {updateExcludeUntaggedDays}
-      {updateShowTagCounts}
-      {updateTagTimingMode}
-      {cycleExploreMetricPreference}
-      onDataDeleted={handleDataDeleted}
-      onTagRenamed={handleTagRenamed}
-    />
-  {/if}
+  <!-- A wipe in another tab remounts the open view so tag choices it holds
+       in memory (Explore selection, Optimal overrides) cannot outlive the
+       data. -->
+  {#key dataResetCount}
+    {#if activeView === "insights"}
+      <InsightsView
+        analysisMetrics={analysisDailyMetrics}
+        analysisEntries={effectiveTagEntries}
+        {dailyMetrics}
+        bind:selectedInsightKey
+      />
+    {:else if activeView === "explore"}
+      <ExploreView
+        analysisMetrics={analysisDailyMetrics}
+        analysisEntries={effectiveTagEntries}
+        {dailyMetrics}
+        {availableTags}
+        {tagNightCounts}
+        {showTagCounts}
+        {tagSortMode}
+        {setTagSortMode}
+        {exploreFavoriteMetrics}
+        {exploreHiddenMetrics}
+        bind:selectedExploreDate
+        bind:hoveredExploreDate
+        bind:openExploreImpactCategories
+      />
+    {:else if activeView === "optimal"}
+      <OptimalView
+        analysisMetrics={analysisDailyMetrics}
+        analysisEntries={effectiveTagEntries}
+        {dailyMetrics}
+      />
+    {:else if activeView === "tags"}
+      <TagsView
+        bind:tagEntries
+        bind:deletedTagRows
+        bind:sessionDeletedTagRows
+        bind:tagsViewDate
+        bind:tagsFilterSearch
+        bind:tagsFilterTags
+        {dailyMetrics}
+        {availableTags}
+        {tagNightCounts}
+        {showTagCounts}
+        {tagSortMode}
+        {setTagSortMode}
+      />
+    {:else}
+      <SettingsView
+        bind:dailyMetrics
+        bind:tagEntries
+        bind:deletedTagRows
+        bind:lastDedupeIds
+        {excludeUntaggedDays}
+        {showTagCounts}
+        {tagTimingMode}
+        {exploreFavoriteMetrics}
+        {exploreHiddenMetrics}
+        analysisDayCount={analysisDailyMetrics.length}
+        {excludedUntaggedDayCount}
+        {updateExcludeUntaggedDays}
+        {updateShowTagCounts}
+        {updateTagTimingMode}
+        {cycleExploreMetricPreference}
+        onDataDeleted={handleDataDeleted}
+        onTagRenamed={handleTagRenamed}
+      />
+    {/if}
+  {/key}
 </main>
 
 <style>
