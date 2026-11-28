@@ -388,4 +388,44 @@ describe("selectRidgeLambda", () => {
     const lambda = selectRidgeLambda(rows, outcomes, { candidates: [2, 8] })
     expect([2, 8, 16]).toContain(lambda)
   })
+
+  it("rejects a non-finite explicit lag count instead of hanging", () => {
+    const { rows, outcomes } = synthetic(3, 80, [4], 70, 5)
+    for (const lags of [Number.POSITIVE_INFINITY, Number.NaN]) {
+      expect(() =>
+        fitRidge(rows, outcomes, { lambda: 4, neweyWestLags: lags })
+      ).toThrow(RangeError)
+    }
+    expect(
+      fitRidge(rows, outcomes, { lambda: 4, neweyWestLags: 0 })?.neweyWestLags
+    ).toBe(0)
+  })
+
+  it("picks the same automatic lag window whatever the row order", () => {
+    const n = 120
+    const rng = createSeededRng(8)
+    let y = 0
+    const rows: number[][] = []
+    const outcomes: number[] = []
+    for (let i = 0; i < n; i += 1) {
+      y = 0.8 * y + (rng() - 0.5)
+      rows.push([i % 5 === 0 ? 1 : 0])
+      outcomes.push(70 + 5 * y)
+    }
+    const days = rows.map((_, i) => i)
+    const order = [...days].sort((a, b) => (a % 2) - (b % 2) || a - b)
+    const sorted = fitRidge(rows, outcomes, {
+      lambda: 4,
+      neweyWestLags: "auto",
+      rowDays: days
+    })!
+    const shuffled = fitRidge(
+      order.map((i) => rows[i]),
+      order.map((i) => outcomes[i]),
+      { lambda: 4, neweyWestLags: "auto", rowDays: order }
+    )!
+    expect(sorted.neweyWestLags).toBeGreaterThan(0)
+    expect(shuffled.neweyWestLags).toBe(sorted.neweyWestLags)
+    expect(shuffled.standardErrors[0]).toBeCloseTo(sorted.standardErrors[0], 9)
+  })
 })

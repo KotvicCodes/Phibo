@@ -81,8 +81,10 @@ export interface RidgeFit {
   // arbitrary split chosen by the penalty, not evidence. Constant columns
   // report Infinity.
   varianceInflation: number[] | null
-  // Calendar lags the serial-correlation-robust covariance used (0 when the
-  // plain independent-errors covariance was used).
+  // Number of calendar lags in the Newey-West window. Zero covers two
+  // cases: the option was omitted (independent-errors covariance), or the
+  // serial-correlation-robust covariance ran with no lags (a residual-
+  // weighted, heteroskedasticity-robust estimate).
   neweyWestLags: number
   // Full coefficient covariance on the raw feature scale, so callers can
   // put a standard error on a SUM of coefficients. Null when standard
@@ -257,6 +259,12 @@ export function fitRidge(
   }
 ): RidgeFit | null {
   const { lambda } = options
+  if (
+    typeof options.neweyWestLags === "number" &&
+    !Number.isFinite(options.neweyWestLags)
+  ) {
+    throw new RangeError("neweyWestLags must be a finite number or \"auto\"")
+  }
   const computeStandardErrors = options.computeStandardErrors ?? true
 
   const prepared = prepareRidge(rows, outcomes)
@@ -484,11 +492,18 @@ function autoNeweyWestLags(residuals: number[], rowDays: number[] | undefined) {
   let variance = 0
   for (const residual of residuals) variance += residual * residual
   variance /= n
+  // Pairs are found by calendar day, so the rows may arrive in any order.
+  const residualByDay = new Map<number, number>()
+  days.forEach((day, index) => {
+    const key = Math.round(day)
+    residualByDay.set(key, (residualByDay.get(key) ?? 0) + residuals[index])
+  })
   let covariance = 0
   let pairs = 0
-  for (let i = 1; i < n; i += 1) {
-    if (Math.round(days[i] - days[i - 1]) !== 1) continue
-    covariance += residuals[i] * residuals[i - 1]
+  for (const [day, residual] of residualByDay) {
+    const previous = residualByDay.get(day - 1)
+    if (previous === undefined) continue
+    covariance += residual * previous
     pairs += 1
   }
   if (pairs === 0 || variance === 0) return 0
