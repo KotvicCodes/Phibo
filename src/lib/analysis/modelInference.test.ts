@@ -9,6 +9,7 @@ import { createSeededRng } from "./stats"
 import {
   adjustedHeadlineEffect,
   calculateTagEffects,
+  pooledSteadyStateConfidence,
   summedEffectConfidence,
   type TagEffectsModel
 } from "./tagEffects"
@@ -104,7 +105,11 @@ describe("serially correlated errors (#12)", () => {
       return high / 150
     }
 
-    expect(highFits(0.9)).toBeLessThan(0.15)
+    // Within 8 points of the rate on independent days (phi = 0), and far
+    // from the roughly one in three the independent-errors covariance gave.
+    const persistent = highFits(0.9)
+    expect(persistent).toBeLessThan(0.15)
+    expect(Math.abs(persistent - highFits(0))).toBeLessThan(0.08)
   })
 })
 
@@ -234,7 +239,9 @@ describe("Optimal frequency scaling (#8)", () => {
             confoundedWith: [],
             steadyStateEffect: 10,
             steadyStateStandardError: 1,
-            steadyStateConfidence: "high"
+            steadyStateConfidence: "high",
+            steadyStatePValue: 0.001,
+            steadyStateSupport: { tagged: 20, comparison: 80 }
           }
         ]
       ]),
@@ -281,9 +288,9 @@ describe("review follow-ups", () => {
 
       const model = calculateTagEffects(metrics, tags, "sleepScore")
 
-      expect(model?.effects.get("sauna")?.steadyStateEffect).not.toBeNull()
+      expect(Number.isFinite(model?.effects.get("sauna")?.steadyStateEffect)).toBe(true)
     } finally {
-      process.env.TZ = originalTimezone
+      restoreTimezone(originalTimezone)
     }
   })
 
@@ -308,5 +315,142 @@ describe("review follow-ups", () => {
     expect(effect.nextDayEffect).not.toBeNull()
     expect(effect.steadyStateConfidence).toBe("high")
     expect(adjustedHeadlineEffect(effect)).toBeCloseTo(effect.nextDayEffect!, 10)
+  })
+})
+
+function restoreTimezone(original: string | undefined) {
+  if (original === undefined) {
+    delete process.env.TZ
+  } else {
+    process.env.TZ = original
+  }
+}
+
+describe("second review follow-ups", () => {
+  it("keeps consecutive dates one day apart across London's spring change", () => {
+    const original = process.env.TZ
+    process.env.TZ = "Europe/London"
+    try {
+      const metrics: DailyMetricRow[] = []
+      const tags: TagEntryRow[] = []
+      const rng = createSeededRng(21)
+      for (let index = 0; index < 90; index += 1) {
+        const date = isoDate(index, "2026-02-15")
+        const tagged = rng() < 0.3
+        metrics.push(sleepDay(date, 70 + (tagged ? 4 : 0) + gaussian(rng) * 3))
+        if (tagged) tags.push(tagRow(date, "sauna"))
+      }
+      const rowDays: number[] = []
+      calculateTagEffects(metrics, tags, "sleepScore", {
+        onFit: (input) => rowDays.push(...input.rowDays)
+      })
+      const march28 = metrics.findIndex((day) => day.date === "2026-03-28")
+      expect(rowDays[march28 + 1] - rowDays[march28]).toBe(1)
+    } finally {
+      restoreTimezone(original)
+    }
+  })
+
+  it("scales a lag-only Optimal contribution by the days that follow no tag", () => {
+    const rng = createSeededRng(9)
+    const metrics: DailyMetricRow[] = []
+    const tags: TagEntryRow[] = []
+    for (let index = 0; index < 200; index += 1) {
+      const date = isoDate(index)
+      const tagDay = index % 5 === 0
+      metrics.push(
+        sleepDay(date, tagDay ? null : 70 + (index % 5 === 1 ? 8 : 0) + gaussian(rng))
+      )
+      if (tagDay) tags.push(tagRow(date, "late run"))
+      tags.push(tagRow(date, "anchor"))
+    }
+    const model = calculateTagEffects(metrics, tags, "sleepScore")!
+    const effect = model.effects.get("late run")!
+    const row = calculateOptimalDay(metrics, tags, {
+      target: "sleep",
+      includedTags: ["late run"],
+      adjustedModels: { sleepScore: model }
+    }).contributions.find((candidate) => candidate.tag === "late run")
+
+    // 40 of the 160 scored days follow a tag day, so 75% of the lag
+    // coefficient is new relative to the baseline.
+    expect(row?.deltas.sleepScore).toBeCloseTo(0.75 * effect.nextDayEffect!, 1)
+  })
+
+  it("gives inseparable tags no observed fallback in Optimal", () => {
+    const rng = createSeededRng(5)
+    const metrics: DailyMetricRow[] = []
+    const tags: TagEntryRow[] = []
+    for (let index = 0; index < 200; index += 1) {
+      const date = isoDate(index)
+      const together = index % 4 === 0
+      metrics.push(sleepDay(date, 70 + (together ? 9 : 0) + gaussian(rng)))
+      if (together) tags.push(tagRow(date, "wine"), tagRow(date, "party"))
+      tags.push(tagRow(date, "anchor"))
+    }
+    // The case that reached the conflict fallback: unidentifiable shares
+    // that oppose a strong observed gap would each have received it.
+    const fitted = calculateTagEffects(metrics, tags, "sleepScore")!
+    const model = {
+      ...fitted,
+      effects: new Map(
+        [...fitted.effects].map(([tag, effect]) => [
+          tag,
+          tag === "anchor" ? effect : { ...effect, sameDayEffect: -3, nextDayEffect: null }
+        ])
+      )
+    }
+    expect(fitted.effects.get("wine")?.sameDayIdentifiable).toBe(false)
+    const result = calculateOptimalDay(metrics, tags, {
+      target: "sleep",
+      adjustedModels: { sleepScore: model }
+    })
+
+    for (const tag of ["wine", "party"]) {
+      const row = [...result.contributions, ...result.otherEligibleTags].find(
+        (candidate) => candidate.tag === tag
+      )
+      expect(row?.deltas.sleepScore ?? null).toBeNull()
+    }
+  })
+
+  it("corrects card badges across both score models", () => {
+    const effectWith = (tag: string, pValue: number) => ({
+      tag,
+      daysWithTag: 40,
+      sameDayEffect: 5,
+      sameDayConfidence: "high" as const,
+      sameDayStandardError: 1,
+      sameDayIndex: 0,
+      nextDayEffect: null,
+      nextDayConfidence: null,
+      nextDayStandardError: null,
+      nextDayIndex: null,
+      sameDayIdentifiable: true,
+      nextDayIdentifiable: true,
+      confoundedWith: [],
+      steadyStateEffect: 5,
+      steadyStateStandardError: 1,
+      steadyStateConfidence: (pValue < 0.05 ? "high" : "low") as "high" | "low",
+      steadyStatePValue: pValue,
+      steadyStateSupport: { tagged: 40, comparison: 160 }
+    })
+    const modelWith = (metric: "sleepScore" | "readinessScore", tag: string, p: number) => ({
+      metric,
+      effects: new Map([[tag, effectWith(tag, p)]]),
+      modeledDays: 200,
+      untaggedDays: 0,
+      lambda: 4,
+      covariance: [[1]]
+    })
+    // The review's example: p = .04 alone stays High in its own model, but
+    // its q-value across the pooled pair is .08.
+    const levels = pooledSteadyStateConfidence([
+      modelWith("sleepScore", "tea", 0.04),
+      modelWith("readinessScore", "nap", 0.9)
+    ])
+
+    expect(levels.get("sleepScore:tea")).toBe("medium")
+    expect(levels.get("readinessScore:nap")).toBe("low")
   })
 })

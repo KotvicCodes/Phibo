@@ -409,13 +409,16 @@ describe("getAdjustedTagInsights mixed-mode ranking", () => {
   it("compares fallback and adjusted candidates on the same scale", () => {
     const { metrics, tags } = buildMixed()
     const correlations = calculateTagCorrelations(metrics, tags)
-    const readinessModel = mockModel([
-      mockEffect({
-        tag: "plunge",
-        sameDayEffect: 2.2,
-        sameDayConfidence: "high"
-      })
-    ])
+    const readinessModel: TagEffectsModel = {
+      ...mockModel([
+        mockEffect({
+          tag: "plunge",
+          sameDayEffect: 2.2,
+          sameDayConfidence: "high"
+        })
+      ]),
+      metric: "readinessScore"
+    }
     const adjusted = getAdjustedTagInsights(
       { sleepScore: null, readinessScore: readinessModel },
       correlations,

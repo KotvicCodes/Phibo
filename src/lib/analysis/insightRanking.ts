@@ -11,6 +11,7 @@ import { roundToOne } from "./shared"
 import type { ConfidenceLevel } from "./stats"
 import {
   adjustedHeadlineEffectWithSe,
+  pooledSteadyStateConfidence,
   summedEffectConfidence,
   type TagEffectsModel
 } from "./tagEffects"
@@ -78,6 +79,10 @@ export function getAdjustedTagInsights(
     return naive
   }
 
+  const pooledConfidence = pooledSteadyStateConfidence([
+    models.sleepScore,
+    models.readinessScore
+  ])
   const candidates: TagInsight[] = []
   for (const metric of primaryMetrics) {
     const model = models[metric]
@@ -103,8 +108,15 @@ export function getAdjustedTagInsights(
     }
     for (const correlation of correlations) {
       const effect = model.effects.get(correlation.tag)
-      const guardedWithSe = adjustedHeadlineEffectWithSe(model, correlation.tag)
-      const guarded = guardedWithSe?.effect ?? null
+      // The cards are picked from the sleep and readiness models together,
+      // so whether the model may speak, and its badge, use the confidence
+      // corrected across that pooled family (the detail panel reads the
+      // same pooled value).
+      const pooledLevel = pooledConfidence.get(`${metric}:${correlation.tag}`) ?? null
+      const guarded =
+        pooledLevel === "medium" || pooledLevel === "high"
+          ? (effect?.steadyStateEffect ?? null)
+          : null
       // The raw ungated sum distinguishes "the model estimated this tag
       // but cannot attest a reliable effect" from "the model was never
       // able to estimate it". Without this, a confounded tag partialled
@@ -141,14 +153,13 @@ export function getAdjustedTagInsights(
         } else {
           value = guarded
           evidence = "adjusted"
-          // The steady-state confidence is Benjamini-Hochberg corrected
-          // across every tag's steady-state contrast in the model, because
-          // the cards are the winners of a search over exactly that family;
-          // an unadjusted z-score would undo the correction. It is gated on
-          // the model's own sample, never on the correlations' counts
-          // (which by default drop untagged days), so the card and the
-          // detail panel always show the same badge.
-          adjustedConfidence = summedEffectConfidence(model, correlation.tag) ?? undefined
+          // Benjamini-Hochberg corrected across every tag's steady-state
+          // contrast in both score models, the family the ranked cards are
+          // searched from; an unadjusted z-score or a single model's family
+          // would undo part of that correction. Gated on the model's own
+          // sample, never the correlations' counts (which by default drop
+          // untagged days), so the card and the detail panel always agree.
+          adjustedConfidence = pooledLevel ?? undefined
         }
       } else if (rawSum !== null) {
         // All components are low confidence. The model still estimated

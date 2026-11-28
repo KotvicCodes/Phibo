@@ -14,10 +14,11 @@
     type InsightConfidenceModel,
     type InsightPairConfidence
   } from "../lib/analysis/insightConfidence"
+  import type { ConfidenceLevel } from "../lib/analysis/stats"
   import {
     calculateTagEffectsMemoized,
     peekTagEffects,
-    summedEffectConfidence,
+    pooledSteadyStateConfidence,
     type TagEffectsModel
   } from "../lib/analysis/tagEffects"
   import type { DailyMetricRow, TagEntryRow } from "../lib/db/types"
@@ -136,7 +137,8 @@
           ? undefined
           : (insightConfidenceMap.get(insightKey(selectedInsight)) ?? null),
         selectedInsight.metric === "sleepScore" ? sleepEffects : readinessEffects,
-        effectsReady
+        effectsReady,
+        pooledSteadyStateConfidence([sleepEffects, readinessEffects])
       )
     : []
 
@@ -269,7 +271,8 @@
   function adjustedEffectStats(
     item: TagInsight,
     model: TagEffectsModel | null,
-    ready: boolean
+    ready: boolean,
+    pooledConfidence: Map<string, ConfidenceLevel>
   ): InsightStat[] {
     if (!ready) {
       return [
@@ -336,16 +339,12 @@
         value: "n/a"
       })
     }
-    // With both components the card ranks on their full sum, which has its
-    // own precision (the two columns overlap) and its own family-corrected
-    // badge, the same one the card shows. Both components always count:
-    // dropping a nonsignificant one would change the quantity.
-    if (
-      effect?.sameDayEffect != null &&
-      effect.nextDayEffect != null &&
-      effect.steadyStateEffect !== null
-    ) {
-      const level = summedEffectConfidence(model, item.tag)
+    // The card ranks on the steady-state contrast (the full sum of the
+    // columns the tag earned, so also a lag-only one), which has its own
+    // precision and the same badge the card shows: corrected across both
+    // score models, the family the cards are picked from.
+    if (effect?.steadyStateEffect != null) {
+      const level = pooledConfidence.get(`${model.metric}:${item.tag}`) ?? null
       stats.push({
         helper:
           level === null
@@ -375,7 +374,8 @@
     metrics: DailyMetricRow[],
     confidence: InsightPairConfidence | null | undefined,
     effectsModel: TagEffectsModel | null,
-    effectsModelReady: boolean
+    effectsModelReady: boolean,
+    pooledConfidence: Map<string, ConfidenceLevel>
   ): InsightStat[] {
     const correlation = correlations.find((correlation) => correlation.tag === item.tag)
     const daysWithoutTag =
@@ -447,7 +447,12 @@
         // land, so the observed row reads from the raw correlation instead.
         value: formatMetricDelta(correlation?.deltas[item.metric] ?? null)
       },
-      ...adjustedEffectStats(item, effectsModel, effectsModelReady),
+      ...adjustedEffectStats(
+        item,
+        effectsModel,
+        effectsModelReady,
+        pooledConfidence
+      ),
       ...metricStats
     ]
   }
@@ -795,8 +800,9 @@
           <strong>Next day</strong> is the same model's estimate of the tag's
           carry-over onto the following day. The rewarding and concerning
           cards rank tags by the model's total effect, today plus the
-          next-day carry-over, counting only the parts the model is at
-          least medium-confident about. The observed effect stays the
+          next-day carry-over, always counting both parts; the model only
+          speaks when that combined effect is at least medium-confident.
+          The observed effect stays the
           anchor: when the model cannot speak confidently, or points in the
           opposite direction from a significant observed effect, the card
           shows the observed effect instead and says so. A tag always

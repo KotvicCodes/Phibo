@@ -188,15 +188,35 @@ export function calculateOptimalDay(
             usedObservedFallback[key] = true
             return observed
           }
-          // The absence share comes from this score's own observations,
-          // the same population its baseline and model use: rows without
-          // this score (an import of unrelated metrics) must not dilute it.
-          const scoredDays = metrics.filter((day) => day[key] != null).length
-          if (scoredDays === 0) return null
-          const scoredTagDays = daysWithTag.filter(
-            (day) => day[key] != null
-          ).length
-          return guarded * (1 - scoredTagDays / scoredDays)
+          // Each component is scaled by its own absence share among this
+          // score's observations (the population its baseline and model
+          // use): the same-day effect by the share of scored days without
+          // the tag, the next-day effect by the share of scored days that
+          // do not follow a tag day, since the baseline already contains
+          // each effect on the days it applies to. Rows without this score
+          // (an import of unrelated metrics) must not dilute either share.
+          const scored = metrics.filter((day) => day[key] != null)
+          if (scored.length === 0) return null
+          const sameDayShare =
+            1 - scored.filter((day) => taggedDates.has(day.date)).length / scored.length
+          const nextDayShare =
+            1 -
+            scored.filter((day) => taggedDates.has(previousDate(day.date))).length /
+              scored.length
+          return (
+            (effect?.sameDayEffect ?? 0) * sameDayShare +
+            (effect?.nextDayEffect ?? 0) * nextDayShare
+          )
+        }
+        // A tag the model cannot separate from other columns contributes
+        // nothing on its own: its share of the joint effect is arbitrary,
+        // and the observed fallbacks below would hand every member of the
+        // group the same shared delta, which Optimal would then add twice.
+        if (
+          effect != null &&
+          (!effect.sameDayIdentifiable || !effect.nextDayIdentifiable)
+        ) {
+          return null
         }
         if (rawSum !== null) {
           if (opposes(rawSum)) {
@@ -636,4 +656,10 @@ function mapCategories<Value>(compute: (key: ScoreCategory) => Value) {
 
 function clampScore(value: number) {
   return Math.min(100, Math.max(0, value))
+}
+
+// The calendar day before a YYYY-MM-DD date, independent of timezone.
+function previousDate(date: string) {
+  const [year, month, day] = date.split("-").map(Number)
+  return new Date(Date.UTC(year, month - 1, day - 1)).toISOString().slice(0, 10)
 }

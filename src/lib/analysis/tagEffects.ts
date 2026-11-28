@@ -46,6 +46,11 @@ export interface TagEffect {
   steadyStateEffect: number | null
   steadyStateStandardError: number | null
   steadyStateConfidence: ConfidenceLevel | null
+  // Unadjusted p-value of the steady-state contrast and the day counts its
+  // confidence is gated on, so a caller searching several models at once
+  // can correct across that wider family (see pooledSteadyStateConfidence).
+  steadyStatePValue: number | null
+  steadyStateSupport: { tagged: number; comparison: number } | null
 }
 
 export interface TagEffectsModel {
@@ -89,6 +94,14 @@ function dayNumber(date: string) {
   return Date.parse(`${date}T12:00:00`) / 86400000
 }
 
+// Whole calendar-day number from the date's own fields, independent of the
+// local timezone: consecutive dates always differ by exactly 1, even where
+// local noon moves across a daylight saving change.
+function calendarDayNumber(date: string) {
+  const [year, month, day] = date.split("-").map(Number)
+  return Date.UTC(year, month - 1, day) / 86400000
+}
+
 // Fits one ridge model per metric: outcome = intercept + tag effects
 // + next-day (lag-1) tag effects + day-of-week + linear trend.
 //
@@ -105,7 +118,9 @@ function dayNumber(date: string) {
 export function calculateTagEffects(
   metrics: DailyMetricRow[],
   tags: TagEntryRow[],
-  metric: AdjustedEffectMetric
+  metric: AdjustedEffectMetric,
+  // Test seam: sees the calendar day of each fitted row.
+  options: { onFit?: (input: { rowDays: number[] }) => void } = {}
 ): TagEffectsModel | null {
   if (tags.length === 0) return null
 
@@ -206,12 +221,15 @@ export function calculateTagEffects(
   const lambda = selectRidgeLambda(rows, outcomes)
   // Serial-correlation-robust errors over calendar lags: persistent scores
   // and streaky tags otherwise pass for many independent observations.
+  // Whole calendar days from the date fields: local-noon timestamps shift
+  // by an hour across a daylight saving change, which made day numbers
+  // fractional or, rounded, put two dates on one day.
+  const rowDays = sampleDays.map((day) => calendarDayNumber(day.date))
+  options.onFit?.({ rowDays })
   const fit = fitRidge(rows, outcomes, {
     lambda,
     neweyWestLags: "auto",
-    // Whole calendar days: local-noon timestamps are an hour apart across a
-    // daylight saving change, which would make the day numbers fractional.
-    rowDays: sampleDays.map((day) => Math.round(dayNumber(day.date)))
+    rowDays
   })
   if (fit === null) return null
 
@@ -249,7 +267,9 @@ export function calculateTagEffects(
       confoundedWith: [],
       steadyStateEffect: null,
       steadyStateStandardError: null,
-      steadyStateConfidence: null
+      steadyStateConfidence: null,
+      steadyStatePValue: null,
+      steadyStateSupport: null
     }
     effects.set(tag, created)
     return created
@@ -353,6 +373,7 @@ export function calculateTagEffects(
     if (!state.usable) return
     state.effect.steadyStateEffect = state.sum
     state.effect.steadyStateStandardError = state.standardError
+    state.effect.steadyStatePValue = state.pValue
     // Gated on the model's own sample, the same counts every view uses:
     // the support of the columns in the contrast, so a lag-only tag is
     // judged by its next-day days, and a two-column contrast by the
@@ -360,6 +381,10 @@ export function calculateTagEffects(
     const support = columnSupport.get(state.effect.tag) ?? [state.effect.daysWithTag]
     const taggedSupport = Math.min(...support)
     const comparisonSupport = Math.min(...support.map((count) => modeledDays - count))
+    state.effect.steadyStateSupport = {
+      tagged: taggedSupport,
+      comparison: comparisonSupport
+    }
     state.effect.steadyStateConfidence = confidenceFromPValue(
       steadyStateQValues[index],
       taggedSupport,
@@ -440,6 +465,37 @@ export function summedEffectConfidence(
   tag: string
 ): ConfidenceLevel | null {
   return model?.effects.get(tag)?.steadyStateConfidence ?? null
+}
+
+// Steady-state confidence corrected across every tag's contrast in several
+// models at once, keyed "metric:tag". The Insights cards are picked from
+// the sleep and readiness models together, so their badges (and the detail
+// panel's, which must match) are corrected across that whole pooled family,
+// not each model's own. Gated on each contrast's own model-sample support.
+export function pooledSteadyStateConfidence(
+  models: Array<TagEffectsModel | null>
+): Map<string, ConfidenceLevel> {
+  const members: Array<{ key: string; effect: TagEffect }> = []
+  for (const model of models) {
+    if (model === null) continue
+    for (const effect of model.effects.values()) {
+      if (effect.steadyStatePValue !== null && effect.steadyStateSupport !== null) {
+        members.push({ key: `${model.metric}:${effect.tag}`, effect })
+      }
+    }
+  }
+  const qValues = benjaminiHochberg(
+    members.map((member) => member.effect.steadyStatePValue)
+  )
+  const levels = new Map<string, ConfidenceLevel>()
+  members.forEach((member, index) => {
+    const support = member.effect.steadyStateSupport!
+    levels.set(
+      member.key,
+      confidenceFromPValue(qValues[index], support.tagged, support.comparison)
+    )
+  })
+  return levels
 }
 
 // Guarded variant of the combined same-day prediction for a tag selection:
