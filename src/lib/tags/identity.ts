@@ -1,0 +1,59 @@
+import type { TagEntryRow } from "../db/types"
+
+// One tag-identity policy for the whole app: labels that differ only in
+// case are the same tag. The picker, rename, chip grouping, and duplicate
+// cleanup already compare this way; analysis and filters use it too.
+export function getTagIdentityKey(label: string) {
+  return label.toLocaleLowerCase()
+}
+
+export function isSameTag(left: string, right: string) {
+  return getTagIdentityKey(left) === getTagIdentityKey(right)
+}
+
+// The display spelling of each tag: the first spelling in entry order, the
+// same choice the known-label lists make.
+export function buildCanonicalTagLabels(entries: TagEntryRow[]) {
+  const labels = new Map<string, string>()
+
+  for (const entry of entries) {
+    const key = getTagIdentityKey(entry.tag)
+
+    if (!labels.has(key)) {
+      labels.set(key, entry.tag)
+    }
+  }
+
+  return labels
+}
+
+// Rewrites case variants ("Sauna", "sauna") to one spelling so analysis
+// groups, Explore matching, and counts treat them as a single tag.
+export function canonicalizeTagEntries(entries: TagEntryRow[]) {
+  const labels = buildCanonicalTagLabels(entries)
+
+  return entries.map((entry) => {
+    const label = labels.get(getTagIdentityKey(entry.tag)) ?? entry.tag
+
+    return label === entry.tag ? entry : { ...entry, tag: label }
+  })
+}
+
+// Maps saved labels onto the current spelling of the same tag, dropping
+// labels that no longer exist and duplicates that collapse together.
+export function matchSavedTagLabels(saved: string[], available: string[]) {
+  const availableByKey = new Map(
+    available.map((label) => [getTagIdentityKey(label), label])
+  )
+  const matched: string[] = []
+
+  for (const label of saved) {
+    const current = availableByKey.get(getTagIdentityKey(label))
+
+    if (current && !matched.includes(current)) {
+      matched.push(current)
+    }
+  }
+
+  return matched
+}

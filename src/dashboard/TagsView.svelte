@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isSameTag } from "../lib/tags/identity"
   import type {
     DailyMetricRow,
     DeletedTagIdRow,
@@ -104,8 +105,10 @@
       : tagDays.filter((day) =>
           tagsFilterTags.every(
             (tag) =>
-              day.entries.some((entry) => entry.tag === tag) ||
-              day.deleted.some((row) => row.entry?.tag === tag)
+              day.entries.some((entry) => isSameTag(entry.tag, tag)) ||
+              day.deleted.some(
+                (row) => row.entry !== undefined && isSameTag(row.entry.tag, tag)
+              )
           )
         )
   // With no filter active the log lists every day in the data range, so
