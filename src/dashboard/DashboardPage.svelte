@@ -17,6 +17,7 @@
   } from "../lib/db/types"
   import { OuraApiError, validateOuraToken } from "../lib/oura/client"
   import { importOuraFiles, OuraImportError } from "../lib/oura/import"
+  import { ImportRunCancelledError } from "../lib/oura/importRun"
   import { syncOuraRange } from "../lib/oura/sync"
   import { daysAgo, formatInputDate, shiftDate } from "./format"
   import { exploreMetricCategories } from "./exploreCharts"
@@ -277,7 +278,10 @@
           ? `Imported ${result.dailyMetrics.length} days and ${result.tagEntries.length} tags from ${result.filesImported} Oura files.${skippedText}${ignoredText}`
           : `Imported ${result.dailyMetrics.length} days. No tags were found in this export; existing local tags remain available.${skippedText}${ignoredText}`
     } catch (error) {
-      importMessage = formatOuraImportError(error)
+      importMessage =
+        error instanceof ImportRunCancelledError
+          ? "Import stopped because local data was deleted. Nothing was imported."
+          : formatOuraImportError(error)
     } finally {
       isImporting = false
     }
@@ -477,6 +481,10 @@
   }
 
   function formatOuraConnectionError(error: unknown) {
+    if (error instanceof ImportRunCancelledError) {
+      return "Sync stopped because local data was deleted. Nothing was saved."
+    }
+
     if (error instanceof OuraApiError) {
       if (error.status === 401) {
         return "Oura rejected this key. Check that it is active and pasted correctly."
@@ -707,6 +715,7 @@
       {updateShowTagCounts}
       {updateTagTimingMode}
       {cycleExploreMetricPreference}
+      isImportOrSyncRunning={isImporting || isSyncing}
       onDataDeleted={handleDataDeleted}
       onTagRenamed={handleTagRenamed}
     />

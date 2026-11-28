@@ -2,6 +2,7 @@ import JSZip from "jszip"
 import Papa from "papaparse"
 import { db } from "../db"
 import { filterTombstonedTagEntries, getDeletedTagIdSet } from "../tags/store"
+import { assertImportRunActive, ImportRunCancelledError } from "./importRun"
 import {
   mapTagEntries,
   mergeDailyMetrics,
@@ -139,6 +140,8 @@ export async function importOuraFiles(files: File[]) {
       db.deletedTagIds,
       db.importRuns,
       async () => {
+        await assertImportRunActive(importRunId)
+
         if (dailyMetrics.length > 0) {
           // Merge into any previously stored rows so importing a subset of
           // files (for example only workout.csv) does not null out metrics
@@ -183,6 +186,10 @@ export async function importOuraFiles(files: File[]) {
       unsupportedFiles: expandedFiles.unsupported
     } satisfies OuraImportResult
   } catch (error) {
+    if (error instanceof ImportRunCancelledError) {
+      throw error
+    }
+
     await db.importRuns.update(importRunId, {
       errorMessage:
         error instanceof Error ? error.message : "Unknown Oura import error",

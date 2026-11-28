@@ -1,6 +1,7 @@
 import { db } from "../db"
 import { filterTombstonedTagEntries, getDeletedTagIdSet } from "../tags/store"
 import { fetchOuraCollection } from "./client"
+import { assertImportRunActive, ImportRunCancelledError } from "./importRun"
 import {
   mapTagEntries,
   mergeDailyMetrics,
@@ -78,6 +79,8 @@ export async function syncOuraRange(
       db.deletedTagIds,
       db.importRuns,
       async () => {
+        await assertImportRunActive(importRunId)
+
         // Merge into any previously stored rows: a sync only fetches a few
         // collections, so putting whole rows would null out file-only
         // fields (SpO2, stress, resilience, cardiovascular age, VO2 max,
@@ -112,6 +115,10 @@ export async function syncOuraRange(
       tagEntries
     }
   } catch (error) {
+    if (error instanceof ImportRunCancelledError) {
+      throw error
+    }
+
     await db.importRuns.update(importRunId, {
       finishedAt: new Date().toISOString(),
       status: "error",
