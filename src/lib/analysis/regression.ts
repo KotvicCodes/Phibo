@@ -426,7 +426,7 @@ function neweyWestMiddle(
 ) {
   const featureCount = columns.length
   const n = residuals.length
-  const days = rowDays ?? residuals.map((_, index) => index)
+  const days = (rowDays ?? residuals.map((_, index) => index)).map(Math.round)
   const firstDay = Math.min(...days)
   const span = Math.max(...days) - firstDay + 1
   const byDay: Array<number[] | null> = new Array(span).fill(null)

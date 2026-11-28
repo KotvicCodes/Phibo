@@ -263,3 +263,50 @@ describe("Optimal frequency scaling (#8)", () => {
     expect(contribution([...metrics, ...extraRows], [...tags, ...extraTags])).toBe(before)
   })
 })
+
+describe("review follow-ups", () => {
+  it("fits across a daylight saving change without fractional day numbers", () => {
+    const originalTimezone = process.env.TZ
+    process.env.TZ = "America/New_York"
+    try {
+      const rng = createSeededRng(4)
+      const metrics: DailyMetricRow[] = []
+      const tags: TagEntryRow[] = []
+      for (let index = 0; index < 120; index += 1) {
+        const date = isoDate(index, "2026-02-01")
+        const tagged = rng() < 0.3
+        metrics.push(sleepDay(date, 70 + (tagged ? 6 : 0) + gaussian(rng) * 3))
+        if (tagged) tags.push(tagRow(date, "sauna"))
+      }
+
+      const model = calculateTagEffects(metrics, tags, "sleepScore")
+
+      expect(model?.effects.get("sauna")?.steadyStateEffect).not.toBeNull()
+    } finally {
+      process.env.TZ = originalTimezone
+    }
+  })
+
+  it("judges a lag-only steady state by its next-day support", () => {
+    // Tagged only on the last day before every gap in the scores, so the
+    // tag days themselves are unscored but the following days are scored.
+    const rng = createSeededRng(9)
+    const metrics: DailyMetricRow[] = []
+    const tags: TagEntryRow[] = []
+    for (let index = 0; index < 200; index += 1) {
+      const date = isoDate(index)
+      const tagDay = index % 5 === 0
+      const afterTag = index % 5 === 1
+      metrics.push(sleepDay(date, tagDay ? null : 70 + (afterTag ? 8 : 0) + gaussian(rng)))
+      if (tagDay) tags.push(tagRow(date, "late run"))
+      tags.push(tagRow(date, "anchor"))
+    }
+
+    const effect = calculateTagEffects(metrics, tags, "sleepScore")!.effects.get("late run")!
+
+    expect(effect.sameDayEffect).toBeNull()
+    expect(effect.nextDayEffect).not.toBeNull()
+    expect(effect.steadyStateConfidence).toBe("high")
+    expect(adjustedHeadlineEffect(effect)).toBeCloseTo(effect.nextDayEffect!, 10)
+  })
+})

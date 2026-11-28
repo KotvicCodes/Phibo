@@ -209,7 +209,9 @@ export function calculateTagEffects(
   const fit = fitRidge(rows, outcomes, {
     lambda,
     neweyWestLags: "auto",
-    rowDays: sampleDays.map((day) => dayNumber(day.date))
+    // Whole calendar days: local-noon timestamps are an hour apart across a
+    // daylight saving change, which would make the day numbers fractional.
+    rowDays: sampleDays.map((day) => Math.round(dayNumber(day.date)))
   })
   if (fit === null) return null
 
@@ -321,6 +323,15 @@ export function calculateTagEffects(
   // evidence that it is zero). Each tag's contrast is one test in a family
   // across all tags, corrected with Benjamini-Hochberg, because the cards
   // are the winners of a search over that family.
+  // Days supporting each column of a tag: tag days for the same-day column,
+  // days after a tag day for the next-day column.
+  const columnSupport = new Map<string, number[]>()
+  for (const column of [...sameDayTags, ...lagTags]) {
+    columnSupport.set(column.tag, [
+      ...(columnSupport.get(column.tag) ?? []),
+      column.count
+    ])
+  }
   const steadyStates = Array.from(effects.values()).map((effect) => {
     const indices = [effect.sameDayIndex, effect.nextDayIndex].filter(
       (index): index is number => index !== null
@@ -342,11 +353,17 @@ export function calculateTagEffects(
     if (!state.usable) return
     state.effect.steadyStateEffect = state.sum
     state.effect.steadyStateStandardError = state.standardError
-    // Gated on the model's own sample, the same counts every view uses.
+    // Gated on the model's own sample, the same counts every view uses:
+    // the support of the columns in the contrast, so a lag-only tag is
+    // judged by its next-day days, and a two-column contrast by the
+    // thinner of its columns on either side.
+    const support = columnSupport.get(state.effect.tag) ?? [state.effect.daysWithTag]
+    const taggedSupport = Math.min(...support)
+    const comparisonSupport = Math.min(...support.map((count) => modeledDays - count))
     state.effect.steadyStateConfidence = confidenceFromPValue(
       steadyStateQValues[index],
-      state.effect.daysWithTag,
-      modeledDays - state.effect.daysWithTag
+      taggedSupport,
+      comparisonSupport
     )
   })
 
