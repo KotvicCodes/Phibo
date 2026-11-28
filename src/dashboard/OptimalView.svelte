@@ -64,12 +64,13 @@
     const excluded = alignTagLabels(optimalExcludedTags, canonicalTagLabels)
     const included = alignTagLabels(optimalIncludedTags, canonicalTagLabels)
 
-    if (excluded.join("\n") !== optimalExcludedTags.join("\n")) {
+    if (
+      excluded.join("\n") !== optimalExcludedTags.join("\n") ||
+      included.join("\n") !== optimalIncludedTags.join("\n")
+    ) {
       optimalExcludedTags = excluded
-    }
-
-    if (included.join("\n") !== optimalIncludedTags.join("\n")) {
       optimalIncludedTags = included
+      saveOptimalOverrides(excluded, included)
     }
   }
   // Ridge models per category, fit deferred so the view paints first.
