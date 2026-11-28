@@ -295,7 +295,10 @@ export function buildAllKnownTags(
   for (const row of deletedRows) {
     const label = row.entry?.tag
 
-    if (!label) {
+    // A deleted Oura label stays offered because the next import can bring
+    // it back; a deleted user-created label only lived in the app, so once
+    // its last entry is gone it leaves the lists.
+    if (!label || row.entry?.source === "user") {
       continue
     }
 

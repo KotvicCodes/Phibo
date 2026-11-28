@@ -3,8 +3,10 @@ import "fake-indexeddb/auto"
 
 import { beforeEach, describe, expect, it } from "vitest"
 
+import { buildAllKnownTags } from "../../dashboard/tagDays"
 import { db } from "../db"
 import { importOuraFiles } from "../oura/import"
+import { buildTagBackup, restoreTagBackup } from "./backup"
 import { mapTagEntries } from "../oura/normalizer"
 import {
   addUserTagEntry,
@@ -128,18 +130,19 @@ describe("import and tombstone round trips", () => {
     ).toHaveLength(1)
   })
 
-  it("gives user-created tags no tombstone, so restore relies on session rows", async () => {
+  it("tombstones user-created tags too, and restore removes the tombstone", async () => {
     const entry = await addUserTagEntry({
       date: "2026-01-05",
       tag: "sauna",
       comment: null
     })
     const { tombstones, sessionRows } = await deleteTagEntries([entry.id])
-    expect(tombstones).toHaveLength(0)
-    expect(await db.deletedTagIds.count()).toBe(0)
+    expect(tombstones.map((row) => row.id)).toEqual([entry.id])
+    expect(await db.deletedTagIds.count()).toBe(1)
     expect(sessionRows).toHaveLength(1)
     await restoreTagEntries(sessionRows)
     expect(await storedTagLabels()).toEqual(["2026-01-05:sauna"])
+    expect(await db.deletedTagIds.count()).toBe(0)
   })
 
   it("restore drops the tombstone without duplicating an already-active tag", async () => {
@@ -288,5 +291,56 @@ describe("local edits survive re-imports (#4)", () => {
       tag: "wine",
       comment: "second"
     })
+  })
+})
+
+describe("user-created deletions (#6, #10)", () => {
+  it("keeps a deleted user-created tag deleted when an older backup is restored", async () => {
+    const entry = await addUserTagEntry({ date: "2026-01-05", tag: "sauna", comment: null })
+    const olderBackup = buildTagBackup(
+      await db.tagEntries.toArray(),
+      await db.deletedTagIds.toArray()
+    )
+    await deleteTagEntries([entry.id])
+
+    const result = await restoreTagBackup(olderBackup)
+
+    expect(result.added).toBe(0)
+    expect(await db.tagEntries.count()).toBe(0)
+  })
+
+  it("lets the duplicate cleanup undo restore removed user-created entries exactly", async () => {
+    await importSampleTags()
+    const userDuplicate = await addUserTagEntry({
+      date: "2026-01-01",
+      tag: "alcohol",
+      comment: "my own note"
+    })
+    const duplicateIds = findDuplicateTagEntryIds(
+      await db.tagEntries.orderBy("date").toArray()
+    )
+    expect(duplicateIds).toEqual([userDuplicate.id])
+
+    const { tombstones } = await deleteTagEntries(duplicateIds)
+    // The undo keeps these ids, also across reloads via the tombstones.
+    const undoIds = tombstones.map((row) => row.id)
+    expect(undoIds).toEqual([userDuplicate.id])
+
+    await restoreTagEntriesExact(undoIds)
+    expect(await db.tagEntries.get(userDuplicate.id)).toEqual(userDuplicate)
+  })
+
+  it("drops a fully deleted user-created label from the known labels, but keeps an Oura one", async () => {
+    await importSampleTags()
+    const entry = await addUserTagEntry({ date: "2026-01-05", tag: "sauna", comment: null })
+    await deleteTagEntries([entry.id, "oura-3"])
+
+    const labels = buildAllKnownTags(
+      await db.tagEntries.toArray(),
+      await db.deletedTagIds.toArray()
+    )
+
+    expect(labels).toContain("caffeine")
+    expect(labels).not.toContain("sauna")
   })
 })

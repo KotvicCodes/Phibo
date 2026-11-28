@@ -176,15 +176,15 @@ export async function deleteTagEntries(ids: string[]) {
       // chip until the dashboard closes, whatever the tag's source.
       sessionRows.push({ id, deletedAt, entry })
 
-      // Tombstones exist so a re-import or resync cannot resurrect deleted
-      // Oura tags. They are backend-only; nothing displays them. User-created
-      // tags never come back from an import, so they get no tombstone.
-      if (entry.source !== "user") {
-        const tombstone = { id, deletedAt, entry }
+      // Tombstones are backend-only; nothing displays them. They keep a
+      // re-import, resync, or older backup restore from resurrecting the
+      // entry, and their snapshot lets the duplicate cleanup undo restore
+      // it exactly, after a reload too. User-created entries need both as
+      // much as Oura ones: a backup restore would otherwise bring them back.
+      const tombstone = { id, deletedAt, entry }
 
-        await db.deletedTagIds.put(tombstone)
-        tombstones.push(tombstone)
-      }
+      await db.deletedTagIds.put(tombstone)
+      tombstones.push(tombstone)
     }
   })
 
