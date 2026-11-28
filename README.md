@@ -45,7 +45,7 @@ The exact thresholds live in `src/lib/analysis/` (`tagEffects.ts`, `regression.t
 
 Phibo is designed as a local-first tool. The recommended import flow reads your Oura export files in the extension and stores parsed records locally with Dexie/IndexedDB.
 
-Your Oura data is not uploaded by Phibo. Health metrics, tags, comments, dates, and tokens stay on your device. If you use the optional Oura API key sync, the key is saved locally in the browser extension storage so the extension can fetch your data from Oura. Error messages are kept privacy-safe: import errors use fixed messages plus counts (files parsed, unreadable files, unrecognized files, rows with invalid dates). File names, paths, headers, parser or exception text, raw values, tag comments, tokens, and dates are never shown in errors or saved to the local import history. A failed API sync records only the HTTP status.
+Your Oura data is not uploaded by Phibo. Health metrics, tags, comments, dates, and tokens stay on your device. If you use the optional Oura API key sync, the key is saved locally in the browser extension storage so the extension can fetch your data from Oura. Error messages are kept privacy-safe: import errors use fixed messages plus counts (files parsed, unreadable files, unrecognized files, rows with invalid dates). File names, paths, headers, parser or exception text, raw values, tag comments, tokens, and dates never appear in error messages, whether shown on screen or saved as the error of a local import history entry. A failed API sync records only the HTTP status as its error. Import history entries still store the date range they covered, locally on this device.
 
 ## Supported Oura Imports
 

@@ -851,13 +851,18 @@ const timestampDateKeys = [
 ]
 
 function getRawRecordDay(record: OuraRecord) {
-  const directDate = getString(record, ...directDateKeys)
+  const value =
+    getString(record, ...directDateKeys) ??
+    getString(record, ...timestampDateKeys)
 
-  if (directDate) {
-    return directDate.slice(0, 10)
+  if (!value) {
+    return null
   }
 
-  return getString(record, ...timestampDateKeys)?.slice(0, 10) ?? null
+  // Only a bare date or a date followed by a time part yields its first ten
+  // characters. Anything else ("2026-01-05garbage") is returned whole, so
+  // the calendar check rejects it instead of accepting a truncated prefix.
+  return /^\d{4}-\d{2}-\d{2}(?:$|[T ])/.test(value) ? value.slice(0, 10) : value
 }
 
 // A record's calendar day, or null when it has none or its date is not a

@@ -90,6 +90,22 @@ describe("invalid dates", () => {
     expect(isCalendarDate("2026-1-5")).toBe(false)
   })
 
+  it("rejects a date with trailing text instead of truncating it", async () => {
+    const result = await importOuraFiles([
+      jsonFile("dailysleep.json", [
+        { day: "2026-01-05garbage", score: 70 },
+        { day: "2026-01-06", score: 75 },
+        { timestamp: "2026-01-07T21:00:00+01:00", score: 80 }
+      ])
+    ])
+
+    expect(result.invalidDateRows).toBe(1)
+    expect((await db.dailyMetrics.toArray()).map((row) => row.date)).toEqual([
+      "2026-01-06",
+      "2026-01-07"
+    ])
+  })
+
   it("skips rows with malformed or impossible dates and counts them", async () => {
     const result = await importOuraFiles([
       jsonFile("enhancedtag.json", [
