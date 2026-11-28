@@ -144,11 +144,10 @@ describe("fitRidge", () => {
     expect(largeFit.standardErrors[0]).toBeLessThan(smallFit.standardErrors[0])
   })
 
-  it("divides the residual variance by ridge effective degrees of freedom", () => {
-    // One standardized binary column has Gram G = n exactly, so its hat-matrix
-    // trace (the effective dof) is n / (n + lambda), not the raw column count
-    // of 1. Reconstructing the reported SE from that effective dof matches;
-    // the naive n - k denominator would report a larger, different value.
+  it("divides the residual variance by ridge residual degrees of freedom (#13)", () => {
+    // One standardized column: the smoother eigenvalue is h = n / (n + lambda),
+    // so df = h and df2 = h^2, and the residual degrees of freedom are
+    // n - 1 - 2h + h^2 (the intercept takes the 1).
     const n = 40
     const lambda = 10
     const { rows, outcomes } = synthetic(7, n, [5], 20, 6)
@@ -163,15 +162,41 @@ describe("fitRidge", () => {
       const residual = outcomes[i] - fit.intercept - fit.coefficients[0] * x[i]
       rss += residual * residual
     }
-    const effectiveDof = n / (n + lambda)
-    const sigmaSquared = rss / (n - effectiveDof)
+    const h = n / (n + lambda)
+    const sigmaSquared = rss / (n - 1 - 2 * h + h * h)
     const expectedSe = Math.sqrt((sigmaSquared * n) / (n + lambda) ** 2) / scale
     expect(fit.standardErrors[0]).toBeCloseTo(expectedSe, 6)
-    // The old denominator (n - 1) would inflate sigma^2 and the SE.
-    const naiveSe =
-      Math.sqrt((rss / (n - 1)) * (n / (n + lambda) ** 2)) / scale
-    expect(naiveSe).toBeGreaterThan(fit.standardErrors[0])
-    expect(fit.standardErrors[0]).not.toBeCloseTo(naiveSe, 6)
+  })
+
+  it("is calibrated against a known noise variance on the issue's orthogonal design (#13)", () => {
+    // 64 rows, 48 orthogonal standardized columns with X'X = 64 I and
+    // lambda = 64: every smoother eigenvalue is 0.5, df = 24, df2 = 12. The
+    // responses +-8 e_i over all 64 coordinates form a zero-mean ensemble
+    // with covariance I, so averaging the reported coefficient variance over
+    // it must equal the true variance of the linear estimator exactly.
+    const n = 64
+    const p = 48
+    const lambda = 64
+    const rows = Array.from({ length: n }, (_, i) =>
+      Array.from({ length: p }, (_, j) => {
+        const angle = (2 * Math.PI * (Math.floor(j / 2) + 1) * i) / n
+        return Math.SQRT2 * (j % 2 === 0 ? Math.cos(angle) : Math.sin(angle))
+      })
+    )
+    let averageVariance = 0
+    let runs = 0
+    for (let i = 0; i < n; i += 1) {
+      for (const sign of [8, -8]) {
+        const outcomes = Array.from({ length: n }, (_, row) => (row === i ? sign : 0))
+        const fit = fitRidge(rows, outcomes, { lambda })!
+        averageVariance += fit.covariance![0][0]
+        runs += 1
+      }
+    }
+    averageVariance /= runs
+    // The ensemble's covariance is (64 / 64) I = I; the coefficient's true
+    // variance is lambda-shrunk: (1 / (64 + 64))^2 * 64 = 1 / 256.
+    expect(averageVariance).toBeCloseTo(1 / 256, 10)
   })
 
   it("keeps a strong effect above 2 standard errors and pure noise below", () => {
