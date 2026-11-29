@@ -488,6 +488,9 @@ export interface SteadyStateAssessment {
   level: ConfidenceLevel
   pValue: number
   qValue: number
+  // Contrasts in the corrected family, the largest factor a q-value can
+  // carry over its p-value.
+  familySize: number
   support: { tagged: number; comparison: number }
 }
 
@@ -517,6 +520,7 @@ export function pooledSteadyStateAssessments(
       level: confidenceFromPValue(qValue, support.tagged, support.comparison),
       pValue: member.effect.steadyStatePValue!,
       qValue,
+      familySize: members.length,
       support
     })
   })

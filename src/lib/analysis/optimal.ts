@@ -96,9 +96,9 @@ function meetsMediumConfidence(level: ConfidenceLevel | null) {
 
 // Confidence of a rescaled steady-state contribution. Its p-value comes
 // from its own covariance-aware error, and the steady state's family
-// correction carries over as the q/p ratio. The result is never stronger
-// than the steady state's own badge, so equal shares (the same z-score)
-// reproduce it exactly.
+// correction carries over as the q/p ratio (the family size when p is 0).
+// The result is never stronger than the steady state's own badge, so
+// equal shares (the same z-score) reproduce it exactly.
 function contributionLevel(
   weighted: { effect: number; standardError: number | null },
   assessment: SteadyStateAssessment
@@ -109,13 +109,13 @@ function contributionLevel(
   if (!(weighted.standardError > 0)) return null
   const pValue = normalPValueFromZ(weighted.effect / weighted.standardError)
   if (pValue === null) return null
-  const ratio =
+  // A p-value that underflowed to zero has no finite q/p ratio, so the
+  // largest Benjamini-Hochberg factor, the family size, stands in for it.
+  const factor =
     assessment.pValue > 0
-      ? pValue / assessment.pValue
-      : pValue > 0
-        ? Number.POSITIVE_INFINITY
-        : 1
-  const qValue = Math.min(1, Math.max(assessment.qValue, assessment.qValue * ratio))
+      ? assessment.qValue / assessment.pValue
+      : assessment.familySize
+  const qValue = Math.min(1, Math.max(assessment.qValue, pValue * factor))
   return confidenceFromPValue(
     qValue,
     assessment.support.tagged,

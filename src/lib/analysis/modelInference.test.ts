@@ -674,4 +674,65 @@ describe("third review follow-ups", () => {
     expect(row?.deltas.sleepScore ?? null).toBeNull()
     expect(row?.confidences.sleepScore).not.toBe("high")
   })
+
+  it("keeps a significant contribution when the steady-state p-value underflows to zero", () => {
+    // The review's example: 20 and -8 with covariance -0.9 sum to z near 27,
+    // whose p-value is exactly 0, while 0.5 * 20 - 8 = 2 still has p near
+    // .0007 on its own error.
+    const metrics: DailyMetricRow[] = []
+    const tags: TagEntryRow[] = []
+    for (let index = 0; index < 200; index += 1) {
+      const date = isoDate(index)
+      const scored = index % 2 === 0
+      const tagged = scored && index % 4 === 0
+      metrics.push(sleepDay(date, scored ? 70 : null))
+      if (tagged) tags.push(tagRow(date, "tea"))
+    }
+    const model: TagEffectsModel = {
+      metric: "sleepScore",
+      effects: new Map([
+        [
+          "tea",
+          {
+            tag: "tea",
+            daysWithTag: 50,
+            sameDayEffect: 20,
+            sameDayConfidence: "high",
+            sameDayStandardError: 1,
+            sameDayIndex: 0,
+            nextDayEffect: -8,
+            nextDayConfidence: "high",
+            nextDayStandardError: 1,
+            nextDayIndex: 1,
+            sameDayIdentifiable: true,
+            nextDayIdentifiable: true,
+            confoundedWith: [],
+            steadyStateEffect: 12,
+            steadyStateStandardError: Math.sqrt(0.2),
+            steadyStateConfidence: "high",
+            steadyStatePValue: 0,
+            steadyStateSupport: { tagged: 50, comparison: 50 }
+          }
+        ]
+      ]),
+      modeledDays: 100,
+      untaggedDays: 50,
+      lambda: 4,
+      covariance: [
+        [1, -0.9],
+        [-0.9, 1]
+      ]
+    }
+    const result = calculateOptimalDay(metrics, tags, {
+      target: "sleep",
+      includedTags: ["tea"],
+      adjustedModels: { sleepScore: model }
+    })
+    const row = [...result.contributions, ...result.otherEligibleTags].find(
+      (candidate) => candidate.tag === "tea"
+    )
+
+    expect(row?.deltas.sleepScore).toBeCloseTo(2, 5)
+    expect(row?.confidences.sleepScore).toBe("high")
+  })
 })
