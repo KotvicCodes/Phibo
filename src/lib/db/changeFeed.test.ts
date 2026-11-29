@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 
 import { afterEach, expect, it, vi } from "vitest"
 import { db } from "."
-import { onExternalDataChange } from "./changeFeed"
+import { announceDataWiped, onExternalDataChange } from "./changeFeed"
 
 const channels: BroadcastChannel[] = []
 
@@ -12,7 +12,7 @@ afterEach(async () => {
 })
 
 // Stands in for another dashboard tab listening on the same channel.
-function otherTab(onMessage: () => void) {
+function otherTab(onMessage: (event: MessageEvent) => void) {
   const channel = new BroadcastChannel("phibo-local-data")
   channel.onmessage = onMessage
   channels.push(channel)
@@ -59,6 +59,34 @@ it("does not echo a tab's own writes back to it, but hears other tabs", async ()
   channels.push(sender)
   sender.postMessage({ type: "changed" })
   await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(1))
+
+  stop()
+})
+
+it("tells other tabs about a wipe, which an ordinary change is not", async () => {
+  const received = vi.fn()
+  otherTab((event: MessageEvent) => received(event.data))
+
+  announceDataWiped()
+
+  await vi.waitFor(() => expect(received).toHaveBeenCalledWith({ type: "wiped" }))
+})
+
+it("reports a wipe anywhere in a burst, and only for that burst", async () => {
+  const onChange = vi.fn()
+  const stop = onExternalDataChange(onChange, 20)
+  const sender = new BroadcastChannel("phibo-local-data")
+  channels.push(sender)
+
+  sender.postMessage({ type: "changed" })
+  sender.postMessage({ type: "wiped" })
+  await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(1))
+  expect(onChange).toHaveBeenLastCalledWith({ wiped: true })
+
+  // Deleting the last tag empties the tables too, but is no wipe.
+  sender.postMessage({ type: "changed" })
+  await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(2))
+  expect(onChange).toHaveBeenLastCalledWith({ wiped: false })
 
   stop()
 })

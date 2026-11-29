@@ -206,8 +206,8 @@
     // Another dashboard tab (the popup opens a new one each time) can
     // import, edit tags, or delete everything. Reload when it commits so
     // this tab never keeps showing or analyzing stale or wiped data.
-    const stopListening = onExternalDataChange(() => {
-      void refreshFromOtherTab()
+    const stopListening = onExternalDataChange(({ wiped }) => {
+      void refreshFromOtherTab(wiped)
     })
 
     void restoreDashboard()
@@ -215,8 +215,7 @@
     return stopListening
   })
 
-  async function refreshFromOtherTab() {
-    const hadData = dailyMetrics.length > 0 || tagEntries.length > 0
+  async function refreshFromOtherTab(wiped: boolean) {
     const [savedToken] = await Promise.all([
       db.authTokens.get("oura"),
       loadLocalOuraData()
@@ -237,7 +236,9 @@
         (row.entry?.source === "user" || tombstoneIds.has(row.id))
     )
 
-    if (hadData && dailyMetrics.length === 0 && tagEntries.length === 0) {
+    // Only an announced wipe resets. Deleting the last tag also empties the
+    // tables, but this tab's restorable deletions must survive that.
+    if (wiped) {
       handleDataDeleted()
       // The open view may hold tag choices in memory; remount it. A wipe
       // in this tab happens on Settings, which holds none, and keeps its

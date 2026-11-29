@@ -53,9 +53,23 @@ export const changeBroadcastMiddleware: Middleware<DBCore> = {
   }
 }
 
+// Tells other tabs that this tab deleted all local data. Empty tables alone
+// cannot tell a wipe from deleting the last tag, so a wipe says so itself.
+export function announceDataWiped() {
+  getChannel()?.postMessage({ type: "wiped" })
+}
+
+export interface ExternalDataChange {
+  // True when the burst included a wipe of all local data.
+  wiped: boolean
+}
+
 // Calls `onChange` when another tab commits a change, at most once per
 // burst of changes. Returns an unsubscribe function.
-export function onExternalDataChange(onChange: () => void, delayMs = 150) {
+export function onExternalDataChange(
+  onChange: (change: ExternalDataChange) => void,
+  delayMs = 150
+) {
   // Listening on the same channel object that posts is what keeps a tab's
   // own notices from coming back to it.
   const listener = getChannel()
@@ -65,14 +79,22 @@ export function onExternalDataChange(onChange: () => void, delayMs = 150) {
   }
 
   let timer: ReturnType<typeof setTimeout> | null = null
-  const handleMessage = () => {
+  let wiped = false
+  const handleMessage = (event: MessageEvent) => {
+    if (event.data?.type === "wiped") {
+      wiped = true
+    }
+
     if (timer) {
       clearTimeout(timer)
     }
 
     timer = setTimeout(() => {
+      const change = { wiped }
+
       timer = null
-      onChange()
+      wiped = false
+      onChange(change)
     }, delayMs)
   }
 

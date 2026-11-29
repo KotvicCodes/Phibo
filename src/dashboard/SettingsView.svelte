@@ -1,5 +1,6 @@
 <script lang="ts">
   import { db } from "../lib/db"
+  import { announceDataWiped } from "../lib/db/changeFeed"
   import type {
     DailyMetricRow,
     DeletedTagIdRow,
@@ -374,6 +375,7 @@
           await db.importRuns.clear()
         }
       )
+      announceDataWiped()
 
       dailyMetrics = []
       tagEntries = []
