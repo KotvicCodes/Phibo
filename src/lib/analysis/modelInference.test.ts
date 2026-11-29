@@ -13,7 +13,7 @@ import {
   summedEffectConfidence,
   type TagEffectsModel
 } from "./tagEffects"
-import { isoDate, tagRow } from "./testHelpers"
+import { isoDate, tagRow, withSteadyState } from "./testHelpers"
 
 // Reproductions from the model-inference issues, with synthetic data only.
 
@@ -375,6 +375,64 @@ describe("second review follow-ups", () => {
     // 40 of the 160 scored days follow a tag day, so 75% of the lag
     // coefficient is new relative to the baseline.
     expect(row?.deltas.sleepScore).toBeCloseTo(0.75 * effect.nextDayEffect!, 1)
+  })
+
+  it("keeps the weighted Optimal contribution from reversing a solid observed gap", () => {
+    // Scores exist only on even days, and 80% of them carry the tag, so the
+    // same-day share is 0.2 while no scored day follows a tag day (share 1).
+    const metrics: DailyMetricRow[] = []
+    const tags: TagEntryRow[] = []
+    for (let index = 0; index < 200; index += 1) {
+      const date = isoDate(index)
+      const scored = index % 2 === 0
+      const tagged = scored && index % 10 !== 0
+      metrics.push(sleepDay(date, scored ? (tagged ? 85 : 70) : null))
+      if (tagged) tags.push(tagRow(date, "tea"))
+    }
+    const model: TagEffectsModel = {
+      metric: "sleepScore",
+      effects: new Map([
+        [
+          "tea",
+          {
+            tag: "tea",
+            ...withSteadyState({
+              daysWithTag: 80,
+              sameDayEffect: 20,
+              sameDayConfidence: "high",
+              nextDayEffect: -10,
+              nextDayConfidence: "high",
+              steadyStateEffect: 10
+            }),
+            sameDayStandardError: 1,
+            sameDayIndex: 0,
+            nextDayStandardError: 1,
+            nextDayIndex: 1,
+            sameDayIdentifiable: true,
+            nextDayIdentifiable: true,
+            confoundedWith: []
+          }
+        ]
+      ]),
+      modeledDays: 100,
+      untaggedDays: 20,
+      lambda: 4,
+      covariance: [
+        [1, 0],
+        [0, 1]
+      ]
+    }
+    const result = calculateOptimalDay(metrics, tags, {
+      target: "sleep",
+      includedTags: ["tea"],
+      adjustedModels: { sleepScore: model }
+    })
+    const row = [...result.contributions, ...result.otherEligibleTags].find(
+      (candidate) => candidate.tag === "tea"
+    )
+
+    // 20 * 0.2 - 10 * 1 = -6 would reverse the +3 observed gap.
+    expect(row?.deltas.sleepScore).toBeCloseTo(3, 5)
   })
 
   it("gives inseparable tags no observed fallback in Optimal", () => {

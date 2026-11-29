@@ -203,10 +203,17 @@ export function calculateOptimalDay(
             1 -
             scored.filter((day) => taggedDates.has(previousDate(day.date))).length /
               scored.length
-          return (
+          const weighted =
             (effect?.sameDayEffect ?? 0) * sameDayShare +
             (effect?.nextDayEffect ?? 0) * nextDayShare
-          )
+          // Separate shares can tip a mixed-sign pair the other way (a
+          // small same-day share against a full next-day share), so the
+          // contribution Optimal adds gets the same direction check.
+          if (opposes(weighted)) {
+            usedObservedFallback[key] = true
+            return observed
+          }
+          return weighted
         }
         // A tag the model cannot separate from other columns contributes
         // nothing on its own: its share of the joint effect is arbitrary,
