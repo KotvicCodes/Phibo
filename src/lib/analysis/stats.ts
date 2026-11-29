@@ -337,12 +337,9 @@ export function estimateBlockLength(
   // too. When gaps leave too few nearby score pairs to measure the score's
   // persistence, it is assumed to be as strong as possible rather than
   // absent, so missing days can never switch the protection off.
-  const tagPersistence = perDayAutocorrelation(tagSeries) ?? 0
-  const scorePersistence = perDayAutocorrelation(residuals)
   const persistence =
-    scorePersistence === null
-      ? Math.abs(tagPersistence)
-      : tagPersistence * scorePersistence
+    jointPerDayPersistence(tagSeries, residuals) ??
+    Math.abs(perDayAutocorrelation(tagSeries) ?? 0)
 
   if (persistence < 0.1) return 1
 
@@ -354,17 +351,40 @@ export function estimateBlockLength(
 
 // Per-day autocorrelation of a series with gaps: the autocorrelation at
 // the shortest calendar lag (up to a week) that has at least 10 pairs of
-// finite values, converted to one day as for an AR(1) process. A score
-// recorded only every other day is measured at lag 2 instead of looking
-// independent for lack of adjacent pairs. Null when no lag qualifies.
+// finite values, converted to one day as for an AR(1) process. Null when no
+// lag qualifies. An even lag cannot tell the daily sign, so it reads as
+// positive persistence.
 function perDayAutocorrelation(series: number[]) {
   for (let lag = 1; lag <= 7; lag += 1) {
     const result = autocorrelationAtLag(series, lag)
     if (result === null) continue
-    const magnitude = Math.abs(result) ** (1 / lag)
-    return result < 0 && lag % 2 === 1 ? -magnitude : magnitude
+    return toPerDay(result, lag)
   }
   return null
+}
+
+// Per-day joint persistence of the tag and the score residuals, measured at
+// the shortest calendar lag (up to a week) where the residuals have enough
+// pairs. Both series are measured at that same lag: a score recorded every
+// other day is only seen at lag 2, and a positive lag-2 correlation fits a
+// daily alternation as well as a daily streak. Under AR(1) decay the lag-L
+// product is the per-day product to the power L, so its root is the
+// per-day persistence. An even lag cannot tell whether the daily product is
+// positive or negative, so it counts as positive and keeps the protection.
+// Null when the residuals have no measurable lag.
+function jointPerDayPersistence(tagSeries: number[], residuals: number[]) {
+  for (let lag = 1; lag <= 7; lag += 1) {
+    const scoreResult = autocorrelationAtLag(residuals, lag)
+    if (scoreResult === null) continue
+    const tagResult = autocorrelationAtLag(tagSeries, lag) ?? 0
+    return toPerDay(tagResult * scoreResult, lag)
+  }
+  return null
+}
+
+function toPerDay(correlation: number, lag: number) {
+  const magnitude = Math.abs(correlation) ** (1 / lag)
+  return correlation < 0 && lag % 2 === 1 ? -magnitude : magnitude
 }
 
 // Autocorrelation at `lag` over pairs where both values are finite, or null

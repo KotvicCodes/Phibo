@@ -243,6 +243,37 @@ describe("blockPermutationTestDelta", () => {
     expect(nullRejectionRate(alternating)).toBeLessThan(0.1)
   })
 
+  it("keeps the protection when an alternating tag meets every-other-day scores", () => {
+    // Tag persistence is negative at lag 1, but the score is only seen at
+    // lag 2, where a positive correlation fits a daily alternation as well
+    // as a streak. Measuring both at lag 2 keeps the joint persistence.
+    const days = 80
+    const tagged = Array.from(
+      { length: days },
+      (_, index) => (index % 2 === 0) !== (index >= 40)
+    )
+    const values = Array.from({ length: days }, (_, index) =>
+      index % 2 === 0 ? 70 + index / 10 : Number.NaN
+    )
+    expect(estimateBlockLength(values, tagged)).toBeGreaterThan(1)
+
+    const alternatingEveryOtherDay = (replicate: number) => {
+      const history = persistentNullHistory(replicate, 365, {
+        flip: 0.95,
+        phi: -0.9
+      })
+      return {
+        tagged: history.tagged,
+        values: history.values.map((value, index) =>
+          index % 2 === 0 ? value : Number.NaN
+        )
+      }
+    }
+    const sample = alternatingEveryOtherDay(0)
+    expect(estimateBlockLength(sample.values, sample.tagged)).toBeGreaterThan(5)
+    expect(nullRejectionRate(alternatingEveryOtherDay)).toBeLessThan(0.1)
+  })
+
   it("computes every resample's contrast like a plain recomputation would", () => {
     // Both orientations (tag on a minority and on a majority of days), with
     // calendar gaps and a final partial block (97 days, blocks of 10).
