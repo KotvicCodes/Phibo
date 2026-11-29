@@ -34,6 +34,8 @@
   import {
     getEffectiveTagEntries,
     getTaggedMetricDates,
+    reconcileSessionDeletedRows,
+    reconcileTagFilter,
     type TagTimingMode
   } from "./tagDays"
   import ImportModal from "./ImportModal.svelte"
@@ -224,16 +226,15 @@
     savedOuraToken = savedToken ?? null
     lastDedupeIds = getSavedDedupeIds(deletedTagRows)
 
-    // A crossed-out chip goes once its entry is active again (restored in
-    // the other tab), or, for an Oura entry, once its tombstone is gone.
-    // User-created deletions have no tombstone, so their session row is the
-    // only copy that can restore them and stays.
-    const tombstoneIds = new Set(deletedTagRows.map((row) => row.id))
-    const activeIds = new Set(tagEntries.map((entry) => entry.id))
-    sessionDeletedTagRows = sessionDeletedTagRows.filter(
-      (row) =>
-        !activeIds.has(row.id) &&
-        (row.entry?.source === "user" || tombstoneIds.has(row.id))
+    sessionDeletedTagRows = reconcileSessionDeletedRows(
+      sessionDeletedTagRows,
+      tagEntries,
+      deletedTagRows
+    )
+    tagsFilterTags = reconcileTagFilter(
+      tagsFilterTags,
+      tagEntries,
+      deletedTagRows
     )
 
     // Only an announced wipe resets. Deleting the last tag also empties the

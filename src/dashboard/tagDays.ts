@@ -308,3 +308,45 @@ export function buildAllKnownTags(
 
   return sortTagsForDisplay(Array.from(labelsByKey.values()))
 }
+
+// After another tab changes the data, a crossed-out chip goes once its entry
+// is active again, or, for an Oura entry, once its tombstone is gone. A
+// retained Oura chip takes the refreshed tombstone, which carries any rename
+// made in the other tab, so the chip and its restore use the current label.
+// User-created deletions have no tombstone, so their session row is the only
+// copy that can restore them and stays as it is.
+export function reconcileSessionDeletedRows(
+  sessionRows: DeletedTagIdRow[],
+  activeEntries: TagEntryRow[],
+  tombstones: DeletedTagIdRow[]
+) {
+  const activeIds = new Set(activeEntries.map((entry) => entry.id))
+  const tombstonesById = new Map(tombstones.map((row) => [row.id, row]))
+
+  return sessionRows.flatMap((row) => {
+    if (activeIds.has(row.id)) {
+      return []
+    }
+
+    const tombstone = tombstonesById.get(row.id)
+
+    if (tombstone) {
+      return [tombstone.entry ? tombstone : row]
+    }
+
+    return row.entry?.source === "user" ? [row] : []
+  })
+}
+
+// Keeps only filter selections the Tags filter still offers. A label renamed
+// or wiped in another tab loses its button, so a selection on it could not
+// be cleared and would hide every day.
+export function reconcileTagFilter(
+  selectedTags: string[],
+  entries: TagEntryRow[],
+  tombstones: DeletedTagIdRow[]
+) {
+  const knownTags = new Set(buildAllKnownTags(entries, tombstones))
+
+  return selectedTags.filter((tag) => knownTags.has(tag))
+}
