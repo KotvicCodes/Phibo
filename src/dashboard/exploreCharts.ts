@@ -39,6 +39,23 @@ export function getVisibleExploreMetricKeys(
   return visible
 }
 
+// The metrics Explore opens on, one per axis.
+export const defaultExploreMetricKeys: ExploreMetricKey[] = [
+  "sleepScore",
+  "readinessScore"
+]
+
+// Explore needs a visible metric for its axes. Older versions could save a
+// hidden list covering every metric, so a restored list that leaves none
+// visible gives the default axis metrics back.
+export function normalizeHiddenExploreMetrics(hidden: ExploreMetricKey[]) {
+  if (getVisibleExploreMetricKeys(hidden, []).length > 0) {
+    return hidden
+  }
+
+  return hidden.filter((key) => !defaultExploreMetricKeys.includes(key))
+}
+
 // Keeps an axis on a metric its selector actually offers. A hidden current
 // metric falls back to the preferred default when that is visible, else to
 // the first visible metric that is not the other axis. With every metric

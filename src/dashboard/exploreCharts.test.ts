@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import { exploreMetricDefinitions } from "../lib/analysis/correlations"
 import {
   getVisibleExploreMetricKeys,
+  normalizeHiddenExploreMetrics,
   pickVisibleExploreMetric
 } from "./exploreCharts"
 
@@ -69,5 +70,33 @@ describe("Explore axis fallback (#23)", () => {
         favorites: []
       })
     ).toBe("sleepScore")
+  })
+})
+
+describe("restoring hidden Explore metrics", () => {
+  const all = exploreMetricDefinitions.map((metric) => metric.key)
+
+  it("gives the default axis metrics back when every metric was hidden", () => {
+    const hidden = normalizeHiddenExploreMetrics(all)
+
+    expect(getVisibleExploreMetricKeys(hidden, [])).toEqual([
+      "sleepScore",
+      "readinessScore"
+    ])
+    expect(
+      pickVisibleExploreMetric({
+        current: "steps",
+        preferred: "sleepScore",
+        hidden,
+        favorites: [],
+        otherAxis: "readinessScore"
+      })
+    ).toBe("sleepScore")
+  })
+
+  it("keeps a saved list that leaves a metric visible", () => {
+    const hidden = all.filter((key) => key !== "steps")
+
+    expect(normalizeHiddenExploreMetrics(hidden)).toBe(hidden)
   })
 })

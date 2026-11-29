@@ -22,7 +22,8 @@
   import { daysAgo, formatInputDate, shiftDate } from "./format"
   import {
     exploreMetricCategories,
-    getVisibleExploreMetricKeys
+    getVisibleExploreMetricKeys,
+    normalizeHiddenExploreMetrics
   } from "./exploreCharts"
   import {
     clearOptimalOverrides,
@@ -250,7 +251,9 @@
     exploreFavoriteMetrics = getSavedMetricList(
       exploreFavoriteMetricsSettingKey
     )
-    exploreHiddenMetrics = getSavedMetricList(exploreHiddenMetricsSettingKey)
+    exploreHiddenMetrics = normalizeHiddenExploreMetrics(
+      getSavedMetricList(exploreHiddenMetricsSettingKey)
+    )
     exploreSettingsRestored = true
     excludeUntaggedDays =
       localStorage.getItem(excludeUntaggedDaysSettingKey) !== "false"
