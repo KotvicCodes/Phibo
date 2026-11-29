@@ -54,4 +54,20 @@ describe("weekly score summary (#22)", () => {
     expect(summary.isCurrent).toBe(false)
     expect(formatScoreWeekDetail(summary)).toBe("7 days to Jun 30")
   })
+
+  it("names the window when none of its days have this score", () => {
+    const metrics = Array.from({ length: 7 }, (_, index) =>
+      day(shiftDate("2026-11-22", index), null)
+    )
+    const summary = summarizeScoreWeek(metrics, "sleepScore", "2026-11-28")
+
+    expect(summary.value).toBeNull()
+    expect(formatScoreWeekDetail(summary)).toBe("last 7 days · 0 of 7 scored")
+  })
+
+  it("keeps the scale label when there is no data at all", () => {
+    expect(formatScoreWeekDetail(summarizeScoreWeek([], "sleepScore"))).toBe(
+      "0-100 scale"
+    )
+  })
 })

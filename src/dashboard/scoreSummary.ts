@@ -65,7 +65,9 @@ export function summarizeScoreWeek(
 }
 
 export function formatScoreWeekDetail(summary: ScoreWeekSummary) {
-  if (summary.anchor === null || summary.daysWithValue === 0) {
+  // With no data there is no window to name. An existing window with no
+  // scored days still names it, so "n/a" reads as "0 of 7 scored".
+  if (summary.anchor === null) {
     return "0-100 scale"
   }
 
