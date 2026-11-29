@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import type { DailyMetricRow } from "../db/types"
 
-import type { ExploreDay } from "./correlations"
+import { calculateExploreMetricImpacts, type ExploreDay } from "./correlations"
 import {
   calculateExploreConfidence,
   calculateExploreConfidenceMemoized,
@@ -167,6 +167,39 @@ describe("calculateExploreConfidence", () => {
     const mirrored = calculateExploreConfidence(build(true), ["x"])
     expect(direct.get("averageHrv")!.pValue!).toBeLessThan(0.01)
     expect(mirrored.get("averageHrv")!.pValue!).toBeLessThan(0.01)
+  })
+
+  it("tests the plain gap the impact row displays, not a winsorized one", () => {
+    // Tagged HRV sits 5 above the rest except for five crashed nights at 0,
+    // which pull its plain average back onto the untagged one. Winsorizing
+    // would clamp exactly those five nights and test a +5 gap, so a high
+    // badge would sit beside a delta of about zero.
+    const rng = createSeededRng(11)
+    const days: ExploreDay[] = []
+    let taggedSeen = 0
+    for (let i = 0; i < 200; i += 1) {
+      const matches = i % 4 === 0
+      let averageHrv = 45 + (rng() - 0.5) * 2
+      if (matches) {
+        averageHrv = taggedSeen % 10 === 0 ? 0 : 50 + (rng() - 0.5) * 2
+        taggedSeen += 1
+      }
+      const metric = {
+        date: isoDate(i),
+        sleepScore: null,
+        readinessScore: null,
+        activityScore: null,
+        averageHrv
+      } as DailyMetricRow
+      days.push({ date: metric.date, matches, metric, tags: [] })
+    }
+    const row = calculateExploreMetricImpacts(days).find(
+      (impact) => impact.metric.key === "averageHrv"
+    )!
+    expect(Math.abs(row.delta!)).toBeLessThan(1)
+    const hrv = calculateExploreConfidence(days, ["x"]).get("averageHrv")!
+    expect(hrv.pValue!).toBeGreaterThan(0.15)
+    expect(hrv.level).not.toBe("high")
   })
 })
 
