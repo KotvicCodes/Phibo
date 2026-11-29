@@ -529,4 +529,94 @@ describe("day notes against backups and fully deleted days", () => {
       localEdits: { comment: true }
     })
   })
+
+  it("keeps a cleared note when the backup deletes the day's last current entry", async () => {
+    await importOuraFiles([
+      enhancedTagCsv([
+        { id: "a", day: "2026-01-05", code: "tag_generic_alcohol", comment: "old note" },
+        { id: "b", day: "2026-01-05", code: "tag_generic_caffeine", comment: "old note" }
+      ])
+    ])
+    const a = (await db.tagEntries.get("a"))!
+    const b = (await db.tagEntries.get("b"))!
+    // A backup from a session where a was deleted and b was still there.
+    const olderBackup = buildTagBackup(
+      [b],
+      [{ id: "a", deletedAt: "2026-01-06T08:00:00Z", entry: a }]
+    )
+    await db.tagEntries.delete("b")
+    await updateDayComment("2026-01-05", null)
+
+    await restoreTagBackup(olderBackup)
+
+    expect(await db.tagEntries.get("a")).toBeUndefined()
+    expect(await db.tagEntries.get("b")).toMatchObject({
+      comment: null,
+      localEdits: { comment: true }
+    })
+  })
+
+  it("keeps a cleared note on a fully deleted day when backup tombstones merge in", async () => {
+    await importOuraFiles([
+      enhancedTagCsv([
+        { id: "a", day: "2026-01-05", code: "tag_generic_alcohol", comment: "old note" }
+      ])
+    ])
+    const a = (await db.tagEntries.get("a"))!
+    await updateDayComment("2026-01-05", null)
+    await deleteTagEntries(["a"])
+    const olderBackup = buildTagBackup(
+      [],
+      [
+        {
+          id: "b",
+          deletedAt: "2026-01-04T08:00:00Z",
+          entry: { ...a, id: "b", comment: "old note", localEdits: { comment: true } }
+        }
+      ]
+    )
+
+    await restoreTagBackup(olderBackup)
+    await importOuraFiles([
+      enhancedTagCsv([
+        { id: "new", day: "2026-01-05", code: "tag_generic_caffeine", comment: "source note" }
+      ])
+    ])
+
+    expect(await db.tagEntries.get("new")).toMatchObject({
+      comment: null,
+      localEdits: { comment: true }
+    })
+  })
+
+  it("gives a cleanup undo the day's newer source note", async () => {
+    const file = (comment: string) =>
+      enhancedTagCsv([
+        { id: "a", day: "2026-01-05", code: "tag_generic_alcohol", comment },
+        { id: "b", day: "2026-01-05", code: "tag_generic_alcohol", comment }
+      ])
+    await importOuraFiles([file("old note")])
+    await deleteTagEntries(["b"])
+    await importOuraFiles([file("new note")])
+
+    await restoreTagEntriesExact(["b"])
+
+    expect((await db.tagEntries.get("a"))?.comment).toBe("new note")
+    expect((await db.tagEntries.get("b"))?.comment).toBe("new note")
+  })
+
+  it("keeps a restored user tag's own note on a day without a note", async () => {
+    await importSampleTags()
+    const userEntry = await addUserTagEntry({
+      date: "2026-01-01",
+      tag: "nap",
+      comment: "my own note"
+    })
+    const backup = buildTagBackup(await db.tagEntries.toArray(), [])
+    await db.tagEntries.delete(userEntry.id)
+
+    await restoreTagBackup(backup)
+
+    expect((await db.tagEntries.get(userEntry.id))?.comment).toBe("my own note")
+  })
 })

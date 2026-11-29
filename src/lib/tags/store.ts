@@ -325,21 +325,7 @@ export async function restoreTagEntries(rows: DeletedTagIdRow[]) {
         continue
       }
 
-      // The day has one note, shared by its active entries. A snapshot
-      // taken before a later note edit must not bring the old note back.
-      // A note adopted from an edited day stays marked as a local edit, so
-      // a re-import cannot bring the source note back.
-      const dayNoteEdited = dayEntries.some((dayEntry) => dayEntry.localEdits?.comment)
-      const restoredEntry =
-        dayEntries.length > 0
-          ? {
-              ...entry,
-              comment: getDayNote(dayEntries),
-              ...(dayNoteEdited
-                ? { localEdits: { ...entry.localEdits, comment: true as const } }
-                : {})
-            }
-          : entry
+      const restoredEntry = adoptDayNote(entry, dayEntries)
 
       await db.deletedTagIds.delete(row.id)
       await db.tagEntries.put(restoredEntry)
@@ -356,8 +342,50 @@ function getDayNote(dayEntries: TagEntryRow[]) {
   return dayEntries.find((entry) => entry.comment)?.comment ?? null
 }
 
+// The day has one note, shared by its active entries. A snapshot taken
+// before a later note change (a local edit or a newer source note) must not
+// bring the old note back. With no active entries the snapshot keeps its
+// own note.
+function adoptDayNote(entry: TagEntryRow, dayEntries: TagEntryRow[]) {
+  if (dayEntries.length === 0) {
+    return entry
+  }
+
+  return withDayNote(entry, {
+    note: getDayNote(dayEntries),
+    edited: dayEntries.some((dayEntry) => dayEntry.localEdits?.comment)
+  })
+}
+
+// Gives an entry joining a day that day's note state. A note adopted from an
+// edited day is marked as a local edit, so a re-import cannot bring the
+// source note back. A day with no note that the user never cleared has
+// nothing to adopt: the entry's own note was (or becomes) the day's note,
+// as it is for a user-created tag that brought its own note.
+export function withDayNote(
+  entry: TagEntryRow,
+  state: { note: string | null; edited: boolean }
+): TagEntryRow {
+  if (state.note === null && !state.edited) {
+    return entry
+  }
+
+  const { localEdits: previousEdits, ...rest } = entry
+  const { comment: _comment, ...otherEdits } = previousEdits ?? {}
+  const localEdits = state.edited
+    ? { ...otherEdits, comment: true as const }
+    : otherEdits
+
+  return {
+    ...rest,
+    comment: state.note,
+    ...(Object.keys(localEdits).length > 0 ? { localEdits } : {})
+  }
+}
+
 // Restores rows exactly as they were, even when the same tag is already
-// active on that day. Used by the duplicate cleanup undo, where every
+// active on that day, except for the note, which follows the day's current
+// note like any restore. Used by the duplicate cleanup undo, where every
 // restored row is by definition a duplicate of a surviving entry.
 export async function restoreTagEntriesExact(ids: string[]) {
   const restoredEntries: TagEntryRow[] = []
@@ -368,9 +396,15 @@ export async function restoreTagEntriesExact(ids: string[]) {
 
       await db.deletedTagIds.delete(id)
 
-      const entry = tombstone?.entry
+      const snapshot = tombstone?.entry
 
-      if (entry) {
+      if (snapshot) {
+        // Every other field comes back exactly; the note follows the day.
+        const entry = adoptDayNote(
+          snapshot,
+          await db.tagEntries.where("date").equals(snapshot.date).toArray()
+        )
+
         await db.tagEntries.put(entry)
         restoredEntries.push(entry)
       }
