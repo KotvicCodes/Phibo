@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import type { DailyMetricRow, TagEntryRow } from "../db/types"
 import { calculateTagCorrelations } from "./correlations"
 import { calculateInsightConfidence } from "./insightConfidence"
-import { getAdjustedTagInsights } from "./insightRanking"
+import { getAdjustedTagInsights, getDiscoveryImpact } from "./insightRanking"
 import { calculateOptimalDay } from "./optimal"
 import { createSeededRng } from "./stats"
 import {
@@ -510,5 +510,168 @@ describe("second review follow-ups", () => {
 
     expect(levels.get("sleepScore:tea")).toBe("medium")
     expect(levels.get("readinessScore:nap")).toBe("low")
+  })
+})
+
+describe("third review follow-ups", () => {
+  // One tag per score model, each on its own every-fourth day, so the
+  // cards, discoveries, and Optimal all see the same two contrasts.
+  function pooledCase() {
+    const rng = createSeededRng(21)
+    const metrics: DailyMetricRow[] = []
+    const tags: TagEntryRow[] = []
+    for (let index = 0; index < 200; index += 1) {
+      const date = isoDate(index)
+      const tea = index % 4 === 0
+      const nap = index % 4 === 2
+      metrics.push({
+        date,
+        sleepScore: 70 + (tea ? 5 : 0) + gaussian(rng),
+        readinessScore: 70 + gaussian(rng),
+        activityScore: null
+      } as DailyMetricRow)
+      if (tea) tags.push(tagRow(date, "tea"))
+      if (nap) tags.push(tagRow(date, "nap"))
+    }
+    const effectWith = (
+      tag: string,
+      pValue: number,
+      sameDayEffect: number,
+      sameDayStandardError: number
+    ) => ({
+      tag,
+      daysWithTag: 50,
+      sameDayEffect,
+      sameDayConfidence: "high" as const,
+      sameDayStandardError,
+      sameDayIndex: 0,
+      nextDayEffect: null,
+      nextDayConfidence: null,
+      nextDayStandardError: null,
+      nextDayIndex: null,
+      sameDayIdentifiable: true,
+      nextDayIdentifiable: true,
+      confoundedWith: [],
+      steadyStateEffect: sameDayEffect,
+      steadyStateStandardError: sameDayStandardError,
+      // Each model's own one-member family: p is its q.
+      steadyStateConfidence: (pValue < 0.05 ? "high" : "low") as "high" | "low",
+      steadyStatePValue: pValue,
+      steadyStateSupport: { tagged: 50, comparison: 150 }
+    })
+    const modelWith = (
+      metric: "sleepScore" | "readinessScore",
+      effect: ReturnType<typeof effectWith>
+    ): TagEffectsModel => ({
+      metric,
+      effects: new Map([[effect.tag, effect]]),
+      modeledDays: 200,
+      untaggedDays: 0,
+      lambda: 4,
+      covariance: [[effect.sameDayStandardError ** 2]]
+    })
+    // p = .04 is High in the sleep model alone but Medium (q = .08) once
+    // corrected with the readiness contrast, the family the cards use.
+    const models = {
+      sleepScore: modelWith("sleepScore", effectWith("tea", 0.04, 4, 4 / 2.054)),
+      readinessScore: modelWith("readinessScore", effectWith("nap", 0.9, 0.2, 1.6))
+    }
+    return { metrics, tags, models }
+  }
+
+  it("gives discoveries and Optimal the pooled badge the cards show", () => {
+    const { metrics, tags, models } = pooledCase()
+    expect(models.sleepScore.effects.get("tea")?.steadyStateConfidence).toBe("high")
+    const correlations = calculateTagCorrelations(metrics, tags)
+    const cards = getAdjustedTagInsights(models, correlations, null)
+    const card = [...cards.rewarding, ...cards.concerning].find(
+      (insight) => insight.tag === "tea" && insight.metric === "sleepScore"
+    )
+    expect(card?.adjustedConfidence).toBe("medium")
+
+    const discovery = getDiscoveryImpact(
+      correlations.find((item) => item.tag === "tea"),
+      models,
+      null
+    )
+    expect(discovery?.evidence).toBe("adjusted")
+    expect(discovery?.confidence).toBe("medium")
+
+    const result = calculateOptimalDay(metrics, tags, {
+      target: "sleep",
+      includedTags: ["tea"],
+      adjustedModels: models
+    })
+    const row = [...result.contributions, ...result.otherEligibleTags].find(
+      (candidate) => candidate.tag === "tea"
+    )
+    // A same-day-only contribution is one rescaled coefficient, so its
+    // z-score and badge are the card's.
+    expect(row?.deltas.sleepScore).toBeCloseTo(0.75 * 4, 1)
+    expect(row?.confidences.sleepScore).toBe("medium")
+  })
+
+  it("keeps a contribution its shares make imprecise from borrowing the steady-state badge", () => {
+    // Scores exist only on even days and half of them carry the tag, so the
+    // same-day share is 0.5 while no scored day follows a tag day (share 1).
+    const metrics: DailyMetricRow[] = []
+    const tags: TagEntryRow[] = []
+    for (let index = 0; index < 200; index += 1) {
+      const date = isoDate(index)
+      const scored = index % 2 === 0
+      const tagged = scored && index % 4 === 0
+      metrics.push(sleepDay(date, scored ? 70 : null))
+      if (tagged) tags.push(tagRow(date, "tea"))
+    }
+    // -10 today and +8 tomorrow sum to a tightly estimated -2 (strongly
+    // anticorrelated components), but 0.5 * -10 + 8 = +3 has an error of
+    // about 2.5 (p near .23), so the contribution Optimal would add is not
+    // attested.
+    const model: TagEffectsModel = {
+      metric: "sleepScore",
+      effects: new Map([
+        [
+          "tea",
+          {
+            tag: "tea",
+            daysWithTag: 50,
+            sameDayEffect: -10,
+            sameDayConfidence: "high",
+            sameDayStandardError: 5,
+            sameDayIndex: 0,
+            nextDayEffect: 8,
+            nextDayConfidence: "high",
+            nextDayStandardError: 5,
+            nextDayIndex: 1,
+            sameDayIdentifiable: true,
+            nextDayIdentifiable: true,
+            confoundedWith: [],
+            steadyStateEffect: -2,
+            steadyStateStandardError: Math.sqrt(0.2),
+            steadyStateConfidence: "high",
+            steadyStatePValue: 0.000008,
+            steadyStateSupport: { tagged: 50, comparison: 50 }
+          }
+        ]
+      ]),
+      modeledDays: 100,
+      untaggedDays: 50,
+      lambda: 4,
+      covariance: [
+        [25, -24.9],
+        [-24.9, 25]
+      ]
+    }
+    const result = calculateOptimalDay(metrics, tags, {
+      target: "sleep",
+      includedTags: ["tea"],
+      adjustedModels: { sleepScore: model }
+    })
+    const row = [...result.contributions, ...result.otherEligibleTags].find(
+      (candidate) => candidate.tag === "tea"
+    )
+
+    expect(row?.deltas.sleepScore ?? null).toBeNull()
+    expect(row?.confidences.sleepScore).not.toBe("high")
   })
 })

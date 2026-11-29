@@ -9,12 +9,7 @@ import {
 import type { InsightConfidenceModel } from "./insightConfidence"
 import { roundToOne } from "./shared"
 import type { ConfidenceLevel } from "./stats"
-import {
-  adjustedHeadlineEffectWithSe,
-  pooledSteadyStateConfidence,
-  summedEffectConfidence,
-  type TagEffectsModel
-} from "./tagEffects"
+import { pooledSteadyStateConfidence, type TagEffectsModel } from "./tagEffects"
 
 const primaryMetrics: PrimaryInsightMetric[] = ["sleepScore", "readinessScore"]
 
@@ -237,6 +232,13 @@ export function getDiscoveryImpact(
 ): DiscoveryImpact | null {
   if (correlation == null) return null
 
+  // The same pooled sleep and readiness family the cards use, so a
+  // discovery speaks for the model, and badges it, exactly when a card
+  // for the same tag and score would.
+  const pooledConfidence = pooledSteadyStateConfidence([
+    models.sleepScore,
+    models.readinessScore
+  ])
   let best: DiscoveryImpact | null = null
   for (const metric of primaryMetrics) {
     const observedDelta = correlation.deltas[metric] ?? null
@@ -246,8 +248,14 @@ export function getDiscoveryImpact(
     const observedSignificant =
       (observedLevel === "medium" || observedLevel === "high") &&
       observedDelta !== null
-    const model = models[metric]
-    const guarded = adjustedHeadlineEffectWithSe(model, correlation.tag)
+    const pooledLevel =
+      pooledConfidence.get(`${metric}:${correlation.tag}`) ?? null
+    const steadyState =
+      models[metric]?.effects.get(correlation.tag)?.steadyStateEffect ?? null
+    const guarded =
+      (pooledLevel === "medium" || pooledLevel === "high") && steadyState !== null
+        ? { effect: steadyState }
+        : null
 
     let candidate: DiscoveryImpact | null = null
     if (
@@ -257,8 +265,8 @@ export function getDiscoveryImpact(
       candidate = {
         metric,
         delta: roundToOne(guarded.effect),
-        // The same family-corrected steady-state badge the cards show.
-        confidence: summedEffectConfidence(model, correlation.tag),
+        // The same pooled steady-state badge the cards show.
+        confidence: pooledLevel,
         evidence: "adjusted"
       }
     } else if (observedDelta !== null) {

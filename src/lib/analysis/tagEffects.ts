@@ -430,9 +430,10 @@ function meetsMediumConfidence(level: ConfidenceLevel | null) {
   return level === "medium" || level === "high"
 }
 
-// The steady-state effect a headline (ranking, optimal contribution) may
-// use: the full same-day plus next-day contrast, only when its own
-// family-corrected confidence is at least medium. Null otherwise, which
+// The steady-state effect one model may report on its own: the full
+// same-day plus next-day contrast, only when its family-corrected
+// confidence within that model is at least medium. The views gate on the
+// shared family instead (sharedSteadyStateAssessments). Null otherwise, which
 // callers treat as "the model cannot speak". Confidence here measures
 // precision, not truth: a confounded coefficient can be tightly estimated,
 // so callers must still guard the sign against the observed effect.
@@ -456,10 +457,11 @@ export function adjustedHeadlineEffectWithSe(
   return { effect: headline, standardError: effect.steadyStateStandardError }
 }
 
-// The one confidence for a tag's steady-state effect, shared by the
-// Insights cards, the detail panel, and Optimal, so one quantity always
-// gets one badge: the family-corrected confidence gated on the model's own
-// day counts. Null when the model has no identifiable steady state.
+// A tag's steady-state confidence corrected within its own model and gated
+// on the model's own day counts. The views show the shared family's badge
+// instead (pooledSteadyStateConfidence, sharedSteadyStateAssessments),
+// which equals this one only for a model outside the sleep and readiness
+// pair. Null when the model has no identifiable steady state.
 export function summedEffectConfidence(
   model: TagEffectsModel | null,
   tag: string
@@ -475,6 +477,26 @@ export function summedEffectConfidence(
 export function pooledSteadyStateConfidence(
   models: Array<TagEffectsModel | null>
 ): Map<string, ConfidenceLevel> {
+  const levels = new Map<string, ConfidenceLevel>()
+  for (const [key, assessment] of pooledSteadyStateAssessments(models)) {
+    levels.set(key, assessment.level)
+  }
+  return levels
+}
+
+export interface SteadyStateAssessment {
+  level: ConfidenceLevel
+  pValue: number
+  qValue: number
+  support: { tagged: number; comparison: number }
+}
+
+// The pooled family behind pooledSteadyStateConfidence, with the p- and
+// q-values, so a caller that reports a rescaled contrast (Optimal) can
+// carry the same correction over to it.
+export function pooledSteadyStateAssessments(
+  models: Array<TagEffectsModel | null>
+): Map<string, SteadyStateAssessment> {
   const members: Array<{ key: string; effect: TagEffect }> = []
   for (const model of models) {
     if (model === null) continue
@@ -487,15 +509,95 @@ export function pooledSteadyStateConfidence(
   const qValues = benjaminiHochberg(
     members.map((member) => member.effect.steadyStatePValue)
   )
-  const levels = new Map<string, ConfidenceLevel>()
+  const assessments = new Map<string, SteadyStateAssessment>()
   members.forEach((member, index) => {
     const support = member.effect.steadyStateSupport!
-    levels.set(
-      member.key,
-      confidenceFromPValue(qValues[index], support.tagged, support.comparison)
-    )
+    const qValue = qValues[index] as number
+    assessments.set(member.key, {
+      level: confidenceFromPValue(qValue, support.tagged, support.comparison),
+      pValue: member.effect.steadyStatePValue!,
+      qValue,
+      support
+    })
   })
-  return levels
+  return assessments
+}
+
+// The score models whose steady-state badges are corrected as one family
+// wherever they appear: the Insights cards and detail panel, discoveries,
+// and Optimal. Other models (activity) keep their own family.
+export const insightFamilyMetrics: AdjustedEffectMetric[] = [
+  "sleepScore",
+  "readinessScore"
+]
+
+// Steady-state assessments for any set of models, keyed "metric:tag":
+// the sleep and readiness models corrected together, every other model on
+// its own, so one model effect gets one badge in every view.
+export function sharedSteadyStateAssessments(
+  models: Array<TagEffectsModel | null | undefined>
+): Map<string, SteadyStateAssessment> {
+  const present = models.filter(
+    (model): model is TagEffectsModel => model != null
+  )
+  const result = pooledSteadyStateAssessments(
+    present.filter((model) => insightFamilyMetrics.includes(model.metric))
+  )
+  for (const model of present) {
+    if (insightFamilyMetrics.includes(model.metric)) continue
+    for (const [key, assessment] of pooledSteadyStateAssessments([model])) {
+      result.set(key, assessment)
+    }
+  }
+  return result
+}
+
+// A tag's same-day and next-day coefficients combined with separate
+// weights, with the covariance-aware standard error of that combination
+// (null when the fit has no covariance for its columns). Null when the tag
+// has no identifiable steady state.
+export function weightedSteadyStateEffect(
+  model: TagEffectsModel,
+  tag: string,
+  weights: { sameDay: number; nextDay: number }
+): { effect: number; standardError: number | null } | null {
+  const effect = model.effects.get(tag)
+  if (effect == null || effect.steadyStateEffect === null) return null
+  const terms: Array<{ index: number | null; weight: number; value: number }> = []
+  if (effect.sameDayEffect !== null) {
+    terms.push({
+      index: effect.sameDayIndex,
+      weight: weights.sameDay,
+      value: effect.sameDayEffect
+    })
+  }
+  if (effect.nextDayEffect !== null) {
+    terms.push({
+      index: effect.nextDayIndex,
+      weight: weights.nextDay,
+      value: effect.nextDayEffect
+    })
+  }
+  if (terms.length === 0) return null
+  const value = terms.reduce((total, term) => total + term.weight * term.value, 0)
+  const covariance = model.covariance
+  const indices = terms.map((term) => term.index)
+  if (
+    covariance === null ||
+    indices.some((index) => index == null || covariance[index] === undefined)
+  ) {
+    return { effect: value, standardError: null }
+  }
+  let variance = 0
+  terms.forEach((row, rowIndex) => {
+    terms.forEach((column, columnIndex) => {
+      variance +=
+        row.weight *
+        column.weight *
+        covariance[indices[rowIndex] as number][indices[columnIndex] as number]
+    })
+  })
+  return { effect: value, standardError: Math.sqrt(Math.max(0, variance)) }
 }
 
 // Guarded variant of the combined same-day prediction for a tag selection:
