@@ -3,6 +3,7 @@ import type {
   DeletedTagIdRow,
   TagEntryRow
 } from "../lib/db/types"
+import { canonicalizeTagEntries } from "../lib/tags/identity"
 import { formatDate, formatInputDate, formatMonth, shiftDate } from "./format"
 import { scoreRangeTone, type ScoreRangeTone } from "./scoreTones"
 import { formatTagLabel, sortTagsForDisplay } from "./tagLabels"
@@ -60,11 +61,13 @@ export type TagTimingMode = "morning" | "sameDay"
 // Oura sleep dates refer to the morning the night ended. Same-day tagging
 // means the user tags during the day before sleep, so the entry applies to
 // the following Oura sleep date.
+// Also folds case variants of a label into one spelling, so analysis sees
+// the same tags the Tags manager shows.
 export function getEffectiveTagEntries(
   entries: TagEntryRow[],
   timingMode: TagTimingMode
 ) {
-  return entries.map((entry) => ({
+  return canonicalizeTagEntries(entries).map((entry) => ({
     ...entry,
     date:
       timingMode === "sameDay"
@@ -295,7 +298,10 @@ export function buildAllKnownTags(
   for (const row of deletedRows) {
     const label = row.entry?.tag
 
-    if (!label) {
+    // A deleted Oura label stays offered because the next import can bring
+    // it back; a deleted user-created label only lived in the app, so once
+    // its last entry is gone it leaves the lists.
+    if (!label || row.entry?.source === "user") {
       continue
     }
 
@@ -307,4 +313,46 @@ export function buildAllKnownTags(
   }
 
   return sortTagsForDisplay(Array.from(labelsByKey.values()))
+}
+
+// After another tab changes the data, a crossed-out chip goes once its entry
+// is active again, or, for an Oura entry, once its tombstone is gone. A
+// retained Oura chip takes the refreshed tombstone, which carries any rename
+// made in the other tab, so the chip and its restore use the current label.
+// User-created deletions have no tombstone, so their session row is the only
+// copy that can restore them and stays as it is.
+export function reconcileSessionDeletedRows(
+  sessionRows: DeletedTagIdRow[],
+  activeEntries: TagEntryRow[],
+  tombstones: DeletedTagIdRow[]
+) {
+  const activeIds = new Set(activeEntries.map((entry) => entry.id))
+  const tombstonesById = new Map(tombstones.map((row) => [row.id, row]))
+
+  return sessionRows.flatMap((row) => {
+    if (activeIds.has(row.id)) {
+      return []
+    }
+
+    const tombstone = tombstonesById.get(row.id)
+
+    if (tombstone) {
+      return [tombstone.entry ? tombstone : row]
+    }
+
+    return row.entry?.source === "user" ? [row] : []
+  })
+}
+
+// Keeps only filter selections the Tags filter still offers. A label renamed
+// or wiped in another tab loses its button, so a selection on it could not
+// be cleared and would hide every day.
+export function reconcileTagFilter(
+  selectedTags: string[],
+  entries: TagEntryRow[],
+  tombstones: DeletedTagIdRow[]
+) {
+  const knownTags = new Set(buildAllKnownTags(entries, tombstones))
+
+  return selectedTags.filter((tag) => knownTags.has(tag))
 }

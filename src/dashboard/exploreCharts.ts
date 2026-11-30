@@ -2,7 +2,8 @@ import {
   exploreMetricDefinitions,
   type ExploreMetricCategory,
   type ExploreMetricDefinition,
-  type ExploreMetricImpact
+  type ExploreMetricImpact,
+  type ExploreMetricKey
 } from "../lib/analysis/correlations"
 import { formatDelta } from "./format"
 
@@ -18,6 +19,68 @@ export const exploreMetricCategories = (
     )
   }))
   .filter((group) => group.metrics.length > 0)
+
+// The metrics the Explore selectors offer, in their display order:
+// favorites first, then each category's remaining visible metrics.
+export function getVisibleExploreMetricKeys(
+  hidden: ExploreMetricKey[],
+  favorites: ExploreMetricKey[]
+) {
+  const visible = favorites.filter((key) => !hidden.includes(key))
+
+  for (const group of exploreMetricCategories) {
+    for (const metric of group.metrics) {
+      if (!hidden.includes(metric.key) && !visible.includes(metric.key)) {
+        visible.push(metric.key)
+      }
+    }
+  }
+
+  return visible
+}
+
+// The metrics Explore opens on, one per axis.
+export const defaultExploreMetricKeys: ExploreMetricKey[] = [
+  "sleepScore",
+  "readinessScore"
+]
+
+// Explore needs a visible metric for its axes. Older versions could save a
+// hidden list covering every metric, so a restored list that leaves none
+// visible gives the default axis metrics back.
+export function normalizeHiddenExploreMetrics(hidden: ExploreMetricKey[]) {
+  if (getVisibleExploreMetricKeys(hidden, []).length > 0) {
+    return hidden
+  }
+
+  return hidden.filter((key) => !defaultExploreMetricKeys.includes(key))
+}
+
+// Keeps an axis on a metric its selector actually offers. A hidden current
+// metric falls back to the preferred default when that is visible, else to
+// the first visible metric that is not the other axis. With every metric
+// hidden there is nothing to offer, so the current choice stays.
+export function pickVisibleExploreMetric(input: {
+  current: ExploreMetricKey
+  preferred: ExploreMetricKey
+  hidden: ExploreMetricKey[]
+  favorites: ExploreMetricKey[]
+  otherAxis?: ExploreMetricKey
+}) {
+  const visible = getVisibleExploreMetricKeys(input.hidden, input.favorites)
+
+  if (visible.includes(input.current)) {
+    return input.current
+  }
+
+  if (visible.includes(input.preferred) && input.preferred !== input.otherAxis) {
+    return input.preferred
+  }
+
+  return (
+    visible.find((key) => key !== input.otherAxis) ?? visible[0] ?? input.current
+  )
+}
 
 export function metricAxisLabel(metric: ExploreMetricDefinition) {
   // Scores have no meaningful unit and bedtime hours render as clock times,

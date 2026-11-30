@@ -1,4 +1,6 @@
 import { db } from "../db"
+import { isCalendarDate } from "../calendarDate"
+import { getDayNoteStates, withDayNote } from "./store"
 import type { DeletedTagIdRow, TagEntryRow } from "../db/types"
 
 interface PhiboTagBackup {
@@ -20,7 +22,6 @@ interface TagRestoreResult {
 // labels, comments, or dates.
 export class TagBackupError extends Error {}
 
-const datePattern = /^\d{4}-\d{2}-\d{2}$/
 
 export function buildTagBackup(
   tagEntries: TagEntryRow[],
@@ -104,7 +105,7 @@ function parseTagEntryRow(row: unknown): TagEntryRow | null {
     typeof record.id !== "string" ||
     record.id.length === 0 ||
     typeof record.date !== "string" ||
-    !datePattern.test(record.date) ||
+    !isCalendarDate(record.date) ||
     typeof record.tag !== "string" ||
     record.tag.trim().length === 0
   ) {
@@ -122,8 +123,23 @@ function parseTagEntryRow(row: unknown): TagEntryRow | null {
     syncedAt:
       typeof record.syncedAt === "string"
         ? record.syncedAt
-        : new Date().toISOString()
+        : new Date().toISOString(),
+    ...parseLocalEdits(record.localEdits)
   }
+}
+
+function parseLocalEdits(value: unknown): Pick<TagEntryRow, "localEdits"> {
+  if (typeof value !== "object" || value === null) {
+    return {}
+  }
+
+  const record = value as Record<string, unknown>
+  const localEdits = {
+    ...(record.tag === true ? { tag: true as const } : {}),
+    ...(record.comment === true ? { comment: true as const } : {})
+  }
+
+  return Object.keys(localEdits).length > 0 ? { localEdits } : {}
 }
 
 function parseDeletedTagIdRow(row: unknown): DeletedTagIdRow | null {
@@ -157,6 +173,24 @@ export async function restoreTagBackup(
   let deleted = 0
 
   await db.transaction("rw", db.tagEntries, db.deletedTagIds, async () => {
+    // A day keeps one note, and the local one wins. Each touched day's
+    // current note (and edit marker) is read before the backup changes
+    // anything, so neither its deletions, which can remove a day's last
+    // active entry, nor its tombstones, whose snapshots can carry an older
+    // edited note, can bring back a note the user since changed or cleared.
+    // Days with no local note state keep the backup's values.
+    const localDayStates = await getDayNoteStates([
+      ...backup.tagEntries.map((entry) => entry.date),
+      ...backup.deletedTagIds.flatMap((tombstone) =>
+        tombstone.entry ? [tombstone.entry.date] : []
+      )
+    ])
+    const withLocalDayNote = (entry: TagEntryRow) => {
+      const state = localDayStates.get(entry.date)
+
+      return state ? withDayNote(entry, state) : entry
+    }
+
     // Tombstones merge as a union so a restore reproduces past deletions.
     // Local tombstones win on id collisions, like entries below, so a
     // pre-rename backup cannot revert renamed snapshots and drag the old
@@ -164,9 +198,13 @@ export async function restoreTagBackup(
     const localTombstoneIds = new Set(
       await db.deletedTagIds.toCollection().primaryKeys()
     )
-    const tombstonesToAdd = backup.deletedTagIds.filter(
-      (tombstone) => !localTombstoneIds.has(tombstone.id)
-    )
+    const tombstonesToAdd = backup.deletedTagIds
+      .filter((tombstone) => !localTombstoneIds.has(tombstone.id))
+      .map((tombstone) =>
+        tombstone.entry
+          ? { ...tombstone, entry: withLocalDayNote(tombstone.entry) }
+          : tombstone
+      )
 
     if (tombstonesToAdd.length > 0) {
       await db.deletedTagIds.bulkPut(tombstonesToAdd)
@@ -200,7 +238,7 @@ export async function restoreTagBackup(
     added = entriesToAdd.length
 
     if (entriesToAdd.length > 0) {
-      await db.tagEntries.bulkPut(entriesToAdd)
+      await db.tagEntries.bulkPut(entriesToAdd.map(withLocalDayNote))
     }
   })
 

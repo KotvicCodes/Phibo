@@ -34,14 +34,6 @@ describe("imported record days", () => {
     ])
   })
 
-  it("falls back to a timestamp when the day field is malformed", () => {
-    const rows = mergeDailyMetrics({
-      ...emptyInput,
-      dailySleep: [{ day: "2026/03/02", timestamp: "2026-03-02T07:00:00Z", score: 75 }]
-    })
-    expect(rows.map((row) => row.date)).toEqual(["2026-03-02"])
-  })
-
   it("skips tags with a malformed day", () => {
     const entries = mapTagEntries([
       { id: "a", day: "2026-03-01", tag_type_code: "alcohol" },

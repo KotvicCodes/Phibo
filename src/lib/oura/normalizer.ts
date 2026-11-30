@@ -1,3 +1,4 @@
+import { isCalendarDate } from "../calendarDate"
 import type { DailyMetricRow, TagEntryRow } from "../db/types"
 
 type OuraRecord = Record<string, unknown>
@@ -305,7 +306,7 @@ export function mergeDailyMetrics(input: OuraMetricInput) {
     row.vo2Max = getNumber(record, "vo2_max", "Vo2Max") ?? null
   })
 
-  input.workouts.forEach((record) => {
+  dedupeSourceRecords(input.workouts).forEach((record) => {
     const day = getRecordDay(record)
 
     if (!day) {
@@ -331,7 +332,7 @@ export function mergeDailyMetrics(input: OuraMetricInput) {
 
   const sleepSessionsByDay = new Map<string, OuraRecord[]>()
 
-  input.sleepSessions.forEach((record) => {
+  dedupeSourceRecords(input.sleepSessions).forEach((record) => {
     const day = getRecordDay(record)
 
     if (!day || !isSleepSession(record)) {
@@ -416,6 +417,45 @@ export function mergeDailyMetrics(input: OuraMetricInput) {
   )
 }
 
+// Workouts and sleep sessions are summed per day, so the same source entity
+// arriving twice (overlapping export files, or two ZIPs selected together)
+// would be counted twice. Keep one copy per stable source id: the most
+// recently updated one, or the later copy when neither carries a usable
+// update time. Records without an id are distinct entities and all kept.
+export function dedupeSourceRecords(records: OuraRecord[]) {
+  const byId = new Map<string, OuraRecord>()
+  const result: (OuraRecord | string)[] = []
+
+  for (const record of records) {
+    const id = getString(record, "id", "ID")
+
+    if (!id) {
+      result.push(record)
+      continue
+    }
+
+    const existing = byId.get(id)
+
+    if (!existing) {
+      result.push(id)
+      byId.set(id, record)
+    } else if (getUpdatedAtTime(record) >= getUpdatedAtTime(existing)) {
+      byId.set(id, record)
+    }
+  }
+
+  return result.map((item) =>
+    typeof item === "string" ? (byId.get(item) as OuraRecord) : item
+  )
+}
+
+function getUpdatedAtTime(record: OuraRecord) {
+  const value = getString(record, "updated_at", "UpdatedAt", "InsertedDate")
+  const time = value ? new Date(value).getTime() : Number.NaN
+
+  return Number.isFinite(time) ? time : Number.NEGATIVE_INFINITY
+}
+
 // Merge an incoming row into any previously stored row so importing or
 // syncing a subset of sources does not null out metrics that came from an
 // earlier import (imports carry file-only fields a sync never fetches).
@@ -446,7 +486,7 @@ export function mapTagEntries(tags: OuraTag[]) {
   // stored rows and tombstones still match.
   const fallbackIdCounts = new Map<string, number>()
 
-  return tags.flatMap((tag): TagEntryRow[] => {
+  return tags.flatMap(expandLegacyTagRecord).flatMap((tag): TagEntryRow[] => {
     const date = getRecordDay(tag)
     const namedLabel =
       getString(tag, "custom_tag_name", "CustomTagName", "CustomName") ??
@@ -486,6 +526,43 @@ export function mapTagEntries(tags: OuraTag[]) {
       }
     ]
   })
+}
+
+// Oura's legacy `tag` collection stores labels in a `tags` string array and
+// uses `text` as a free-text note. Split such a record into one
+// enhanced-tag-shaped record per label so the note never becomes the label.
+// Each entry's id pairs the record id with its label, not its array
+// position, so reordering or removing labels in an updated record cannot
+// hand one label's id (and any deletion tombstone) to another.
+function expandLegacyTagRecord(tag: OuraTag): OuraTag[] {
+  const legacyLabels = parseRecordValue(tag.tags ?? tag.Tags)
+
+  if (
+    !Array.isArray(legacyLabels) ||
+    getString(tag, "custom_tag_name", "CustomTagName", "CustomName") ||
+    getString(tag, "tag_type_code", "TagTypeCode")
+  ) {
+    return [tag]
+  }
+
+  const labels = Array.from(
+    new Set(
+      legacyLabels
+        .filter((label): label is string => typeof label === "string")
+        .map((label) => label.trim())
+        .filter((label) => label !== "")
+    )
+  )
+  const id = getString(tag, "id", "ID")
+  const comment = getString(tag, "text")
+  const { tags: _tags, Tags: _legacyTags, text: _text, ...rest } = tag
+
+  return labels.map((label) => ({
+    ...rest,
+    ...(id ? { id: `${id}:${label}` } : {}),
+    comment,
+    tag_type_code: label
+  }))
 }
 
 function getDailyRow(
@@ -750,9 +827,7 @@ function getValue(record: OuraRecord, keys: string[]) {
   return null
 }
 
-function getRecordDay(record: OuraRecord) {
-  const directDate = getString(
-    record,
+const directDateKeys = [
     "day",
     "Day",
     "date",
@@ -763,49 +838,48 @@ function getRecordDay(record: OuraRecord) {
     "SummaryDate",
     "start_day",
     "StartDay",
-    "sleep_day",
-    "SleepDay"
-  )
+  "sleep_day",
+  "SleepDay"
+]
+const timestampDateKeys = [
+  "timestamp",
+  "Timestamp",
+  "start_datetime",
+  "StartTime",
+  "bedtime_start",
+  "BedtimeStart"
+]
 
-  const directDay = calendarDay(directDate)
+function getRawRecordDay(record: OuraRecord) {
+  const value =
+    getString(record, ...directDateKeys) ??
+    getString(record, ...timestampDateKeys)
 
-  if (directDay) {
-    return directDay
-  }
-
-  return calendarDay(
-    getString(
-      record,
-      "timestamp",
-      "Timestamp",
-      "start_datetime",
-      "StartTime",
-      "bedtime_start",
-      "BedtimeStart"
-    )
-  )
-}
-
-// The leading YYYY-MM-DD of a date or timestamp when it names a real
-// calendar day, else null. Every view groups, sorts, and lays days out on a
-// calendar by this key, so a record with any other day format is skipped
-// like one with no day, instead of being kept where only some views read it.
-function calendarDay(value: string | null | undefined) {
-  const day = value?.slice(0, 10)
-
-  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+  if (!value) {
     return null
   }
 
-  const [year, month, date] = day.split("-").map(Number)
-  const parsed = new Date(Date.UTC(year, month - 1, date))
-
-  return parsed.getUTCFullYear() === year &&
-    parsed.getUTCMonth() === month - 1 &&
-    parsed.getUTCDate() === date
-    ? day
-    : null
+  // Only a bare date or a date followed by a time part yields its first ten
+  // characters. Anything else ("2026-01-05garbage") is returned whole, so
+  // the calendar check rejects it instead of accepting a truncated prefix.
+  return /^\d{4}-\d{2}-\d{2}(?:$|[T ])/.test(value) ? value.slice(0, 10) : value
 }
+
+// A record's calendar day, or null when it has none or its date is not a
+// real YYYY-MM-DD calendar day ("not-a-date", "2026-02-30"). Rows with an
+// invalid date are dropped so they can never reach storage or the views.
+export function getRecordDay(record: OuraRecord) {
+  const day = getRawRecordDay(record)
+
+  return day !== null && isCalendarDate(day) ? day : null
+}
+
+export function hasInvalidRecordDay(record: OuraRecord) {
+  const day = getRawRecordDay(record)
+
+  return day !== null && !isCalendarDate(day)
+}
+
 
 function normalizeRecordKey(key: string) {
   return key
