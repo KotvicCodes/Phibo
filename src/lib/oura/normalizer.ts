@@ -767,11 +767,13 @@ function getRecordDay(record: OuraRecord) {
     "SleepDay"
   )
 
-  if (directDate) {
-    return directDate.slice(0, 10)
+  const directDay = calendarDay(directDate)
+
+  if (directDay) {
+    return directDay
   }
 
-  return (
+  return calendarDay(
     getString(
       record,
       "timestamp",
@@ -780,8 +782,29 @@ function getRecordDay(record: OuraRecord) {
       "StartTime",
       "bedtime_start",
       "BedtimeStart"
-    )?.slice(0, 10) ?? null
+    )
   )
+}
+
+// The leading YYYY-MM-DD of a date or timestamp when it names a real
+// calendar day, else null. Every view groups, sorts, and lays days out on a
+// calendar by this key, so a record with any other day format is skipped
+// like one with no day, instead of being kept where only some views read it.
+function calendarDay(value: string | null | undefined) {
+  const day = value?.slice(0, 10)
+
+  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    return null
+  }
+
+  const [year, month, date] = day.split("-").map(Number)
+  const parsed = new Date(Date.UTC(year, month - 1, date))
+
+  return parsed.getUTCFullYear() === year &&
+    parsed.getUTCMonth() === month - 1 &&
+    parsed.getUTCDate() === date
+    ? day
+    : null
 }
 
 function normalizeRecordKey(key: string) {
