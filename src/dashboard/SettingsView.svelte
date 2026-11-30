@@ -1,5 +1,6 @@
 <script lang="ts">
   import { db } from "../lib/db"
+  import { loadStoredTagEntries } from "../lib/db/loaders"
   import type {
     DailyMetricRow,
     DeletedTagIdRow,
@@ -53,6 +54,10 @@
   export let updateTagTimingMode: (event: Event) => void
   export let cycleExploreMetricPreference: (key: ExploreMetricKey) => void
   // Lets the parent reset its import messaging after a local data wipe.
+  // While an import or sync runs, deleting would race its pending write.
+  // The data layer also cancels such writes, but blocking here keeps the
+  // outcome obvious.
+  export let isImportOrSyncRunning = false
   export let onDataDeleted: () => void
   // Lets the parent rewrite settings that store tag labels, like the
   // Optimal overrides and the Tags view filter selections.
@@ -76,7 +81,16 @@
   let isDeletingData = false
   let deleteDataMessage = ""
 
-  $: hasLocalData = dailyMetrics.length > 0
+  // The loaded arrays leave out rows with invalid dates, but those rows are
+  // still stored: they must stay deletable and exportable. So availability
+  // also checks what is actually in storage, refreshed whenever the loaded
+  // data changes.
+  let hasStoredRows = false
+  let hasStoredTags = false
+  $: refreshStoredRowState(dailyMetrics, tagEntries)
+  $: hasLocalData = dailyMetrics.length > 0 || hasStoredRows
+  $: hasExportableTags =
+    tagEntries.length > 0 || deletedTagRows.length > 0 || hasStoredTags
   $: duplicateTagIds = findDuplicateTagEntryIds(tagEntries)
   // Every label ever seen, including fully deleted ones, so a tag whose last
   // instance is crossed out can still be renamed.
@@ -85,8 +99,22 @@
   )
   $: filteredRenameTags = filterTagsByQuery(allKnownTags, renameSearch)
 
+  async function refreshStoredRowState(..._changed: unknown[]) {
+    try {
+      const [metricCount, tagCount, runCount] = await Promise.all([
+        db.dailyMetrics.count(),
+        db.tagEntries.count(),
+        db.importRuns.count()
+      ])
+      hasStoredRows = metricCount + tagCount + runCount > 0
+      hasStoredTags = tagCount > 0
+    } catch {
+      // Counting is only a fallback; the loaded arrays still decide.
+    }
+  }
+
   async function reloadTagEntries() {
-    tagEntries = await db.tagEntries.orderBy("date").toArray()
+    tagEntries = await loadStoredTagEntries()
     deletedTagRows = await db.deletedTagIds.toArray()
   }
 
@@ -356,6 +384,10 @@
   }
 
   async function deleteAllLocalData() {
+    if (isImportOrSyncRunning) {
+      return
+    }
+
     if (!deleteDataArmed) {
       deleteDataArmed = true
       deleteDataMessage =
@@ -383,6 +415,8 @@
       dailyMetrics = []
       tagEntries = []
       deletedTagRows = []
+      hasStoredRows = false
+      hasStoredTags = false
       // The wiped tombstones took the undo's restore data with them.
       lastDedupeIds = []
       onDataDeleted()
@@ -534,12 +568,10 @@
             <button
               type="button"
               class="tag-backup-button"
-              disabled={tagEntries.length === 0 && deletedTagRows.length === 0}
+              disabled={!hasExportableTags}
               on:click={exportTagBackup}
             >
-              {tagEntries.length === 0 && deletedTagRows.length === 0
-                ? "No tags yet"
-                : "Export tags"}
+              {hasExportableTags ? "Export tags" : "No tags yet"}
             </button>
             <label class="tag-backup-button" class:disabled={isRestoringTagBackup}>
               {isRestoringTagBackup ? "Restoring" : "Restore tags"}
@@ -639,16 +671,18 @@
               type="button"
               class="delete-data-button"
               class:armed={deleteDataArmed}
-              disabled={isDeletingData || !hasLocalData}
+              disabled={isDeletingData || !hasLocalData || isImportOrSyncRunning}
               on:click={deleteAllLocalData}
             >
               {isDeletingData
                 ? "Deleting"
-                : deleteDataArmed
-                  ? "Confirm delete"
-                  : hasLocalData
-                    ? "Delete local data"
-                    : "No local data"}
+                : isImportOrSyncRunning
+                  ? "Wait for import"
+                  : deleteDataArmed
+                    ? "Confirm delete"
+                    : hasLocalData
+                      ? "Delete local data"
+                      : "No local data"}
             </button>
             {#if deleteDataArmed && !isDeletingData}
               <button

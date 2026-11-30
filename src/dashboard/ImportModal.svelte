@@ -46,6 +46,12 @@
   }
 
   function handleDrop(event: DragEvent) {
+    // A second import while one runs would race the first; ignore drops
+    // until it finishes, matching the disabled file button.
+    if (isImporting) {
+      return
+    }
+
     dispatch("importFiles", Array.from(event.dataTransfer?.files ?? []))
   }
 </script>
