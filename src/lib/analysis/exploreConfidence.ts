@@ -54,6 +54,9 @@ export function calculateExploreConfidence(
   const result = new Map<ExploreMetricKey, ExploreMetricConfidence>()
   if (selectedTags.length === 0) return result
   const resamples = options?.resamples ?? EXPLORE_RESAMPLES
+  // Read once: a one-shot iterable would otherwise only reach the first
+  // metric's calendar.
+  const taggedDates = options?.taggedDates ? [...options.taggedDates] : undefined
   const sortedTags = [...selectedTags].sort()
 
   const comparable = exploreMetricDefinitions.filter(
@@ -86,7 +89,7 @@ export function calculateExploreConfidence(
         value: day.metric[definition.key] as number | null,
         tagged: day.matches
       })),
-      options?.taggedDates
+      taggedDates
     )
     const test =
       tagged.length > 0 && other.length > 0

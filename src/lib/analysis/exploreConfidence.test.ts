@@ -205,6 +205,27 @@ describe("calculateExploreConfidence", () => {
   })
 })
 
+describe("calculateExploreConfidence tag-only days", () => {
+  it("applies one-shot tag dates to every metric's calendar", () => {
+    // Every fourth day matches; the matching days with an index divisible
+    // by 8 lose their metric row, so only taggedDates can mark them.
+    const all = buildDays({ hrvBoostOnMatch: 3 })
+    const missing = all.filter((_, index) => index % 8 === 0 && index > 0)
+    const kept = all.filter((day) => !missing.includes(day))
+    const dates = missing.map((day) => day.date)
+    function* once() {
+      yield* dates
+    }
+    const fromSet = calculateExploreConfidence(kept, selection, {
+      taggedDates: new Set(dates)
+    })
+    const fromGenerator = calculateExploreConfidence(kept, selection, {
+      taggedDates: once()
+    })
+    expect(fromGenerator).toEqual(fromSet)
+  })
+})
+
 describe("datesWithAllTags", () => {
   it("keeps the days carrying every selected tag, with or without metrics", () => {
     const entry = (date: string, tag: string) => ({ date, tag }) as TagEntryRow
