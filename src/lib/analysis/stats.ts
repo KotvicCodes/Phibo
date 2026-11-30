@@ -86,7 +86,9 @@ export function blockPermutationTestDelta(
     // Test seam: receives each resample's two groups and the contrast the
     // test computed for them, so a test can check the fast path against a
     // plain recomputation. Building the groups costs O(days), so it only
-    // happens when a callback is given.
+    // happens when a callback is given. It is only called for draws that
+    // leave scores on both sides, so it can run fewer times than
+    // `resamples`.
     inspectResample?: (sample: {
       tagged: number[]
       untagged: number[]

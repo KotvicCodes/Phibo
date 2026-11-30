@@ -5,7 +5,9 @@ import { getTagDiscoveries } from "./correlations"
 const originalTimezone = process.env.TZ
 
 afterEach(() => {
-  process.env.TZ = originalTimezone
+  // Assigning undefined would store the string "undefined".
+  if (originalTimezone === undefined) delete process.env.TZ
+  else process.env.TZ = originalTimezone
 })
 
 function sauna(date: string): TagEntryRow {

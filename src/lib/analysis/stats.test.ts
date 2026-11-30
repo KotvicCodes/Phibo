@@ -155,6 +155,17 @@ describe("blockPermutationTestDelta", () => {
     expect(result?.delta).toBeCloseTo(2, 10)
   })
 
+  it("judges significance on the winsorized contrast, not the raw gap (#7)", () => {
+    // Ten crashed nights make the raw gap -5, but winsorizing pulls them in
+    // to 50, so the displayed gap is 0. Every reshuffle matches a zero gap,
+    // so only a test of the raw contrast could find anything here.
+    const tagged = [...Array(10).fill(0), ...Array(90).fill(50)]
+    const untagged = Array(100).fill(50)
+    const result = test(tagged, untagged, { resamples: 400, seed: 1, blockLength: 1 })
+    expect(result?.delta).toBe(0)
+    expect(result?.pValue).toBe(1)
+  })
+
   it("matches the walked winsorized mean of the larger group", () => {
     // A tag on most days makes the untagged side the mapped minority, so
     // the tagged side's mean comes from the presorted walk.
