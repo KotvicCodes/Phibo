@@ -388,14 +388,12 @@ function toPerDay(correlation: number, lag: number) {
 }
 
 // Autocorrelation at `lag` over pairs where both values are finite, or null
-// with fewer than 10 such pairs.
+// with fewer than 10 such pairs. The pair count is checked first, so a
+// constant series only reads as unpersistent where the lag is measurable.
 function autocorrelationAtLag(series: number[], lag: number) {
   const finite = series.filter((value) => Number.isFinite(value))
   if (finite.length < 3) return null
   const mean = finite.reduce((sum, value) => sum + value, 0) / finite.length
-  let variance = 0
-  for (const value of finite) variance += (value - mean) ** 2
-  if (variance === 0) return 0
 
   let covariance = 0
   let pairs = 0
@@ -407,6 +405,10 @@ function autocorrelationAtLag(series: number[], lag: number) {
     pairs += 1
   }
   if (pairs < 10) return null
+
+  let variance = 0
+  for (const value of finite) variance += (value - mean) ** 2
+  if (variance === 0) return 0
 
   return covariance / pairs / (variance / finite.length)
 }

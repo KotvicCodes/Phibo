@@ -339,6 +339,17 @@ describe("blockPermutationTestDelta", () => {
     expect(first!.pValue).toBeGreaterThan(0)
   })
 
+  it("keeps the protection when constant residuals have no nearby pairs", () => {
+    // A score every eighth day leaves no pairs within a week, so the score's
+    // persistence is unmeasurable even though the residuals are constant;
+    // the tag-only fallback must apply rather than reading it as zero.
+    const values = Array.from({ length: 112 }, (_, day) =>
+      day % 8 === 0 ? (day < 56 ? 80 : 60) : Number.NaN
+    )
+    const tagged = values.map((_, day) => day < 56)
+    expect(estimateBlockLength(values, tagged)).toBeGreaterThan(1)
+  })
+
   it("treats missing calendar days as gaps", () => {
     const { values, tagged } = buildCalendarSeries([
       { date: "2026-01-01", value: 70, tagged: true },
