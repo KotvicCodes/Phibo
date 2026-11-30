@@ -49,9 +49,9 @@ export function calculateInsightConfidence(
     key: string
     tag: string
     metric: PrimaryInsightMetric
+    dates: Set<string>
     taggedCount: number
     untaggedCount: number
-    series: ReturnType<typeof buildCalendarSeries>
   }> = []
   for (const [tag, dates] of groupTagsByName(entries)) {
     for (const metric of primaryMetrics) {
@@ -68,18 +68,9 @@ export function calculateInsightConfidence(
         key: `${tag}-${metric}`,
         tag,
         metric,
+        dates,
         taggedCount,
-        untaggedCount,
-        // Tag days without a metric row still mark the calendar, so a
-        // streak is not broken where no metrics were synced.
-        series: buildCalendarSeries(
-          metrics.map((day) => ({
-            date: day.date,
-            value: day[metric],
-            tagged: dates.has(day.date)
-          })),
-          dates
-        )
+        untaggedCount
       })
     }
   }
@@ -92,8 +83,19 @@ export function calculateInsightConfidence(
   // Tests the same per-group winsorized contrast the cards display, with
   // calendar blocks so streaky tags against persistent scores are not
   // mistaken for effects.
+  // Each calendar is built when its test runs, so only one is held at a
+  // time. Tag days without a metric row still mark it, so a streak is not
+  // broken where no metrics were synced.
   const pValues = pairs.map((pair) => {
-    const test = blockPermutationTestDelta(pair.series.values, pair.series.tagged, {
+    const series = buildCalendarSeries(
+      metrics.map((day) => ({
+        date: day.date,
+        value: day[pair.metric],
+        tagged: pair.dates.has(day.date)
+      })),
+      pair.dates
+    )
+    const test = blockPermutationTestDelta(series.values, series.tagged, {
       resamples,
       seed: hashSeed(pair.tag, pair.metric, metrics.length)
     })
