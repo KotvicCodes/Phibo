@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { matchSavedTagLabels } from "../lib/tags/identity"
   import { onMount } from "svelte"
   import {
     buildExploreDays,
@@ -222,12 +223,18 @@
   // Skip the prune while availableTags is still empty: before the parent's
   // async data load finishes it would wipe the restored selection and the
   // persist reactive would save the emptied list.
+  // Saved labels are matched case-insensitively onto the current spelling,
+  // so a selection survives a case-only change of the display label.
   $: if (availableTags.length > 0) {
-    const validExploreTags = selectedExploreTags.filter((tag) =>
-      availableTags.includes(tag)
+    const validExploreTags = matchSavedTagLabels(
+      selectedExploreTags,
+      availableTags
     )
 
-    if (validExploreTags.length !== selectedExploreTags.length) {
+    if (
+      validExploreTags.length !== selectedExploreTags.length ||
+      validExploreTags.some((tag, index) => tag !== selectedExploreTags[index])
+    ) {
       selectedExploreTags = validExploreTags
     }
   }

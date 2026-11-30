@@ -3,6 +3,7 @@ import type {
   DeletedTagIdRow,
   TagEntryRow
 } from "../lib/db/types"
+import { canonicalizeTagEntries } from "../lib/tags/identity"
 import { formatDate, formatInputDate, formatMonth, shiftDate } from "./format"
 import { scoreRangeTone, type ScoreRangeTone } from "./scoreTones"
 import { formatTagLabel, sortTagsForDisplay } from "./tagLabels"
@@ -60,11 +61,13 @@ export type TagTimingMode = "morning" | "sameDay"
 // Oura sleep dates refer to the morning the night ended. Same-day tagging
 // means the user tags during the day before sleep, so the entry applies to
 // the following Oura sleep date.
+// Also folds case variants of a label into one spelling, so analysis sees
+// the same tags the Tags manager shows.
 export function getEffectiveTagEntries(
   entries: TagEntryRow[],
   timingMode: TagTimingMode
 ) {
-  return entries.map((entry) => ({
+  return canonicalizeTagEntries(entries).map((entry) => ({
     ...entry,
     date:
       timingMode === "sameDay"
@@ -295,7 +298,10 @@ export function buildAllKnownTags(
   for (const row of deletedRows) {
     const label = row.entry?.tag
 
-    if (!label) {
+    // A deleted Oura label stays offered because the next import can bring
+    // it back; a deleted user-created label only lived in the app, so once
+    // its last entry is gone it leaves the lists.
+    if (!label || row.entry?.source === "user") {
       continue
     }
 
