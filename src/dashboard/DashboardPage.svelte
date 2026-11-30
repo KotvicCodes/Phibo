@@ -9,6 +9,10 @@
     type ExploreMetricKey
   } from "../lib/analysis/correlations"
   import { db } from "../lib/db"
+  import {
+    loadStoredDailyMetrics,
+    loadStoredTagEntries
+  } from "../lib/db/loaders"
   import type {
     AuthTokenRow,
     DailyMetricRow,
@@ -16,7 +20,10 @@
     TagEntryRow
   } from "../lib/db/types"
   import { OuraApiError, validateOuraToken } from "../lib/oura/client"
-  import { importOuraFiles, OuraImportError } from "../lib/oura/import"
+  import {
+    getSafeImportErrorMessage,
+    importOuraFiles
+  } from "../lib/oura/import"
   import { syncOuraRange } from "../lib/oura/sync"
   import { daysAgo, formatInputDate, shiftDate } from "./format"
   import { exploreMetricCategories } from "./exploreCharts"
@@ -200,8 +207,8 @@
     const [savedToken, savedMetrics, savedTags, savedDeletedRows] =
       await Promise.all([
         db.authTokens.get("oura"),
-        db.dailyMetrics.orderBy("date").toArray(),
-        db.tagEntries.orderBy("date").toArray(),
+        loadStoredDailyMetrics(),
+        loadStoredTagEntries(),
         db.deletedTagIds.toArray()
       ])
 
@@ -254,10 +261,13 @@
       await loadLocalOuraData()
       const skippedParts = [
         result.skippedFiles > 0
-          ? `${result.skippedFiles} unreadable files`
+          ? `${result.skippedFiles} unreadable ${pluralize(result.skippedFiles, "file")}`
           : null,
         result.unsupportedFiles > 0
-          ? `${result.unsupportedFiles} unrecognized files`
+          ? `${result.unsupportedFiles} unrecognized ${pluralize(result.unsupportedFiles, "file")}`
+          : null,
+        result.invalidDateRows > 0
+          ? `${result.invalidDateRows} ${pluralize(result.invalidDateRows, "row")} with an invalid date`
           : null
       ].filter((part): part is string => part !== null)
       const skippedText =
@@ -271,7 +281,9 @@
           ? `Imported ${result.dailyMetrics.length} days and ${result.tagEntries.length} tags from ${result.filesImported} Oura files.${skippedText}${ignoredText}`
           : `Imported ${result.dailyMetrics.length} days. No tags were found in this export; existing local tags remain available.${skippedText}${ignoredText}`
     } catch (error) {
-      importMessage = formatOuraImportError(error)
+      // Only fixed text and counts are shown; anything else could quote
+      // file names or file content.
+      importMessage = getSafeImportErrorMessage(error)
     } finally {
       isImporting = false
     }
@@ -496,14 +508,8 @@
       : "Sync failed."
   }
 
-  function formatOuraImportError(error: unknown) {
-    if (error instanceof OuraImportError) {
-      return error.message
-    }
-
-    return error instanceof Error
-      ? "Could not import that Oura export. Check the file and try again."
-      : "Import failed."
+  function pluralize(count: number, noun: string) {
+    return count === 1 ? noun : `${noun}s`
   }
 
   function handleDataDeleted() {
@@ -541,8 +547,8 @@
 
   async function loadLocalOuraData() {
     const [savedMetrics, savedTags, savedDeletedRows] = await Promise.all([
-      db.dailyMetrics.orderBy("date").toArray(),
-      db.tagEntries.orderBy("date").toArray(),
+      loadStoredDailyMetrics(),
+      loadStoredTagEntries(),
       db.deletedTagIds.toArray()
     ])
 
