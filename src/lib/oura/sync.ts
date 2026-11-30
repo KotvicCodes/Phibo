@@ -1,6 +1,7 @@
 import { db } from "../db"
-import { filterTombstonedTagEntries, getDeletedTagIdSet } from "../tags/store"
-import { fetchOuraCollection } from "./client"
+import { writeIncomingTagEntries } from "../tags/store"
+import { fetchOuraCollection, OuraApiError } from "./client"
+import { assertImportRunActive, ImportRunCancelledError } from "./importRun"
 import {
   mapTagEntries,
   mergeDailyMetrics,
@@ -11,10 +12,13 @@ import {
   type OuraTag
 } from "./normalizer"
 
+// `beforeFetch` runs after the import run is registered, so slow work the
+// caller needs first (checking a new key) is covered by the wipe guard too.
 export async function syncOuraRange(
   accessToken: string,
   startDate: string,
-  endDate: string
+  endDate: string,
+  options: { beforeFetch?: () => Promise<void> } = {}
 ) {
   const importRunId = crypto.randomUUID()
   const startedAt = new Date().toISOString()
@@ -32,6 +36,8 @@ export async function syncOuraRange(
   })
 
   try {
+    await options.beforeFetch?.()
+
     const [dailySleep, dailyReadiness, dailyActivity, sleepSessions, tags] =
       await Promise.all([
         fetchOuraCollection<OuraDailySummary>(accessToken, "daily_sleep", {
@@ -50,7 +56,10 @@ export async function syncOuraRange(
           start_date: startDate,
           end_date: endDate
         }),
-        fetchOuraCollection<OuraTag>(accessToken, "tag", {
+        // The enhanced tag collection matches the shape file imports use
+        // (custom names and tag type codes); the legacy "tag" collection
+        // stores labels differently.
+        fetchOuraCollection<OuraTag>(accessToken, "enhanced_tag", {
           start_date: startDate,
           end_date: endDate
         })
@@ -78,6 +87,8 @@ export async function syncOuraRange(
       db.deletedTagIds,
       db.importRuns,
       async () => {
+        await assertImportRunActive(importRunId)
+
         // Merge into any previously stored rows: a sync only fetches a few
         // collections, so putting whole rows would null out file-only
         // fields (SpO2, stress, resilience, cardiovascular age, VO2 max,
@@ -92,13 +103,9 @@ export async function syncOuraRange(
           )
         )
 
-        // Skip tags the user deleted in the app so a resync does not
-        // resurrect them.
-        const deletedIds = await getDeletedTagIdSet()
-
-        await db.tagEntries.bulkPut(
-          filterTombstonedTagEntries(tagEntries, deletedIds)
-        )
+        // Skips tags the user deleted and keeps local renames and notes,
+        // so a resync does not undo app edits.
+        await writeIncomingTagEntries(tagEntries)
         await db.importRuns.update(importRunId, {
           finishedAt: new Date().toISOString(),
           status: "success",
@@ -112,10 +119,19 @@ export async function syncOuraRange(
       tagEntries
     }
   } catch (error) {
+    if (error instanceof ImportRunCancelledError) {
+      throw error
+    }
+
     await db.importRuns.update(importRunId, {
       finishedAt: new Date().toISOString(),
       status: "error",
-      errorMessage: error instanceof Error ? error.message : "Unknown sync error"
+      // Persist only fixed text and the HTTP status: Oura's error detail is
+      // untrusted text, and other exceptions can carry arbitrary content.
+      errorMessage:
+        error instanceof OuraApiError
+          ? `Oura sync failed (HTTP ${error.status}).`
+          : "Oura sync failed."
     })
 
     throw error

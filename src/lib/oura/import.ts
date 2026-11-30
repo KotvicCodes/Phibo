@@ -1,8 +1,10 @@
 import JSZip from "jszip"
 import Papa from "papaparse"
 import { db } from "../db"
-import { filterTombstonedTagEntries, getDeletedTagIdSet } from "../tags/store"
+import { writeIncomingTagEntries } from "../tags/store"
+import { assertImportRunActive, ImportRunCancelledError } from "./importRun"
 import {
+  hasInvalidRecordDay,
   mapTagEntries,
   mergeDailyMetrics,
   mergeWithStoredRow,
@@ -30,15 +32,11 @@ interface ImportFileRecord {
   text: string
 }
 
-interface ParsedFileSummary {
-  headers: string[]
-  name: string
-  rows: number
-}
-
 interface OuraImportResult {
   dailyMetrics: ReturnType<typeof mergeDailyMetrics>
   filesImported: number
+  // Rows skipped because their date is malformed or not a real calendar day.
+  invalidDateRows: number
   // Known Oura export files Phibo deliberately does not import
   // (raw time series, device data, recommendations, location).
   ignoredFiles: number
@@ -52,16 +50,79 @@ interface CsvParseError {
   type?: string
 }
 
+// Import errors carry a fixed code and a message built only from constant
+// text and counts. File names, paths, headers, cell values, and parser or
+// exception text can contain personal data, so none of them ever reach a
+// displayed or persisted error.
+export type OuraImportErrorCode =
+  | "no_files"
+  | "no_supported_files"
+  | "no_usable_rows"
+  | "unreadable_archive"
+
+const importErrorMessages: Record<OuraImportErrorCode, string> = {
+  no_files: "Choose an Oura export ZIP, JSON, or CSV file.",
+  no_supported_files:
+    "No supported Oura personal export files found. Import the export ZIP or files named dailyactivity.csv, dailyreadiness.csv, dailysleep.csv, dailyspo2.csv, dailystress.csv, dailyresilience.csv, dailycardiovascularage.csv, sleepmodel.csv, workout.csv, vo2max.csv, enhancedtag.csv, or their Oura-prefixed JSON/CSV equivalents.",
+  no_usable_rows:
+    "The selected Oura files did not include usable daily metric or tag rows.",
+  unreadable_archive: "Could not read that Oura export ZIP file."
+}
+
+export const UNEXPECTED_IMPORT_ERROR_MESSAGE =
+  "Could not import that Oura export. Check the file and try again."
+
 export class OuraImportError extends Error {
-  constructor(message: string) {
-    super(message)
+  readonly code: OuraImportErrorCode
+
+  constructor(code: OuraImportErrorCode, counts: ImportFailureCounts = {}) {
+    super(`${importErrorMessages[code]}${formatFailureCounts(counts)}`)
     this.name = "OuraImportError"
+    this.code = code
   }
+}
+
+interface ImportFailureCounts {
+  invalidDateRows?: number
+  parsedFiles?: number
+  unreadableFiles?: number
+  unsupportedFiles?: number
+}
+
+function formatFailureCounts(counts: ImportFailureCounts) {
+  const parts = [
+    counts.parsedFiles !== undefined
+      ? ` Parsed ${counts.parsedFiles} supported ${pluralFiles(counts.parsedFiles)}.`
+      : "",
+    counts.unreadableFiles
+      ? ` Skipped ${counts.unreadableFiles} unreadable ${pluralFiles(counts.unreadableFiles)}.`
+      : "",
+    counts.invalidDateRows
+      ? ` Skipped ${counts.invalidDateRows} ${counts.invalidDateRows === 1 ? "row" : "rows"} with an invalid date.`
+      : "",
+    counts.unsupportedFiles
+      ? ` Ignored ${counts.unsupportedFiles} unrecognized ${pluralFiles(counts.unsupportedFiles)}.`
+      : ""
+  ]
+
+  return parts.join("")
+}
+
+function pluralFiles(count: number) {
+  return count === 1 ? "file" : "files"
+}
+
+// The only text an import run may persist: an import error's controlled
+// message, or a fixed fallback for anything unexpected.
+export function getSafeImportErrorMessage(error: unknown) {
+  return error instanceof OuraImportError
+    ? error.message
+    : UNEXPECTED_IMPORT_ERROR_MESSAGE
 }
 
 export async function importOuraFiles(files: File[]) {
   if (files.length === 0) {
-    throw new OuraImportError("Choose an Oura export ZIP, JSON, or CSV file.")
+    throw new OuraImportError("no_files")
   }
 
   const startedAt = new Date().toISOString()
@@ -83,9 +144,7 @@ export async function importOuraFiles(files: File[]) {
     const expandedFiles = await expandImportFiles(files)
 
     if (expandedFiles.supported.length === 0) {
-      throw new OuraImportError(
-        "No supported Oura personal export files found. Import the export ZIP or files named dailyactivity.csv, dailyreadiness.csv, dailysleep.csv, dailyspo2.csv, dailystress.csv, dailyresilience.csv, dailycardiovascularage.csv, sleepmodel.csv, workout.csv, vo2max.csv, enhancedtag.csv, or their Oura-prefixed JSON/CSV equivalents."
-      )
+      throw new OuraImportError("no_supported_files")
     }
 
     const metricInput: OuraMetricInput = {
@@ -102,22 +161,27 @@ export async function importOuraFiles(files: File[]) {
       workouts: []
     }
     const tags: OuraTag[] = []
-    const parsedFileSummaries: ParsedFileSummary[] = []
-    const parseFailures: string[] = []
+    let filesImported = 0
+    let unreadableFiles = 0
+    let invalidDateRows = 0
 
     for (const file of expandedFiles.supported) {
-      const rows = tryParseImportRows(file, parseFailures)
+      const rows = tryParseImportRows(file)
 
       if (!rows) {
+        unreadableFiles += 1
         continue
       }
 
-      parsedFileSummaries.push(summarizeParsedFile(file.name, rows))
+      filesImported += 1
+      invalidDateRows += rows.filter(hasInvalidRecordDay).length
 
-      if (file.kind === "tags") {
-        tags.push(...rows)
-      } else {
-        metricInput[file.kind].push(...rows)
+      // Append row by row: spreading a large file's rows into push() as
+      // arguments overflows the call stack.
+      const target = file.kind === "tags" ? tags : metricInput[file.kind]
+
+      for (const row of rows) {
+        target.push(row)
       }
     }
 
@@ -125,9 +189,12 @@ export async function importOuraFiles(files: File[]) {
     const tagEntries = mapTagEntries(tags)
 
     if (dailyMetrics.length === 0 && tagEntries.length === 0) {
-      throw new OuraImportError(
-        `The selected Oura files did not include usable daily metric or tag rows. ${formatParsedFileSummaries(parsedFileSummaries)}${formatParseFailures(parseFailures)}${formatUnsupportedFiles(expandedFiles.unsupported)}`
-      )
+      throw new OuraImportError("no_usable_rows", {
+        invalidDateRows,
+        parsedFiles: filesImported,
+        unreadableFiles,
+        unsupportedFiles: expandedFiles.unsupported
+      })
     }
 
     const [startDate, endDate] = getImportDateRange(dailyMetrics, tagEntries)
@@ -139,6 +206,8 @@ export async function importOuraFiles(files: File[]) {
       db.deletedTagIds,
       db.importRuns,
       async () => {
+        await assertImportRunActive(importRunId)
+
         if (dailyMetrics.length > 0) {
           // Merge into any previously stored rows so importing a subset of
           // files (for example only workout.csv) does not null out metrics
@@ -155,13 +224,9 @@ export async function importOuraFiles(files: File[]) {
         }
 
         if (tagEntries.length > 0) {
-          // Skip tags the user deleted in the app so a re-import of the
-          // same export does not resurrect them.
-          const deletedIds = await getDeletedTagIdSet()
-
-          await db.tagEntries.bulkPut(
-            filterTombstonedTagEntries(tagEntries, deletedIds)
-          )
+          // Skips tags the user deleted and keeps local renames and notes,
+          // so a re-import of the same export does not undo app edits.
+          await writeIncomingTagEntries(tagEntries)
         }
 
         await db.importRuns.update(importRunId, {
@@ -176,16 +241,20 @@ export async function importOuraFiles(files: File[]) {
 
     return {
       dailyMetrics,
-      filesImported: parsedFileSummaries.length,
+      filesImported,
       ignoredFiles: expandedFiles.ignored,
-      skippedFiles: parseFailures.length,
+      invalidDateRows,
+      skippedFiles: unreadableFiles,
       tagEntries,
       unsupportedFiles: expandedFiles.unsupported
     } satisfies OuraImportResult
   } catch (error) {
+    if (error instanceof ImportRunCancelledError) {
+      throw error
+    }
+
     await db.importRuns.update(importRunId, {
-      errorMessage:
-        error instanceof Error ? error.message : "Unknown Oura import error",
+      errorMessage: getSafeImportErrorMessage(error),
       finishedAt: new Date().toISOString(),
       status: "error"
     })
@@ -194,12 +263,11 @@ export async function importOuraFiles(files: File[]) {
   }
 }
 
-function tryParseImportRows(file: ImportFileRecord, failures: string[]) {
+function tryParseImportRows(file: ImportFileRecord) {
   try {
     return parseImportRows(file)
-  } catch (error) {
-    failures.push(formatParseFailure(file.name, error))
-
+  } catch {
+    // Parser text can quote file content, so only the failure is counted.
     return null
   }
 }
@@ -224,6 +292,10 @@ async function expandImportFiles(files: File[]) {
         const entries = Object.values(archive.files).filter((entry) => !entry.dir)
 
         for (const entry of entries) {
+          if (isArchiveMetadataEntry(entry.name)) {
+            continue
+          }
+
           const kind = classifyOuraFile(entry.name)
 
           if (!kind) {
@@ -238,7 +310,7 @@ async function expandImportFiles(files: File[]) {
           })
         }
       } catch {
-        throw new OuraImportError("Could not read that Oura export ZIP file.")
+        throw new OuraImportError("unreadable_archive")
       }
 
       continue
@@ -263,6 +335,22 @@ async function expandImportFiles(files: File[]) {
     supported,
     unsupported
   }
+}
+
+// Archive tools add metadata entries that are not export files: macOS
+// Finder writes AppleDouble resource forks (`__MACOSX/` and `._name`) and
+// `.DS_Store`. Skip them before classification so `._dailysleep.csv` is not
+// mistaken for a daily sleep file, and do not count them as skipped files.
+function isArchiveMetadataEntry(name: string) {
+  const segments = name.split(/[\\/]/)
+  const fileName = segments.at(-1) ?? name
+
+  return (
+    segments.some((segment) => segment === "__MACOSX") ||
+    fileName.startsWith("._") ||
+    fileName === ".DS_Store" ||
+    fileName === "Thumbs.db"
+  )
 }
 
 // Oura export files Phibo deliberately does not import: raw time series,
@@ -416,9 +504,7 @@ function parseImportRows(file: ImportFileRecord) {
     return parseJsonRows(file)
   }
 
-  throw new OuraImportError(
-    `${file.name} is not a supported Oura JSON or CSV file.`
-  )
+  throw new Error("Unsupported import file extension")
 }
 
 function parseCsvRows(file: ImportFileRecord) {
@@ -433,19 +519,10 @@ function parseCsvRows(file: ImportFileRecord) {
   const fatalErrors = result.errors.filter(isFatalCsvError)
 
   if (fatalErrors.length > 0) {
-    throw new OuraImportError(
-      `Could not read ${file.name} as CSV (${formatCsvErrors(fatalErrors)}).`
-    )
+    throw new Error("Unreadable CSV file")
   }
 
   return result.data.map(removePapaExtraFields).filter(isImportRow)
-}
-
-function formatCsvErrors(errors: CsvParseError[]) {
-  return errors
-    .slice(0, 3)
-    .map((error) => error.code ?? error.type ?? "parse error")
-    .join(", ")
 }
 
 function detectCsvDelimiter(text: string) {
@@ -486,77 +563,11 @@ function removePapaExtraFields(row: Record<string, unknown>) {
   return cleanRow
 }
 
-function summarizeParsedFile(
-  name: string,
-  rows: Record<string, unknown>[]
-): ParsedFileSummary {
-  return {
-    headers: getRowHeaders(rows),
-    name,
-    rows: rows.length
-  }
-}
-
-function getRowHeaders(rows: Record<string, unknown>[]) {
-  const headers = new Set<string>()
-
-  rows.slice(0, 3).forEach((row) => {
-    Object.keys(row)
-      .filter((key) => key.trim() !== "")
-      .forEach((key) => headers.add(key))
-  })
-
-  return Array.from(headers).slice(0, 10)
-}
-
-function formatParsedFileSummaries(summaries: ParsedFileSummary[]) {
-  if (summaries.length === 0) {
-    return "No supported files were parsed."
-  }
-
-  const formattedSummaries = summaries.slice(0, 6).map((summary) => {
-    const headers =
-      summary.headers.length > 0 ? summary.headers.join(", ") : "none"
-
-    return `${summary.name}: ${summary.rows} rows; headers: ${headers}`
-  })
-
-  const remainingCount = summaries.length - formattedSummaries.length
-  const remainingText =
-    remainingCount > 0 ? `; plus ${remainingCount} more supported files` : ""
-
-  return `Parsed ${summaries.length} supported files (${formattedSummaries.join(" | ")}${remainingText}).`
-}
-
-function formatParseFailure(name: string, error: unknown) {
-  const message =
-    error instanceof Error ? error.message : "Unknown parse error"
-
-  return `${name}: ${message}`
-}
-
-function formatParseFailures(failures: string[]) {
-  if (failures.length === 0) {
-    return ""
-  }
-
-  const formattedFailures = failures.slice(0, 4).join(" | ")
-  const remainingCount = failures.length - Math.min(failures.length, 4)
-  const remainingText =
-    remainingCount > 0 ? `; plus ${remainingCount} more parse failures` : ""
-
-  return ` Skipped unreadable supported files (${formattedFailures}${remainingText}).`
-}
-
-function formatUnsupportedFiles(count: number) {
-  return count > 0 ? ` Ignored ${count} unrecognized files.` : ""
-}
-
 function parseJsonRows(file: ImportFileRecord) {
   try {
     return extractJsonRows(JSON.parse(file.text), file.kind).filter(isImportRow)
   } catch {
-    throw new OuraImportError(`Could not read ${file.name} as JSON.`)
+    throw new Error("Unreadable JSON file")
   }
 }
 
