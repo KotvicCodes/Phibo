@@ -364,6 +364,37 @@ describe("blockPermutationTestDelta", () => {
     expect(estimateBlockLength(values, tagged)).toBeGreaterThan(1)
   })
 
+  // A tag on every even day against a residual that alternates with it and
+  // reverses every 60 days: both series look jointly persistent, so the
+  // block length is above one, while the tag never meets the residual's
+  // sign for long.
+  const everyOtherDayHistory = (seed: number, effect: number) => {
+    const rng = createSeededRng(seed)
+    const values = Array.from({ length: 240 }, (_, day) => {
+      const sign =
+        (day % 2 === 0 ? 1 : -1) * (Math.floor(day / 60) % 2 === 0 ? 1 : -1)
+      return 60 + (day % 2 === 0 ? effect : 0) + 0.5 * sign + gaussian(rng)
+    })
+    return { values, tagged: values.map((_, day) => day % 2 === 0) }
+  }
+
+  it("lets blocks change the phase of an every-other-day tag", () => {
+    // With an even block length, blocks that only move by multiples of it
+    // keep every tag on an even day, so each reshuffle repeats the observed
+    // split and a clear effect scores p = 1.
+    const { values, tagged } = everyOtherDayHistory(3, 3)
+    const result = blockPermutationTestDelta(values, tagged, { seed: 1 })!
+    expect(result.blockLength).toBeGreaterThan(1)
+    expect(result.blockLength % 2).toBe(0)
+    expect(result.pValue).toBeLessThan(0.05)
+  })
+
+  it("stays calibrated for an every-other-day tag without an effect", () => {
+    expect(
+      nullRejectionRate((replicate) => everyOtherDayHistory(replicate + 1, 0))
+    ).toBeLessThan(0.1)
+  })
+
   it("treats missing calendar days as gaps", () => {
     const { values, tagged } = buildCalendarSeries([
       { date: "2026-01-01", value: 70, tagged: true },

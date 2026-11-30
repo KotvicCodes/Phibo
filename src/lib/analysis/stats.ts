@@ -69,10 +69,11 @@ const STOP_AFTER_HITS = 20
 // in the calendar, so blocks never close a gap.
 //
 // `values` and `tagged` hold one entry per calendar day; a missing score is
-// NaN. A resample costs O(tagged days + winsorized tail), not O(days): the
-// smaller group's mapped values are winsorized directly and the larger
-// group's winsorized mean comes from walking a presorted value list past
-// the smaller group's members.
+// NaN. A resample costs O(tagged days + winsorized tail), plus one draw per
+// block when blocks span several days, not O(days): the smaller group's
+// mapped values are winsorized directly and the larger group's winsorized
+// mean comes from walking a presorted value list past the smaller group's
+// members.
 export function blockPermutationTestDelta(
   values: number[],
   tagged: boolean[],
@@ -123,7 +124,6 @@ export function blockPermutationTestDelta(
     Math.floor(options?.blockLength ?? estimateBlockLength(values, tagged, n))
   )
   const blockCount = Math.floor(n / blockLength)
-  const blockedSpan = blockCount * blockLength
 
   if (blockCount < 2) {
     return { delta, pValue: 1, resamples: 0, blockLength }
@@ -153,6 +153,18 @@ export function blockPermutationTestDelta(
   const blockPool = Int32Array.from({ length: blockCount }, (_, index) => index)
   const assignedBlock = new Int32Array(blockCount)
   const assignedStamp = new Int32Array(blockCount).fill(-1)
+  // Blocks of one fixed length only ever move by multiples of it, so a tag
+  // whose period divides the length (every other day against an even
+  // length) would keep its phase in every resample and the test would lose
+  // all power. Multi-day blocks are therefore cut at the estimated length
+  // or one day longer, independently per block: a block's new start then
+  // depends on how many longer blocks land before it, so each block can
+  // change phase, and the longer cuts only add protection. Single days are
+  // the ordinary permutation test and keep the lazy fixed-length draw.
+  const variableCuts = blockLength > 1
+  const blockStart = new Int32Array(blockCount)
+  const blockSize = new Int32Array(blockCount)
+  const shuffledStart = new Int32Array(blockCount)
   const marked = new Uint8Array(sortedValues.length)
   const markedRanks: number[] = []
   const minorityValues: number[] = []
@@ -161,6 +173,36 @@ export function blockPermutationTestDelta(
 
   for (let resample = 0; resample < resamples; resample += 1) {
     const offset = Math.floor(rng() * n)
+    let blockedSpan = blockCount * blockLength
+    let cutCount = 0
+
+    if (variableCuts) {
+      blockedSpan = 0
+      while (n - blockedSpan >= blockLength) {
+        const size =
+          rng() < 0.5 && n - blockedSpan > blockLength
+            ? blockLength + 1
+            : blockLength
+        blockStart[cutCount] = blockedSpan
+        blockSize[cutCount] = size
+        blockedSpan += size
+        cutCount += 1
+      }
+      for (let index = 0; index < cutCount; index += 1) blockPool[index] = index
+      for (let index = cutCount - 1; index > 0; index -= 1) {
+        const pick = Math.floor(rng() * (index + 1))
+        const swapped = blockPool[pick]
+        blockPool[pick] = blockPool[index]
+        blockPool[index] = swapped
+      }
+      let next = 0
+      for (let index = 0; index < cutCount; index += 1) {
+        const block = blockPool[index]
+        shuffledStart[block] = next
+        next += blockSize[block]
+      }
+    }
+
     let blocksAssigned = 0
     let minoritySum = 0
     minorityValues.length = 0
@@ -170,7 +212,16 @@ export function blockPermutationTestDelta(
       const rotated = (position - offset + n) % n
       let moved = rotated
 
-      if (rotated < blockedSpan) {
+      if (variableCuts && rotated < blockedSpan) {
+        let low = 0
+        let high = cutCount - 1
+        while (low < high) {
+          const middle = (low + high + 1) >> 1
+          if (blockStart[middle] <= rotated) low = middle
+          else high = middle - 1
+        }
+        moved = shuffledStart[low] + (rotated - blockStart[low])
+      } else if (rotated < blockedSpan) {
         const block = Math.floor(rotated / blockLength)
 
         // Lazy partial Fisher-Yates: only blocks that hold a minority
