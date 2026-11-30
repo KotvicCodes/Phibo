@@ -196,7 +196,8 @@ describe("calculateExploreConfidence", () => {
     const row = calculateExploreMetricImpacts(days).find(
       (impact) => impact.metric.key === "averageHrv"
     )!
-    expect(Math.abs(row.delta!)).toBeLessThan(1)
+    expect(typeof row.delta).toBe("number")
+    expect(Math.abs(row.delta as number)).toBeLessThan(1)
     const hrv = calculateExploreConfidence(days, ["x"]).get("averageHrv")!
     expect(hrv.pValue!).toBeGreaterThan(0.15)
     expect(hrv.level).not.toBe("high")

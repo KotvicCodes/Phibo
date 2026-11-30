@@ -186,37 +186,40 @@ describe("blockPermutationTestDelta", () => {
     expect(small / datasets).toBeLessThan(0.2)
   })
 
-  it("stays calibrated when a streaky tag meets a persistent score (#12)", () => {
-    // Shuffling single days flagged about half of these independent
-    // histories at p < 0.05; calendar blocks keep it near the nominal rate.
-    let significant = 0
-    const replicates = 200
-    for (let replicate = 0; replicate < replicates; replicate += 1) {
-      const { values, tagged } = persistentNullHistory(replicate)
-      const result = blockPermutationTestDelta(values, tagged, {
-        resamples: 1000,
-        seed: replicate + 1
-      })
-      if (result && result.pValue < 0.05) significant += 1
-    }
-    expect(significant / replicates).toBeLessThan(0.1)
-  })
-
+  // Share of null histories flagged at p < 0.05. Every history with scores
+  // on both sides must yield a p-value, so a test that silently returns
+  // null cannot pass as a 0% rejection rate; a history with only one scored
+  // side is left out of the denominator, and most must be testable.
   const nullRejectionRate = (
     history: (replicate: number) => { values: number[]; tagged: boolean[] }
   ) => {
     let significant = 0
+    let evaluated = 0
     const replicates = 200
     for (let replicate = 0; replicate < replicates; replicate += 1) {
       const { values, tagged } = history(replicate)
+      const scored = (isTagged: boolean) =>
+        values.some(
+          (value, index) => tagged[index] === isTagged && Number.isFinite(value)
+        )
+      if (!scored(true) || !scored(false)) continue
       const result = blockPermutationTestDelta(values, tagged, {
         resamples: 1000,
         seed: replicate + 1
       })
-      if (result && result.pValue < 0.05) significant += 1
+      expect(Number.isFinite(result?.pValue)).toBe(true)
+      evaluated += 1
+      if (result!.pValue < 0.05) significant += 1
     }
-    return significant / replicates
+    expect(evaluated).toBeGreaterThanOrEqual(replicates * 0.9)
+    return significant / evaluated
   }
+
+  it("stays calibrated when a streaky tag meets a persistent score (#12)", () => {
+    // Shuffling single days flagged about half of these independent
+    // histories at p < 0.05; calendar blocks keep it near the nominal rate.
+    expect(nullRejectionRate(persistentNullHistory)).toBeLessThan(0.1)
+  })
 
   it("keeps the protection when scores are only recorded every other day", () => {
     const everyOtherDay = (replicate: number) => {
