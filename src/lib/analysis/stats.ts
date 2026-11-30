@@ -337,8 +337,15 @@ export function estimateBlockLength(
   // too. When gaps leave too few nearby score pairs to measure the score's
   // persistence, it is assumed to be as strong as possible rather than
   // absent, so missing days can never switch the protection off.
+  // The joint estimate reads the tag only on scored days, the same pairs
+  // the residuals are measured on: tags on unscored days never enter the
+  // contrast, and their pattern could cancel the scored days' persistence.
+  // The fallback, with no measurable score pairs, reads the whole calendar.
+  const scoredTagSeries = tagSeries.map((value, index) =>
+    Number.isFinite(residuals[index]) ? value : Number.NaN
+  )
   const persistence =
-    jointPerDayPersistence(tagSeries, residuals) ??
+    jointPerDayPersistence(scoredTagSeries, residuals) ??
     Math.abs(perDayAutocorrelation(tagSeries) ?? 0)
 
   if (persistence < 0.1) return 1
@@ -365,7 +372,8 @@ function perDayAutocorrelation(series: number[]) {
 
 // Per-day joint persistence of the tag and the score residuals, measured at
 // the shortest calendar lag (up to a week) where the residuals have enough
-// pairs. Both series are measured at that same lag: a score recorded every
+// pairs. Both series are measured at that same lag and on the same scored
+// days: a score recorded every
 // other day is only seen at lag 2, and a positive lag-2 correlation fits a
 // daily alternation as well as a daily streak. Under AR(1) decay the lag-L
 // product is the per-day product to the power L, so its root is the

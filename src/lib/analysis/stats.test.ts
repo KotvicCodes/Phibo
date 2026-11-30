@@ -350,6 +350,20 @@ describe("blockPermutationTestDelta", () => {
     expect(estimateBlockLength(values, tagged)).toBeGreaterThan(1)
   })
 
+  it("measures the tag's persistence on the scored days only", () => {
+    // Scores on even days only, drifting upward, with the first 25 scored
+    // days tagged: two long runs on the scored days. The unscored odd days
+    // carry a tag pattern whose lag-2 covariance cancels the scored days'
+    // one, so a whole-calendar tag estimate reads zero persistence.
+    const values: number[] = []
+    const tagged: boolean[] = []
+    for (let j = 0; j < 50; j += 1) {
+      values.push(40 + j, Number.NaN)
+      tagged.push(j < 25, j < 24 ? j % 2 === 0 : j % 2 === 1)
+    }
+    expect(estimateBlockLength(values, tagged)).toBeGreaterThan(1)
+  })
+
   it("treats missing calendar days as gaps", () => {
     const { values, tagged } = buildCalendarSeries([
       { date: "2026-01-01", value: 70, tagged: true },
