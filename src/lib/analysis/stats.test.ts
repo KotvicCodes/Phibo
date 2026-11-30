@@ -247,6 +247,24 @@ describe("blockPermutationTestDelta", () => {
     expect(nullRejectionRate(everyOtherDay)).toBeLessThan(0.1)
   })
 
+  it("keeps the protection when a short daily stretch breaks an every-other-day cadence", () => {
+    // Two weeks of daily scores give lag 1 its ten pairs, but the rest of
+    // the year is only seen at lag 2; an estimate from the short stretch
+    // alone used to switch the protection off for some histories.
+    const mixedCadence = (replicate: number) => {
+      const history = persistentNullHistory(replicate)
+      return {
+        tagged: history.tagged,
+        values: history.values.map((value, index) =>
+          index % 2 === 0 || (index >= 100 && index < 114) ? value : Number.NaN
+        )
+      }
+    }
+    const sample = mixedCadence(20)
+    expect(estimateBlockLength(sample.values, sample.tagged)).toBeGreaterThan(5)
+    expect(nullRejectionRate(mixedCadence)).toBeLessThan(0.1)
+  })
+
   it("treats two alternating series as jointly persistent", () => {
     // A tag that flips almost every day against a score that alternates:
     // both lag-1 autocorrelations are negative, their product is not.

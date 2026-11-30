@@ -426,21 +426,39 @@ function perDayAutocorrelation(series: number[]) {
 // Per-day joint persistence of the tag and the score residuals, measured at
 // the shortest calendar lag (up to a week) where the residuals have enough
 // pairs. Both series are measured at that same lag and on the same scored
-// days: a score recorded every
-// other day is only seen at lag 2, and a positive lag-2 correlation fits a
-// daily alternation as well as a daily streak. Under AR(1) decay the lag-L
-// product is the per-day product to the power L, so its root is the
-// per-day persistence. An even lag cannot tell whether the daily product is
-// positive or negative, so it counts as positive and keeps the protection.
+// days: a score recorded every other day is only seen at lag 2, and a
+// positive lag-2 correlation fits a daily alternation as well as a daily
+// streak. Under AR(1) decay the lag-L product is the per-day product to
+// the power L, so its root is the per-day persistence. An even lag cannot
+// tell whether the daily product is positive or negative, so it counts as
+// positive and keeps the protection. A lag only qualifies when it covers
+// at least half as many pairs as the best-covered lag: a short daily
+// stretch in an every-other-day history gives lag 1 its ten pairs, but an
+// estimate from that stretch alone must not decide for the whole history.
 // Null when the residuals have no measurable lag.
 function jointPerDayPersistence(tagSeries: number[], residuals: number[]) {
+  const pairCounts = Array.from({ length: 8 }, (_, lag) =>
+    lag === 0 ? 0 : finitePairCount(residuals, lag)
+  )
+  const enough = Math.max(10, Math.max(...pairCounts) / 2)
   for (let lag = 1; lag <= 7; lag += 1) {
+    if (pairCounts[lag] < enough) continue
     const scoreResult = autocorrelationAtLag(residuals, lag)
     if (scoreResult === null) continue
     const tagResult = autocorrelationAtLag(tagSeries, lag) ?? 0
     return toPerDay(tagResult * scoreResult, lag)
   }
   return null
+}
+
+function finitePairCount(series: number[], lag: number) {
+  let pairs = 0
+  for (let index = lag; index < series.length; index += 1) {
+    if (Number.isFinite(series[index - lag]) && Number.isFinite(series[index])) {
+      pairs += 1
+    }
+  }
+  return pairs
 }
 
 function toPerDay(correlation: number, lag: number) {
