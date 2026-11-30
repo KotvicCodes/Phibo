@@ -1,5 +1,5 @@
 import { db } from "../db"
-import { filterTombstonedTagEntries, getDeletedTagIdSet } from "../tags/store"
+import { writeIncomingTagEntries } from "../tags/store"
 import { fetchOuraCollection, OuraApiError } from "./client"
 import { assertImportRunActive, ImportRunCancelledError } from "./importRun"
 import {
@@ -103,13 +103,9 @@ export async function syncOuraRange(
           )
         )
 
-        // Skip tags the user deleted in the app so a resync does not
-        // resurrect them.
-        const deletedIds = await getDeletedTagIdSet()
-
-        await db.tagEntries.bulkPut(
-          filterTombstonedTagEntries(tagEntries, deletedIds)
-        )
+        // Skips tags the user deleted and keeps local renames and notes,
+        // so a resync does not undo app edits.
+        await writeIncomingTagEntries(tagEntries)
         await db.importRuns.update(importRunId, {
           finishedAt: new Date().toISOString(),
           status: "success",
