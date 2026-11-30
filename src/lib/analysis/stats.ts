@@ -472,14 +472,22 @@ function autocorrelationAtLag(series: number[], lag: number) {
   return covariance / pairs / (variance / finite.length)
 }
 
-// Lays dated observations out on a gap-free calendar from the first to the
-// last date, one slot per day, so time-aware tests see real day distances.
+// Longest stretch of empty days the calendar keeps between two known days.
+// A longer gap is cut to this length: it still separates the two sides by
+// far more than any lag the persistence estimate reads, while one stray
+// far-off date cannot make every pair allocate a calendar of millions of
+// days.
+const MAX_CALENDAR_GAP_DAYS = 366
+
+// Lays dated observations out on a calendar from the first to the last
+// date, one slot per day, so time-aware tests see real day distances.
 // Days without a row (or without a finite value) become NaN gaps and are
 // untagged; a gap day carrying the tag still counts as tagged, so the tag's
 // streak structure is kept even where the score is missing. `taggedDates`
 // marks tag days that may have no row at all (no metrics synced that day):
 // those inside the rows' span become tagged gaps, adding no score and not
-// widening the calendar.
+// widening the calendar. Empty stretches longer than MAX_CALENDAR_GAP_DAYS
+// are shortened to it.
 export function buildCalendarSeries(
   rows: Array<{ date: string; value: number | null | undefined; tagged: boolean }>,
   taggedDates?: Iterable<string>
@@ -493,23 +501,40 @@ export function buildCalendarSeries(
   if (valid.length === 0) return { values: [] as number[], tagged: [] as boolean[] }
 
   const first = Math.min(...valid)
-  const length = Math.max(...valid) - first + 1
+  const last = Math.max(...valid)
+  const tagOnlyDays: number[] = []
+  for (const date of taggedDates ?? []) {
+    const number = dayNumber(date)
+    if (number >= first && number <= last) tagOnlyDays.push(number)
+  }
+
+  // Slot of every known day, walking them in calendar order.
+  const known = [...new Set([...valid, ...tagOnlyDays])].sort(
+    (left, right) => left - right
+  )
+  const slotOf = new Map<number, number>()
+  let slot = 0
+  known.forEach((number, index) => {
+    if (index > 0) {
+      slot += Math.min(number - known[index - 1], MAX_CALENDAR_GAP_DAYS + 1)
+    }
+    slotOf.set(number, slot)
+  })
+
+  const length = slot + 1
   const values = new Array<number>(length).fill(Number.NaN)
   const tagged = new Array<boolean>(length).fill(false)
 
   rows.forEach((row, index) => {
-    const slot = numbers[index] - first
-    if (!Number.isFinite(slot)) return
+    const position = slotOf.get(numbers[index])
+    if (position === undefined) return
     if (typeof row.value === "number" && Number.isFinite(row.value)) {
-      values[slot] = row.value
+      values[position] = row.value
     }
-    tagged[slot] = tagged[slot] || row.tagged
+    tagged[position] = tagged[position] || row.tagged
   })
 
-  for (const date of taggedDates ?? []) {
-    const slot = dayNumber(date) - first
-    if (slot >= 0 && slot < length) tagged[slot] = true
-  }
+  for (const number of tagOnlyDays) tagged[slotOf.get(number) as number] = true
 
   return { values, tagged }
 }

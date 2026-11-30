@@ -405,6 +405,33 @@ describe("blockPermutationTestDelta", () => {
     expect(tagged).toEqual([true, false, false, false, true])
   })
 
+  it("shortens long empty stretches instead of allocating them", () => {
+    const { values, tagged } = buildCalendarSeries(
+      [
+        { date: "2026-01-01", value: 70, tagged: true },
+        { date: "2026-01-03", value: 60, tagged: false },
+        { date: "9999-01-01", value: 65, tagged: false }
+      ],
+      ["2026-01-02", "5000-06-01"]
+    )
+    // Two days apart stays two days apart; the jump to year 9999 keeps 366
+    // empty days, and a tag day inside it keeps its own slot.
+    expect(values.length).toBe(3 + 366 + 1 + 366 + 1)
+    expect(values.slice(0, 3)).toEqual([70, Number.NaN, 60])
+    expect(tagged.slice(0, 3)).toEqual([true, true, false])
+    expect(tagged[3 + 366]).toBe(true)
+    expect(values[values.length - 1]).toBe(65)
+    expect(tagged.filter(Boolean).length).toBe(3)
+  })
+
+  it("keeps empty stretches up to a year at their real length", () => {
+    const { values } = buildCalendarSeries([
+      { date: "2025-01-01", value: 70, tagged: true },
+      { date: "2026-01-03", value: 60, tagged: false }
+    ])
+    expect(values.length).toBe(368)
+  })
+
   it("marks a tag day without a row like a tag day with an empty row", () => {
     const withEmptyRow = buildCalendarSeries([
       { date: "2026-03-07", value: 70, tagged: true },
