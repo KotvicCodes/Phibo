@@ -889,7 +889,10 @@ export function getTagDiscoveries(tags: TagEntryRow[], latestDate: string) {
         return null
       }
 
-      const daysSinceSeen = Math.floor(
+      // Noon-to-noon spans are 23 or 25 hours across a daylight saving
+      // change, so the day count is rounded, not floored, to stay a whole
+      // number of calendar days in every timezone.
+      const daysSinceSeen = Math.round(
         (latestTime - new Date(`${lastSeenDate}T12:00:00`).getTime()) /
           86_400_000
       )

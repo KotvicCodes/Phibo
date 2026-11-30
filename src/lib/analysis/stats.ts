@@ -1,3 +1,5 @@
+import { WINSORIZE_FRACTION, winsorizedMeanOfFinite } from "./shared"
+
 export type ConfidenceLevel = "high" | "medium" | "low"
 
 const DEFAULT_RESAMPLES = 1000
@@ -32,66 +34,529 @@ export function hashSeed(...parts: Array<string | number>): number {
 }
 
 export interface PermutationResult {
+  // The observed tagged-minus-untagged contrast of per-group winsorized
+  // means: the same statistic the views display.
   delta: number
   pValue: number
+  // Resamples actually drawn; fewer than requested when the test stopped
+  // early because the result was clearly not significant.
   resamples: number
+  blockLength: number
 }
 
-// Two-sided permutation test on the difference of group means. Shuffles which
-// days carry the tag and counts how often a chance split produces a gap at
-// least as large as the observed one. Each resample draws the tagged subset
-// with a partial Fisher-Yates and uses the subset sum, so a resample costs
-// O(taggedValues.length), not O(n).
-export function permutationTestDelta(
-  taggedValues: number[],
-  untaggedValues: number[],
-  options?: { resamples?: number; seed?: number }
+// Hits after which a resampling run stops early (Besag and Clifford's
+// sequential Monte Carlo p-value). Clearly unremarkable tags stop after a
+// few dozen resamples, so the full count is only spent where precision
+// matters for the badge.
+const STOP_AFTER_HITS = 20
+
+// Permutation test of a tag's observed contrast on calendar-ordered daily
+// data that respects serial dependence.
+//
+// The statistic is the difference of per-group winsorized means
+// (winsorizedMeanOfFinite on each side), exactly what the Insights and
+// Explore deltas show, so the badge tests the number on screen.
+//
+// Shuffling single days assumes they are exchangeable, which fails for
+// persistent scores and habits: a tag that runs in streaks lined up against
+// a slowly drifting score looks significant far too often. Instead the
+// tag's calendar sequence is rotated by a random offset and cut into blocks
+// that are shuffled whole, so streaks keep their length while their
+// alignment with the scores is broken. The block length grows with the
+// joint persistence of the tag and the score (see estimateBlockLength);
+// with no persistence it is one day, which is the ordinary permutation
+// test. Missing days (no score, or left out of the analysis) stay as gaps
+// in the calendar, so blocks never close a gap.
+//
+// `values` and `tagged` hold one entry per calendar day; a missing score is
+// NaN. A resample costs O(tagged days + winsorized tail), plus one draw per
+// block when blocks span several days, not O(days): the smaller group's
+// mapped values are winsorized directly and the larger group's winsorized
+// mean comes from walking a presorted value list past the smaller group's
+// members.
+export function blockPermutationTestDelta(
+  values: number[],
+  tagged: boolean[],
+  options?: {
+    blockLength?: number
+    fraction?: number
+    resamples?: number
+    seed?: number
+    stopAfterHits?: number
+    // Test seam: receives each resample's two groups and the contrast the
+    // test computed for them, so a test can check the fast path against a
+    // plain recomputation. Building the groups costs O(days), so it only
+    // happens when a callback is given. It is only called for draws that
+    // leave scores on both sides, so it can run fewer times than
+    // `resamples`.
+    inspectResample?: (sample: {
+      tagged: number[]
+      untagged: number[]
+      delta: number
+    }) => void
+  }
 ): PermutationResult | null {
-  const tagged = taggedValues.filter((value) => Number.isFinite(value))
-  const untagged = untaggedValues.filter((value) => Number.isFinite(value))
-  if (tagged.length === 0 || untagged.length === 0) return null
+  const n = Math.min(values.length, tagged.length)
+  const fraction = options?.fraction ?? WINSORIZE_FRACTION
+  const present: number[] = []
+  const taggedValues: number[] = []
+  const untaggedValues: number[] = []
+  let total = 0
+  let taggedPositionCount = 0
+
+  for (let position = 0; position < n; position += 1) {
+    if (tagged[position]) taggedPositionCount += 1
+    const value = values[position]
+    if (!Number.isFinite(value)) continue
+    present.push(position)
+    total += value
+    if (tagged[position]) taggedValues.push(value)
+    else untaggedValues.push(value)
+  }
+
+  if (taggedValues.length === 0 || untaggedValues.length === 0) return null
+
+  const delta =
+    (winsorizedMeanOfFinite(taggedValues, fraction) as number) -
+    (winsorizedMeanOfFinite(untaggedValues, fraction) as number)
+  const observedMagnitude = Math.abs(delta)
+  const tolerance = 1e-9 * Math.max(1, observedMagnitude)
+  const blockLength = Math.max(
+    1,
+    Math.floor(options?.blockLength ?? estimateBlockLength(values, tagged, n))
+  )
+  const blockCount = Math.floor(n / blockLength)
+
+  if (blockCount < 2) {
+    return { delta, pValue: 1, resamples: 0, blockLength }
+  }
+
+  // Ranks of the present values, for the larger group's walk.
+  const order = [...present].sort(
+    (left, right) => values[left] - values[right] || left - right
+  )
+  const sortedValues = order.map((position) => values[position])
+  const rankOf = new Int32Array(n).fill(-1)
+  order.forEach((position, rank) => {
+    rankOf[position] = rank
+  })
+
+  // The tag moves, the scores stay. Only the smaller of the tagged and
+  // untagged position sets needs mapping each resample.
+  const minorityIsTagged = taggedPositionCount <= n - taggedPositionCount
+  const minorityPositions: number[] = []
+  for (let position = 0; position < n; position += 1) {
+    if (tagged[position] === minorityIsTagged) minorityPositions.push(position)
+  }
 
   const resamples = options?.resamples ?? DEFAULT_RESAMPLES
+  const stopAfterHits = options?.stopAfterHits ?? STOP_AFTER_HITS
   const rng = createSeededRng(options?.seed ?? 1)
-  const values = [...tagged, ...untagged]
-  const total = values.reduce((sum, value) => sum + value, 0)
-  const taggedCount = tagged.length
-  const untaggedCount = untagged.length
-
-  // A plain-mean contrast on purpose. The classification-facing deltas are
-  // winsorized (calculateMetricDeltas, buildMetricComparison), but the
-  // significance test stays on the raw contrast: winsorizing the resampled
-  // null is too slow per-group at scale and biases concentrated effects
-  // toward zero when pooled, so the null keeps the standard mean difference.
-  const taggedSum = tagged.reduce((sum, value) => sum + value, 0)
-  const observedDelta =
-    taggedSum / taggedCount - (total - taggedSum) / untaggedCount
-  const observedMagnitude = Math.abs(observedDelta)
-
-  const indices = values.map((_, index) => index)
+  const blockPool = Int32Array.from({ length: blockCount }, (_, index) => index)
+  const assignedBlock = new Int32Array(blockCount)
+  const assignedStamp = new Int32Array(blockCount).fill(-1)
+  // Blocks of one fixed length only ever move by multiples of it, so a tag
+  // whose period divides the length (every other day against an even
+  // length) would keep its phase in every resample and the test would lose
+  // all power. Multi-day blocks are therefore cut at the estimated length
+  // or one day longer, independently per block: a block's new start then
+  // depends on how many longer blocks land before it, so each block can
+  // change phase, and the longer cuts only add protection. Single days are
+  // the ordinary permutation test and keep the lazy fixed-length draw.
+  const variableCuts = blockLength > 1
+  const blockStart = new Int32Array(blockCount)
+  const blockSize = new Int32Array(blockCount)
+  const shuffledStart = new Int32Array(blockCount)
+  const marked = new Uint8Array(sortedValues.length)
+  const markedRanks: number[] = []
+  const minorityValues: number[] = []
   let hits = 0
+  let drawn = 0
+
   for (let resample = 0; resample < resamples; resample += 1) {
-    let subsetSum = 0
-    for (let position = 0; position < taggedCount; position += 1) {
-      const pick =
-        position + Math.floor(rng() * (indices.length - position))
-      const picked = indices[pick]
-      indices[pick] = indices[position]
-      indices[position] = picked
-      subsetSum += values[picked]
+    const offset = Math.floor(rng() * n)
+    let blockedSpan = blockCount * blockLength
+    let cutCount = 0
+
+    if (variableCuts) {
+      blockedSpan = 0
+      while (n - blockedSpan >= blockLength) {
+        const size =
+          rng() < 0.5 && n - blockedSpan > blockLength
+            ? blockLength + 1
+            : blockLength
+        blockStart[cutCount] = blockedSpan
+        blockSize[cutCount] = size
+        blockedSpan += size
+        cutCount += 1
+      }
+      for (let index = 0; index < cutCount; index += 1) blockPool[index] = index
+      for (let index = cutCount - 1; index > 0; index -= 1) {
+        const pick = Math.floor(rng() * (index + 1))
+        const swapped = blockPool[pick]
+        blockPool[pick] = blockPool[index]
+        blockPool[index] = swapped
+      }
+      let next = 0
+      for (let index = 0; index < cutCount; index += 1) {
+        const block = blockPool[index]
+        shuffledStart[block] = next
+        next += blockSize[block]
+      }
     }
-    const shuffledDelta =
-      subsetSum / taggedCount - (total - subsetSum) / untaggedCount
-    if (Math.abs(shuffledDelta) >= observedMagnitude) hits += 1
+
+    let blocksAssigned = 0
+    let minoritySum = 0
+    minorityValues.length = 0
+    markedRanks.length = 0
+
+    for (const position of minorityPositions) {
+      const rotated = (position - offset + n) % n
+      let moved = rotated
+
+      if (variableCuts && rotated < blockedSpan) {
+        let low = 0
+        let high = cutCount - 1
+        while (low < high) {
+          const middle = (low + high + 1) >> 1
+          if (blockStart[middle] <= rotated) low = middle
+          else high = middle - 1
+        }
+        moved = shuffledStart[low] + (rotated - blockStart[low])
+      } else if (rotated < blockedSpan) {
+        const block = Math.floor(rotated / blockLength)
+
+        // Lazy partial Fisher-Yates: only blocks that hold a minority
+        // position draw their destination.
+        if (assignedStamp[block] !== resample) {
+          const pick =
+            blocksAssigned +
+            Math.floor(rng() * (blockCount - blocksAssigned))
+          const destination = blockPool[pick]
+          blockPool[pick] = blockPool[blocksAssigned]
+          blockPool[blocksAssigned] = destination
+          blocksAssigned += 1
+          assignedBlock[block] = destination
+          assignedStamp[block] = resample
+        }
+
+        moved = assignedBlock[block] * blockLength + (rotated % blockLength)
+      }
+
+      const target = (moved + offset) % n
+      const rank = rankOf[target]
+      if (rank < 0) continue
+      const value = values[target]
+      minorityValues.push(value)
+      minoritySum += value
+      marked[rank] = 1
+      markedRanks.push(rank)
+    }
+
+    drawn += 1
+    const majorityCount = sortedValues.length - minorityValues.length
+    let isHit = true
+
+    if (minorityValues.length > 0 && majorityCount > 0) {
+      const minorityMean = winsorizedMeanOfFinite(
+        minorityValues,
+        fraction
+      ) as number
+      const majorityMean = walkWinsorizedMean(
+        sortedValues,
+        marked,
+        majorityCount,
+        total - minoritySum,
+        fraction
+      )
+      const shuffledDelta = minorityIsTagged
+        ? minorityMean - majorityMean
+        : majorityMean - minorityMean
+      isHit = Math.abs(shuffledDelta) >= observedMagnitude - tolerance
+
+      if (options?.inspectResample) {
+        const majority = sortedValues.filter((_, rank) => !marked[rank])
+        options.inspectResample({
+          tagged: minorityIsTagged ? [...minorityValues] : majority,
+          untagged: minorityIsTagged ? majority : [...minorityValues],
+          delta: shuffledDelta
+        })
+      }
+    }
+
+    for (const rank of markedRanks) marked[rank] = 0
+
+    if (isHit) {
+      hits += 1
+      if (hits >= stopAfterHits) {
+        return { delta, pValue: hits / drawn, resamples: drawn, blockLength }
+      }
+    }
   }
 
   return {
-    delta: observedDelta,
+    delta,
     // Add-one smoothing keeps p above zero; a permutation test can never
     // certify impossibility, only rarity.
-    pValue: (1 + hits) / (1 + resamples),
-    resamples
+    pValue: (1 + hits) / (1 + drawn),
+    resamples: drawn,
+    blockLength
   }
+}
+
+// Winsorized mean of the unmarked values in `sortedValues` (ascending),
+// given their count and sum: the k lowest and k highest are clamped to the
+// next value inward, matching winsorizedMeanOfFinite.
+function walkWinsorizedMean(
+  sortedValues: number[],
+  marked: Uint8Array,
+  count: number,
+  sum: number,
+  fraction: number
+) {
+  const k = Math.floor(fraction * count)
+  if (k === 0) return sum / count
+
+  let lowSum = 0
+  let low = 0
+  let seen = 0
+  for (let index = 0; index < sortedValues.length; index += 1) {
+    if (marked[index]) continue
+    if (seen === k) {
+      low = sortedValues[index]
+      break
+    }
+    lowSum += sortedValues[index]
+    seen += 1
+  }
+
+  let highSum = 0
+  let high = 0
+  seen = 0
+  for (let index = sortedValues.length - 1; index >= 0; index -= 1) {
+    if (marked[index]) continue
+    if (seen === k) {
+      high = sortedValues[index]
+      break
+    }
+    highSum += sortedValues[index]
+    seen += 1
+  }
+
+  return (sum - lowSum + k * low - highSum + k * high) / count
+}
+
+// Block length for blockPermutationTestDelta. The variance of a mean
+// contrast between two series grows with the product of their
+// autocorrelations, so with lag-1 autocorrelations rx (tag) and ry (score)
+// and AR(1)-like decay the product's integrated time is
+// tau = 1 + 2 * rho / (1 - rho) days, rho = rx * ry. Shuffled blocks only
+// keep the tag's dependence within a block, so they must be several times
+// tau long: simulated persistent null histories (AR 0.7 to 0.95 scores,
+// streaky tags) hold the nominal 5% rate at about 8 * tau, while shorter
+// blocks still overstate significance. At least 5 blocks are kept to
+// shuffle. Without joint persistence the length is one day, the ordinary
+// permutation test.
+export function estimateBlockLength(
+  values: number[],
+  tagged: boolean[],
+  n = Math.min(values.length, tagged.length)
+) {
+  const tagSeries = Array.from({ length: n }, (_, index) =>
+    tagged[index] ? 1 : 0
+  )
+  // The score's persistence is measured on residuals from the two group
+  // means: a real effect of a streaky tag makes the raw scores look
+  // persistent too, and counting that would only cost the test power.
+  const groupMean = (isTagged: boolean) => {
+    let sum = 0
+    let count = 0
+    for (let index = 0; index < n; index += 1) {
+      if (tagged[index] === isTagged && Number.isFinite(values[index])) {
+        sum += values[index]
+        count += 1
+      }
+    }
+    return count > 0 ? sum / count : 0
+  }
+  const taggedMean = groupMean(true)
+  const untaggedMean = groupMean(false)
+  const residuals = Array.from(
+    { length: n },
+    (_, index) => values[index] - (tagged[index] ? taggedMean : untaggedMean)
+  )
+  // The product is what matters, so two negative autocorrelations (a tag
+  // that alternates against a score that alternates) count as persistence
+  // too. When gaps leave too few nearby score pairs to measure the score's
+  // persistence, it is assumed to be as strong as possible rather than
+  // absent, so missing days can never switch the protection off.
+  // The joint estimate reads the tag only on scored days, the same pairs
+  // the residuals are measured on: tags on unscored days never enter the
+  // contrast, and their pattern could cancel the scored days' persistence.
+  // The fallback, with no measurable score pairs, reads the whole calendar.
+  const scoredTagSeries = tagSeries.map((value, index) =>
+    Number.isFinite(residuals[index]) ? value : Number.NaN
+  )
+  const persistence =
+    jointPerDayPersistence(scoredTagSeries, residuals) ??
+    Math.abs(perDayAutocorrelation(tagSeries) ?? 0)
+
+  if (persistence < 0.1) return 1
+
+  const rho = Math.min(persistence, 0.99)
+  const tau = 1 + (2 * rho) / (1 - rho)
+
+  return Math.max(1, Math.min(Math.ceil(8 * tau), Math.floor(n / 5)))
+}
+
+// Per-day autocorrelation of a series with gaps: the autocorrelation at
+// the shortest calendar lag (up to a week) that has at least 10 pairs of
+// finite values, converted to one day as for an AR(1) process. Null when no
+// lag qualifies. An even lag cannot tell the daily sign, so it reads as
+// positive persistence.
+function perDayAutocorrelation(series: number[]) {
+  for (let lag = 1; lag <= 7; lag += 1) {
+    const result = autocorrelationAtLag(series, lag)
+    if (result === null) continue
+    return toPerDay(result, lag)
+  }
+  return null
+}
+
+// Per-day joint persistence of the tag and the score residuals, measured at
+// the shortest calendar lag (up to a week) where the residuals have enough
+// pairs. Both series are measured at that same lag and on the same scored
+// days: a score recorded every other day is only seen at lag 2, and a
+// positive lag-2 correlation fits a daily alternation as well as a daily
+// streak. Under AR(1) decay the lag-L product is the per-day product to
+// the power L, so its root is the per-day persistence. An even lag cannot
+// tell whether the daily product is positive or negative, so it counts as
+// positive and keeps the protection. A lag only qualifies when it covers
+// at least half as many pairs as the best-covered lag: a short daily
+// stretch in an every-other-day history gives lag 1 its ten pairs, but an
+// estimate from that stretch alone must not decide for the whole history.
+// Null when the residuals have no measurable lag.
+function jointPerDayPersistence(tagSeries: number[], residuals: number[]) {
+  const pairCounts = Array.from({ length: 8 }, (_, lag) =>
+    lag === 0 ? 0 : finitePairCount(residuals, lag)
+  )
+  const enough = Math.max(10, Math.max(...pairCounts) / 2)
+  for (let lag = 1; lag <= 7; lag += 1) {
+    if (pairCounts[lag] < enough) continue
+    const scoreResult = autocorrelationAtLag(residuals, lag)
+    if (scoreResult === null) continue
+    const tagResult = autocorrelationAtLag(tagSeries, lag) ?? 0
+    return toPerDay(tagResult * scoreResult, lag)
+  }
+  return null
+}
+
+function finitePairCount(series: number[], lag: number) {
+  let pairs = 0
+  for (let index = lag; index < series.length; index += 1) {
+    if (Number.isFinite(series[index - lag]) && Number.isFinite(series[index])) {
+      pairs += 1
+    }
+  }
+  return pairs
+}
+
+function toPerDay(correlation: number, lag: number) {
+  const magnitude = Math.abs(correlation) ** (1 / lag)
+  return correlation < 0 && lag % 2 === 1 ? -magnitude : magnitude
+}
+
+// Autocorrelation at `lag` over pairs where both values are finite, or null
+// with fewer than 10 such pairs. The pair count is checked first, so a
+// constant series only reads as unpersistent where the lag is measurable.
+function autocorrelationAtLag(series: number[], lag: number) {
+  const finite = series.filter((value) => Number.isFinite(value))
+  if (finite.length < 3) return null
+  const mean = finite.reduce((sum, value) => sum + value, 0) / finite.length
+
+  let covariance = 0
+  let pairs = 0
+  for (let index = lag; index < series.length; index += 1) {
+    const previous = series[index - lag]
+    const current = series[index]
+    if (!Number.isFinite(previous) || !Number.isFinite(current)) continue
+    covariance += (previous - mean) * (current - mean)
+    pairs += 1
+  }
+  if (pairs < 10) return null
+
+  let variance = 0
+  for (const value of finite) variance += (value - mean) ** 2
+  if (variance === 0) return 0
+
+  return covariance / pairs / (variance / finite.length)
+}
+
+// Longest stretch of empty days the calendar keeps between two known days.
+// A longer gap is cut to this length: it still separates the two sides by
+// far more than any lag the persistence estimate reads, while one stray
+// far-off date cannot make every pair allocate a calendar of millions of
+// days.
+const MAX_CALENDAR_GAP_DAYS = 366
+
+// Lays dated observations out on a calendar from the first to the last
+// date, one slot per day, so time-aware tests see real day distances.
+// Days without a row (or without a finite value) become NaN gaps and are
+// untagged; a gap day carrying the tag still counts as tagged, so the tag's
+// streak structure is kept even where the score is missing. `taggedDates`
+// marks tag days that may have no row at all (no metrics synced that day):
+// those inside the rows' span become tagged gaps, adding no score and not
+// widening the calendar. Empty stretches longer than MAX_CALENDAR_GAP_DAYS
+// are shortened to it.
+export function buildCalendarSeries(
+  rows: Array<{ date: string; value: number | null | undefined; tagged: boolean }>,
+  taggedDates?: Iterable<string>
+) {
+  const dayNumber = (date: string) => {
+    const [year, month, day] = date.split("-").map(Number)
+    return Math.round(Date.UTC(year, month - 1, day) / 86_400_000)
+  }
+  const numbers = rows.map((row) => dayNumber(row.date))
+  const valid = numbers.filter((number) => Number.isFinite(number))
+  if (valid.length === 0) return { values: [] as number[], tagged: [] as boolean[] }
+
+  const first = Math.min(...valid)
+  const last = Math.max(...valid)
+  const tagOnlyDays: number[] = []
+  for (const date of taggedDates ?? []) {
+    const number = dayNumber(date)
+    if (number >= first && number <= last) tagOnlyDays.push(number)
+  }
+
+  // Slot of every known day, walking them in calendar order.
+  const known = [...new Set([...valid, ...tagOnlyDays])].sort(
+    (left, right) => left - right
+  )
+  const slotOf = new Map<number, number>()
+  let slot = 0
+  known.forEach((number, index) => {
+    if (index > 0) {
+      slot += Math.min(number - known[index - 1], MAX_CALENDAR_GAP_DAYS + 1)
+    }
+    slotOf.set(number, slot)
+  })
+
+  const length = slot + 1
+  const values = new Array<number>(length).fill(Number.NaN)
+  const tagged = new Array<boolean>(length).fill(false)
+
+  rows.forEach((row, index) => {
+    const position = slotOf.get(numbers[index])
+    if (position === undefined) return
+    if (typeof row.value === "number" && Number.isFinite(row.value)) {
+      values[position] = row.value
+    }
+    tagged[position] = tagged[position] || row.tagged
+  })
+
+  for (const number of tagOnlyDays) tagged[slotOf.get(number) as number] = true
+
+  return { values, tagged }
 }
 
 // Benjamini-Hochberg step-up adjustment: converts p-values from a family of
