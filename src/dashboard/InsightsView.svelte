@@ -30,7 +30,6 @@
   import { deferToIdle } from "./deferToIdle"
   import { impactTone } from "./exploreImpacts"
   import {
-    average,
     comparisonWidth,
     confidenceBadgeLabel,
     formatComparisonAverage,
@@ -42,6 +41,11 @@
     metricLabel,
     metricPlainLabel
   } from "./format"
+  import {
+    formatScoreWeekDetail,
+    summarizeScoreWeek,
+    type SummaryScoreKey
+  } from "./scoreSummary"
   import { scoreRangeTone, type ScoreRangeTone } from "./scoreTones"
   import { buildTagsByDate } from "./tagDays"
   import { formatTagLabel } from "./tagLabels"
@@ -62,7 +66,6 @@
   }
 
 
-  const scoreWeekDays = 7
 
   // The analysis inputs come straight from DashboardPage. This component
   // only exists while the Insights view is open, so tag edits made
@@ -205,49 +208,18 @@
 
   function createSummary(
     label: string,
-    key: keyof Pick<
-      DailyMetricRow,
-      "activityScore" | "readinessScore" | "sleepScore"
-    >,
+    key: SummaryScoreKey,
     metrics: DailyMetricRow[]
   ): MetricSummary {
-    const summaryMetrics = metrics.slice(-scoreWeekDays)
-    const value = average(summaryMetrics.map((day) => day[key]))
-    const trend = calculateScoreTrend(key, metrics)
-    const daysWithValue = summaryMetrics.filter((day) => day[key] != null).length
+    const summary = summarizeScoreWeek(metrics, key)
 
     return {
-      detail:
-        daysWithValue === 0
-          ? "0-100 scale"
-          : "current week",
+      detail: formatScoreWeekDetail(summary),
       label,
-      value: value === null ? "n/a" : `${Math.round(value)}`,
-      delta: formatScoreTrend(trend),
-      tone: scoreRangeTone(value)
+      value: summary.value === null ? "n/a" : `${Math.round(summary.value)}`,
+      delta: formatScoreTrend(summary.trend),
+      tone: scoreRangeTone(summary.value)
     }
-  }
-
-  function calculateScoreTrend(
-    key: keyof Pick<
-      DailyMetricRow,
-      "activityScore" | "readinessScore" | "sleepScore"
-    >,
-    metrics: DailyMetricRow[]
-  ) {
-    const currentDays = metrics.slice(-scoreWeekDays)
-    const previousDays = metrics.slice(
-      -scoreWeekDays * 2,
-      -scoreWeekDays
-    )
-    const currentAverage = average(currentDays.map((day) => day[key]))
-    const previousAverage = average(previousDays.map((day) => day[key]))
-
-    if (currentAverage === null || previousAverage === null) {
-      return null
-    }
-
-    return Math.round((currentAverage - previousAverage) * 10) / 10
   }
 
   function confidenceHelper(
@@ -788,9 +760,11 @@
       <details class="methodology">
         <summary>How these numbers work</summary>
         <p>
-          <strong>Observed</strong> is the plain average difference between
-          tagged and untagged nights in your current analysis sample. It can
-          blame a tag for something a co-occurring tag did.
+          <strong>Observed</strong> is the gap between tagged and untagged
+          nights in your current analysis sample, the one shown in the
+          Effect row. Each side's average pulls its most extreme nights in
+          to their neighbours first, so one unusual night cannot dominate
+          it. It can blame a tag for something a co-occurring tag did.
         </p>
         <p>
           <strong>Adjusted</strong> comes from a model that looks at all your
@@ -810,8 +784,12 @@
           allowed to argue away what your nights actually looked like.
         </p>
         <p>
-          <strong>Confidence</strong> reflects a shuffle test: how often
-          chance alone would produce a gap at least this large. Because
+          <strong>Confidence</strong> reflects a shuffle test of the
+          observed gap, not of the adjusted effect: how often chance alone
+          would produce a gap at least this large. When a tag comes in streaks and your scores
+          drift slowly, whole stretches of days are shuffled together, so a
+          streak lining up with a good or bad spell is not mistaken for an
+          effect. Because
           these cards show your most extreme tags, the test is corrected
           for every tag and score pair that was searched; picking winners
           means chance alone always produces a few big gaps, so the bar

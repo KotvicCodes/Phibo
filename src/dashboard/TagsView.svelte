@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isSameTag } from "../lib/tags/identity"
   import type {
     DailyMetricRow,
     DeletedTagIdRow,
@@ -104,8 +105,10 @@
       : tagDays.filter((day) =>
           tagsFilterTags.every(
             (tag) =>
-              day.entries.some((entry) => entry.tag === tag) ||
-              day.deleted.some((row) => row.entry?.tag === tag)
+              day.entries.some((entry) => isSameTag(entry.tag, tag)) ||
+              day.deleted.some(
+                (row) => row.entry !== undefined && isSameTag(row.entry.tag, tag)
+              )
           )
         )
   // With no filter active the log lists every day in the data range, so
@@ -300,12 +303,15 @@
     try {
       const result = await restoreTagEntries(group.rows)
       const removedTombstoneIds = new Set(result.removedTombstoneIds)
+      const groupRowIds = new Set(group.rows.map((row) => row.id))
 
+      // Entries the restore collapsed away keep their tombstones, but the
+      // whole crossed-out chip goes away.
       deletedTagRows = deletedTagRows.filter(
         (row) => !removedTombstoneIds.has(row.id)
       )
       sessionDeletedTagRows = sessionDeletedTagRows.filter(
-        (row) => !removedTombstoneIds.has(row.id)
+        (row) => !groupRowIds.has(row.id)
       )
 
       if (result.restoredEntries.length > 0) {
@@ -320,6 +326,18 @@
     }
   }
 
+  function withSnapshotNote(
+    rows: DeletedTagIdRow[],
+    date: string,
+    comment: string | null
+  ) {
+    return rows.map((row) =>
+      row.entry?.date === date
+        ? { ...row, entry: { ...row.entry, comment } }
+        : row
+    )
+  }
+
   async function saveDayComment(event: Event) {
     const input = event.currentTarget
 
@@ -328,11 +346,23 @@
     }
 
     const comment = input.value.replace(/\s+/g, " ").trim() || null
+    // The change event fires on blur, often from clicking another day, so
+    // the selection can move while the write is pending. Capture the day
+    // the editor belonged to and use it for both the write and the update.
+    const date = tagsViewDate
 
     try {
-      await updateDayComment(tagsViewDate, comment)
+      await updateDayComment(date, comment)
       tagEntries = tagEntries.map((entry) =>
-        entry.date === tagsViewDate ? { ...entry, comment } : entry
+        entry.date === date ? { ...entry, comment } : entry
+      )
+      // Deleted snapshots of the day carry the new note too, matching the
+      // store, so a later restore keeps it.
+      deletedTagRows = withSnapshotNote(deletedTagRows, date, comment)
+      sessionDeletedTagRows = withSnapshotNote(
+        sessionDeletedTagRows,
+        date,
+        comment
       )
       tagsMessage = ""
     } catch {

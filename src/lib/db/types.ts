@@ -107,6 +107,15 @@ export interface TagEntryRow {
   source?: "oura" | "user"
   sourceUpdatedAt: string | null
   syncedAt: string
+  // Fields the user changed in Phibo (a tag rename or a day note edit). A
+  // re-import or sync keeps these local values instead of the source's.
+  // Unindexed, so no schema version bump is needed.
+  localEdits?: TagLocalEdits
+}
+
+export interface TagLocalEdits {
+  comment?: true
+  tag?: true
 }
 
 export interface DeletedTagIdRow {

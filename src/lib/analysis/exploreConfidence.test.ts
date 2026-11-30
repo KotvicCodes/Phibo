@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest"
 
-import type { DailyMetricRow } from "../db/types"
+import type { DailyMetricRow, TagEntryRow } from "../db/types"
 
-import type { ExploreDay } from "./correlations"
+import { calculateExploreMetricImpacts, type ExploreDay } from "./correlations"
 import {
   calculateExploreConfidence,
   calculateExploreConfidenceMemoized,
+  datesWithAllTags,
   peekExploreConfidence
 } from "./exploreConfidence"
 import { createSeededRng } from "./stats"
@@ -167,6 +168,85 @@ describe("calculateExploreConfidence", () => {
     const mirrored = calculateExploreConfidence(build(true), ["x"])
     expect(direct.get("averageHrv")!.pValue!).toBeLessThan(0.01)
     expect(mirrored.get("averageHrv")!.pValue!).toBeLessThan(0.01)
+  })
+
+  it("tests the plain gap the impact row displays, not a winsorized one", () => {
+    // Tagged HRV sits 5 above the rest except for five crashed nights at 0,
+    // which pull its plain average back onto the untagged one. Winsorizing
+    // would clamp exactly those five nights and test a +5 gap, so a high
+    // badge would sit beside a delta of about zero.
+    const rng = createSeededRng(11)
+    const days: ExploreDay[] = []
+    let taggedSeen = 0
+    for (let i = 0; i < 200; i += 1) {
+      const matches = i % 4 === 0
+      let averageHrv = 45 + (rng() - 0.5) * 2
+      if (matches) {
+        averageHrv = taggedSeen % 10 === 0 ? 0 : 50 + (rng() - 0.5) * 2
+        taggedSeen += 1
+      }
+      const metric = {
+        date: isoDate(i),
+        sleepScore: null,
+        readinessScore: null,
+        activityScore: null,
+        averageHrv
+      } as DailyMetricRow
+      days.push({ date: metric.date, matches, metric, tags: [] })
+    }
+    const row = calculateExploreMetricImpacts(days).find(
+      (impact) => impact.metric.key === "averageHrv"
+    )!
+    expect(typeof row.delta).toBe("number")
+    expect(Math.abs(row.delta as number)).toBeLessThan(1)
+    const hrv = calculateExploreConfidence(days, ["x"]).get("averageHrv")!
+    expect(hrv.pValue!).toBeGreaterThan(0.15)
+    expect(hrv.level).not.toBe("high")
+  })
+})
+
+describe("calculateExploreConfidence tag-only days", () => {
+  it("applies one-shot tag dates to every metric's calendar", () => {
+    // Every fourth day matches; the matching days with an index divisible
+    // by 8 lose their metric row, so only taggedDates can mark them.
+    const all = buildDays({ hrvBoostOnMatch: 3 })
+    const missing = all.filter((_, index) => index % 8 === 0 && index > 0)
+    const kept = all.filter((day) => !missing.includes(day))
+    const dates = missing.map((day) => day.date)
+    function* once() {
+      yield* dates
+    }
+    const fromSet = calculateExploreConfidence(kept, selection, {
+      taggedDates: new Set(dates)
+    })
+    const fromGenerator = calculateExploreConfidence(kept, selection, {
+      taggedDates: once()
+    })
+    expect(fromGenerator).toEqual(fromSet)
+  })
+})
+
+describe("datesWithAllTags", () => {
+  it("keeps the days carrying every selected tag, with or without metrics", () => {
+    const entry = (date: string, tag: string) => ({ date, tag }) as TagEntryRow
+    const entries = [
+      entry("2026-03-07", "alcohol"),
+      entry("2026-03-07", "late meal"),
+      entry("2026-03-08", "alcohol"),
+      entry("2026-03-09", "late meal"),
+      entry("2026-03-09", "alcohol")
+    ]
+    expect([...datesWithAllTags(entries, ["late meal", "alcohol"])].sort()).toEqual([
+      "2026-03-07",
+      "2026-03-09"
+    ])
+    expect([...datesWithAllTags(entries, ["alcohol"])].sort()).toEqual([
+      "2026-03-07",
+      "2026-03-08",
+      "2026-03-09"
+    ])
+    expect(datesWithAllTags(entries, []).size).toBe(0)
+    expect(datesWithAllTags(entries, ["alcohol", "missing"]).size).toBe(0)
   })
 })
 

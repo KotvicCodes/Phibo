@@ -45,6 +45,10 @@ guard against silent data loss. Run those before the rest.
       delete the only instance of a user-created tag and confirm its label
       is gone from the list.
 
+## Re-import keeps local edits
+- [ ] Rename an imported tag and edit its day note, re-import the same
+      export, and confirm both the new label and the edited note stay.
+
 ## Day note
 - [ ] Type a day note and confirm it survives a reload.
 - [ ] Write a day note, then add another tag to that day and confirm the new
@@ -68,8 +72,12 @@ guard against silent data loss. Run those before the rest.
 - [ ] Confirm a saved Oura API key still survives the wipe.
 
 ## Duplicate tag cleanup
-- [ ] Choose the backup path and confirm a tag backup downloads before the
-      removal; if the backup download fails, nothing is removed.
+- [ ] Choose the backup path with the browser set to ask where to save
+      files, cancel the Save As prompt, and confirm the message only says a
+      download started and that Undo still restores every removed entry.
+- [ ] Make a user-created tag a duplicate of an Oura tag on the same day,
+      run the cleanup, reload, and confirm Undo restores the user-created
+      entry with its note.
 - [ ] After a removal, the Undo button restores the removed duplicates even
       though the same tag is still active on those days.
 - [ ] After a removal, reload the dashboard and confirm the Undo button is

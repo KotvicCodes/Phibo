@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { matchSavedTagLabels } from "../lib/tags/identity"
   import { onMount } from "svelte"
   import {
     buildExploreDays,
@@ -40,7 +41,8 @@
   import {
     exploreMetricCategories,
     formatAverage,
-    formatExploreDelta
+    formatExploreDelta,
+    pickVisibleExploreMetric
   } from "./exploreCharts"
   import {
     groupExploreImpacts,
@@ -153,14 +155,21 @@
     selectedExploreTags = getSavedTagList(exploreTagsSettingKey)
 
     // A metric hidden in Settings while this view was closed cannot stay
-    // selected as an axis.
-    if (exploreHiddenMetrics.includes(selectedXMetric)) {
-      selectedXMetric = "sleepScore"
-    }
-
-    if (exploreHiddenMetrics.includes(selectedYMetric)) {
-      selectedYMetric = "readinessScore"
-    }
+    // selected as an axis; the fallback must be one the selector offers.
+    selectedXMetric = pickVisibleExploreMetric({
+      current: selectedXMetric,
+      preferred: "sleepScore",
+      hidden: exploreHiddenMetrics,
+      favorites: exploreFavoriteMetrics,
+      otherAxis: selectedYMetric
+    })
+    selectedYMetric = pickVisibleExploreMetric({
+      current: selectedYMetric,
+      preferred: "readinessScore",
+      hidden: exploreHiddenMetrics,
+      favorites: exploreFavoriteMetrics,
+      otherAxis: selectedXMetric
+    })
 
     exploreSettingsRestored = true
   })
@@ -214,12 +223,18 @@
   // Skip the prune while availableTags is still empty: before the parent's
   // async data load finishes it would wipe the restored selection and the
   // persist reactive would save the emptied list.
+  // Saved labels are matched case-insensitively onto the current spelling,
+  // so a selection survives a case-only change of the display label.
   $: if (availableTags.length > 0) {
-    const validExploreTags = selectedExploreTags.filter((tag) =>
-      availableTags.includes(tag)
+    const validExploreTags = matchSavedTagLabels(
+      selectedExploreTags,
+      availableTags
     )
 
-    if (validExploreTags.length !== selectedExploreTags.length) {
+    if (
+      validExploreTags.length !== selectedExploreTags.length ||
+      validExploreTags.some((tag, index) => tag !== selectedExploreTags[index])
+    ) {
       selectedExploreTags = validExploreTags
     }
   }

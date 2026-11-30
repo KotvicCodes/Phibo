@@ -9,6 +9,11 @@
     type ExploreMetricKey
   } from "../lib/analysis/correlations"
   import { db } from "../lib/db"
+  import { onExternalDataChange } from "../lib/db/changeFeed"
+  import {
+    loadStoredDailyMetrics,
+    loadStoredTagEntries
+  } from "../lib/db/loaders"
   import type {
     AuthTokenRow,
     DailyMetricRow,
@@ -16,19 +21,30 @@
     TagEntryRow
   } from "../lib/db/types"
   import { OuraApiError, validateOuraToken } from "../lib/oura/client"
-  import { importOuraFiles, OuraImportError } from "../lib/oura/import"
+  import {
+    getSafeImportErrorMessage,
+    importOuraFiles
+  } from "../lib/oura/import"
+  import { ImportRunCancelledError } from "../lib/oura/importRun"
   import { syncOuraRange } from "../lib/oura/sync"
   import { daysAgo, formatInputDate, shiftDate } from "./format"
-  import { exploreMetricCategories } from "./exploreCharts"
+  import {
+    exploreMetricCategories,
+    getVisibleExploreMetricKeys,
+    normalizeHiddenExploreMetrics
+  } from "./exploreCharts"
   import {
     clearOptimalOverrides,
     renameOptimalOverrideTags
   } from "./optimalOverrides"
-  import { exploreTagsSettingKey } from "./storedSettings"
+  import { renameTagInList } from "../lib/tags/identity"
+  import { exploreTagsSettingKey, renameSavedTagList } from "./storedSettings"
   import { sortTagsForDisplay, type TagSortMode } from "./tagLabels"
   import {
     getEffectiveTagEntries,
     getTaggedMetricDates,
+    reconcileSessionDeletedRows,
+    reconcileTagFilter,
     type TagTimingMode
   } from "./tagDays"
   import ImportModal from "./ImportModal.svelte"
@@ -88,6 +104,8 @@
   let hoveredExploreDate = ""
   let openExploreImpactCategories: ExploreMetricCategory[] = []
   let selectedInsightKey = ""
+  // Bumped by a wipe in another tab to remount the open view ({#key} below).
+  let dataResetCount = 0
   // Guards the reactive save below, like the Explore settings restore.
   let dedupeUndoRestored = false
 
@@ -125,6 +143,17 @@
   // Each click cycles a metric through normal, favorite, and hidden.
   function cycleExploreMetricPreference(key: ExploreMetricKey) {
     if (exploreFavoriteMetrics.includes(key)) {
+      // Explore needs at least one metric for its axes, so the last
+      // visible metric goes back to normal instead of hidden.
+      if (
+        getVisibleExploreMetricKeys(exploreHiddenMetrics, []).length <= 1
+      ) {
+        exploreFavoriteMetrics = exploreFavoriteMetrics.filter(
+          (metricKey) => metricKey !== key
+        )
+        return
+      }
+
       exploreFavoriteMetrics = exploreFavoriteMetrics.filter(
         (metricKey) => metricKey !== key
       )
@@ -184,12 +213,58 @@
     }
   }
 
-  onMount(async () => {
+  onMount(() => {
+    // Another dashboard tab (the popup opens a new one each time) can
+    // import, edit tags, or delete everything. Reload when it commits so
+    // this tab never keeps showing or analyzing stale or wiped data.
+    const stopListening = onExternalDataChange(({ wiped }) => {
+      void refreshFromOtherTab(wiped)
+    })
+
+    void restoreDashboard()
+
+    return stopListening
+  })
+
+  async function refreshFromOtherTab(wiped: boolean) {
+    const [savedToken] = await Promise.all([
+      db.authTokens.get("oura"),
+      loadLocalOuraData()
+    ])
+
+    savedOuraToken = savedToken ?? null
+    lastDedupeIds = getSavedDedupeIds(deletedTagRows)
+
+    sessionDeletedTagRows = reconcileSessionDeletedRows(
+      sessionDeletedTagRows,
+      tagEntries,
+      deletedTagRows
+    )
+    tagsFilterTags = reconcileTagFilter(
+      tagsFilterTags,
+      tagEntries,
+      deletedTagRows
+    )
+
+    // Only an announced wipe resets. Deleting the last tag also empties the
+    // tables, but this tab's restorable deletions must survive that.
+    if (wiped) {
+      handleDataDeleted()
+      // The open view may hold tag choices in memory; remount it. A wipe
+      // in this tab happens on Settings, which holds none, and keeps its
+      // confirmation message.
+      dataResetCount += 1
+    }
+  }
+
+  async function restoreDashboard() {
     activeView = getSavedActiveView()
     exploreFavoriteMetrics = getSavedMetricList(
       exploreFavoriteMetricsSettingKey
     )
-    exploreHiddenMetrics = getSavedMetricList(exploreHiddenMetricsSettingKey)
+    exploreHiddenMetrics = normalizeHiddenExploreMetrics(
+      getSavedMetricList(exploreHiddenMetricsSettingKey)
+    )
     exploreSettingsRestored = true
     excludeUntaggedDays =
       localStorage.getItem(excludeUntaggedDaysSettingKey) !== "false"
@@ -200,8 +275,8 @@
     const [savedToken, savedMetrics, savedTags, savedDeletedRows] =
       await Promise.all([
         db.authTokens.get("oura"),
-        db.dailyMetrics.orderBy("date").toArray(),
-        db.tagEntries.orderBy("date").toArray(),
+        loadStoredDailyMetrics(),
+        loadStoredTagEntries(),
         db.deletedTagIds.toArray()
       ])
 
@@ -218,7 +293,7 @@
     } else if (savedToken) {
       syncMessage = "Oura key is connected. Your data stays on this device."
     }
-  })
+  }
 
   function setTagSortMode(mode: TagSortMode) {
     tagSortMode = mode
@@ -240,6 +315,12 @@
   }
 
   async function importFiles(files: File[]) {
+    // Every entry point (button, drop zone) goes through here, so one guard
+    // keeps imports from overlapping.
+    if (isImporting) {
+      return
+    }
+
     if (files.length === 0) {
       importMessage = "Choose an Oura export ZIP, JSON, or CSV file."
       return
@@ -254,10 +335,13 @@
       await loadLocalOuraData()
       const skippedParts = [
         result.skippedFiles > 0
-          ? `${result.skippedFiles} unreadable files`
+          ? `${result.skippedFiles} unreadable ${pluralize(result.skippedFiles, "file")}`
           : null,
         result.unsupportedFiles > 0
-          ? `${result.unsupportedFiles} unrecognized files`
+          ? `${result.unsupportedFiles} unrecognized ${pluralize(result.unsupportedFiles, "file")}`
+          : null,
+        result.invalidDateRows > 0
+          ? `${result.invalidDateRows} ${pluralize(result.invalidDateRows, "row")} with an invalid date`
           : null
       ].filter((part): part is string => part !== null)
       const skippedText =
@@ -271,7 +355,12 @@
           ? `Imported ${result.dailyMetrics.length} days and ${result.tagEntries.length} tags from ${result.filesImported} Oura files.${skippedText}${ignoredText}`
           : `Imported ${result.dailyMetrics.length} days. No tags were found in this export; existing local tags remain available.${skippedText}${ignoredText}`
     } catch (error) {
-      importMessage = formatOuraImportError(error)
+      // Only fixed text and counts are shown; anything else could quote
+      // file names or file content.
+      importMessage =
+        error instanceof ImportRunCancelledError
+          ? "Import stopped because local data was deleted. Nothing was imported."
+          : getSafeImportErrorMessage(error)
     } finally {
       isImporting = false
     }
@@ -293,27 +382,30 @@
     syncMessage = "Checking Oura key..."
 
     try {
-      await validateOuraToken(token)
+      // The key check runs inside the sync's import run, so deleting local
+      // data while it is pending cancels the whole connect-and-sync.
+      await syncWithToken(token, async () => {
+        await validateOuraToken(token)
 
-      const now = new Date().toISOString()
-      const authToken: AuthTokenRow = {
-        id: "oura",
-        accessToken: token,
-        expiresAt: null,
-        lastSyncedAt: null,
-        lastValidatedAt: now,
-        scopes: ["daily", "tag"],
-        source: "user_token",
-        tokenType: "bearer",
-        updatedAt: now
-      }
+        const now = new Date().toISOString()
+        const authToken: AuthTokenRow = {
+          id: "oura",
+          accessToken: token,
+          expiresAt: null,
+          lastSyncedAt: null,
+          lastValidatedAt: now,
+          scopes: ["daily", "tag"],
+          source: "user_token",
+          tokenType: "bearer",
+          updatedAt: now
+        }
 
-      await db.authTokens.put(authToken)
-      savedOuraToken = authToken
-      isEditingToken = false
-      accessToken = ""
-
-      await syncWithToken(token)
+        await db.authTokens.put(authToken)
+        savedOuraToken = authToken
+        isEditingToken = false
+        accessToken = ""
+        syncMessage = "Syncing Oura data..."
+      })
     } catch (error) {
       syncMessage = formatOuraConnectionError(error)
     } finally {
@@ -346,8 +438,13 @@
     }
   }
 
-  async function syncWithToken(token: string) {
-    const result = await syncOuraRange(token, startDate, endDate)
+  async function syncWithToken(
+    token: string,
+    beforeFetch?: () => Promise<void>
+  ) {
+    const result = await syncOuraRange(token, startDate, endDate, {
+      beforeFetch
+    })
     const lastSyncedAt = new Date().toISOString()
 
     await loadLocalOuraData()
@@ -471,6 +568,10 @@
   }
 
   function formatOuraConnectionError(error: unknown) {
+    if (error instanceof ImportRunCancelledError) {
+      return "Sync stopped because local data was deleted. Nothing was saved."
+    }
+
     if (error instanceof OuraApiError) {
       if (error.status === 401) {
         return "Oura rejected this key. Check that it is active and pasted correctly."
@@ -496,14 +597,8 @@
       : "Sync failed."
   }
 
-  function formatOuraImportError(error: unknown) {
-    if (error instanceof OuraImportError) {
-      return error.message
-    }
-
-    return error instanceof Error
-      ? "Could not import that Oura export. Check the file and try again."
-      : "Import failed."
+  function pluralize(count: number, noun: string) {
+    return count === 1 ? noun : `${noun}s`
   }
 
   function handleDataDeleted() {
@@ -524,12 +619,14 @@
   }
 
   // Settings that store tag labels must follow a rename: the Optimal
-  // include/exclude overrides and the Tags view filter selections.
+  // include/exclude overrides, Explore's saved selection, and the Tags view
+  // filter selections.
   function handleTagRenamed(fromLabel: string, toLabel: string) {
     renameOptimalOverrideTags(fromLabel, toLabel)
-    tagsFilterTags = tagsFilterTags.filter(
-      (tag) => tag.toLocaleLowerCase() !== fromLabel.toLocaleLowerCase()
+    renameSavedTagList(exploreTagsSettingKey, (labels) =>
+      renameTagInList(labels, fromLabel, toLabel)
     )
+    tagsFilterTags = renameTagInList(tagsFilterTags, fromLabel, toLabel)
     // Session crossed-out chips carry entry snapshots too, so they follow
     // the rename like the database tombstones do.
     sessionDeletedTagRows = sessionDeletedTagRows.map((row) =>
@@ -541,17 +638,17 @@
 
   async function loadLocalOuraData() {
     const [savedMetrics, savedTags, savedDeletedRows] = await Promise.all([
-      db.dailyMetrics.orderBy("date").toArray(),
-      db.tagEntries.orderBy("date").toArray(),
+      loadStoredDailyMetrics(),
+      loadStoredTagEntries(),
       db.deletedTagIds.toArray()
     ])
 
     tagEntries = savedTags
     deletedTagRows = savedDeletedRows
-
-    if (savedMetrics.length > 0) {
-      dailyMetrics = withDerivedMetricFields(savedMetrics)
-    }
+    // Always replace the metrics, even with an empty list: after a wipe in
+    // another tab, keeping the old rows would show deleted data.
+    dailyMetrics =
+      savedMetrics.length > 0 ? withDerivedMetricFields(savedMetrics) : []
   }
 
 
@@ -640,71 +737,77 @@
     />
   {/if}
 
-  {#if activeView === "insights"}
-    <InsightsView
-      analysisMetrics={analysisDailyMetrics}
-      analysisEntries={effectiveTagEntries}
-      {dailyMetrics}
-      bind:selectedInsightKey
-    />
-  {:else if activeView === "explore"}
-    <ExploreView
-      analysisMetrics={analysisDailyMetrics}
-      analysisEntries={effectiveTagEntries}
-      {dailyMetrics}
-      {availableTags}
-      {tagNightCounts}
-      {showTagCounts}
-      {tagSortMode}
-      {setTagSortMode}
-      {exploreFavoriteMetrics}
-      {exploreHiddenMetrics}
-      bind:selectedExploreDate
-      bind:hoveredExploreDate
-      bind:openExploreImpactCategories
-    />
-  {:else if activeView === "optimal"}
-    <OptimalView
-      analysisMetrics={analysisDailyMetrics}
-      analysisEntries={effectiveTagEntries}
-      {dailyMetrics}
-    />
-  {:else if activeView === "tags"}
-    <TagsView
-      bind:tagEntries
-      bind:deletedTagRows
-      bind:sessionDeletedTagRows
-      bind:tagsViewDate
-      bind:tagsFilterSearch
-      bind:tagsFilterTags
-      {dailyMetrics}
-      {availableTags}
-      {tagNightCounts}
-      {showTagCounts}
-      {tagSortMode}
-      {setTagSortMode}
-    />
-  {:else}
-    <SettingsView
-      bind:dailyMetrics
-      bind:tagEntries
-      bind:deletedTagRows
-      bind:lastDedupeIds
-      {excludeUntaggedDays}
-      {showTagCounts}
-      {tagTimingMode}
-      {exploreFavoriteMetrics}
-      {exploreHiddenMetrics}
-      analysisDayCount={analysisDailyMetrics.length}
-      {excludedUntaggedDayCount}
-      {updateExcludeUntaggedDays}
-      {updateShowTagCounts}
-      {updateTagTimingMode}
-      {cycleExploreMetricPreference}
-      onDataDeleted={handleDataDeleted}
-      onTagRenamed={handleTagRenamed}
-    />
-  {/if}
+  <!-- A wipe in another tab remounts the open view so tag choices it holds
+       in memory (Explore selection, Optimal overrides) cannot outlive the
+       data. -->
+  {#key dataResetCount}
+    {#if activeView === "insights"}
+      <InsightsView
+        analysisMetrics={analysisDailyMetrics}
+        analysisEntries={effectiveTagEntries}
+        {dailyMetrics}
+        bind:selectedInsightKey
+      />
+    {:else if activeView === "explore"}
+      <ExploreView
+        analysisMetrics={analysisDailyMetrics}
+        analysisEntries={effectiveTagEntries}
+        {dailyMetrics}
+        {availableTags}
+        {tagNightCounts}
+        {showTagCounts}
+        {tagSortMode}
+        {setTagSortMode}
+        {exploreFavoriteMetrics}
+        {exploreHiddenMetrics}
+        bind:selectedExploreDate
+        bind:hoveredExploreDate
+        bind:openExploreImpactCategories
+      />
+    {:else if activeView === "optimal"}
+      <OptimalView
+        analysisMetrics={analysisDailyMetrics}
+        analysisEntries={effectiveTagEntries}
+        {dailyMetrics}
+      />
+    {:else if activeView === "tags"}
+      <TagsView
+        bind:tagEntries
+        bind:deletedTagRows
+        bind:sessionDeletedTagRows
+        bind:tagsViewDate
+        bind:tagsFilterSearch
+        bind:tagsFilterTags
+        {dailyMetrics}
+        {availableTags}
+        {tagNightCounts}
+        {showTagCounts}
+        {tagSortMode}
+        {setTagSortMode}
+      />
+    {:else}
+      <SettingsView
+        bind:dailyMetrics
+        bind:tagEntries
+        bind:deletedTagRows
+        bind:lastDedupeIds
+        {excludeUntaggedDays}
+        {showTagCounts}
+        {tagTimingMode}
+        {exploreFavoriteMetrics}
+        {exploreHiddenMetrics}
+        analysisDayCount={analysisDailyMetrics.length}
+        {excludedUntaggedDayCount}
+        {updateExcludeUntaggedDays}
+        {updateShowTagCounts}
+        {updateTagTimingMode}
+        {cycleExploreMetricPreference}
+        isImportOrSyncRunning={isImporting || isSyncing}
+        onDataDeleted={handleDataDeleted}
+        onTagRenamed={handleTagRenamed}
+      />
+    {/if}
+  {/key}
 </main>
 
 <style>

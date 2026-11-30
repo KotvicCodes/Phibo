@@ -15,3 +15,16 @@ export function getSavedTagList(settingKey: string): string[] {
     return []
   }
 }
+
+// Rewrites a saved tag list in place after a rename. Used for Explore's
+// selection, which is stored while ExploreView is not mounted.
+export function renameSavedTagList(
+  settingKey: string,
+  rename: (labels: string[]) => string[]
+) {
+  const saved = getSavedTagList(settingKey)
+
+  if (saved.length > 0) {
+    localStorage.setItem(settingKey, JSON.stringify(rename(saved)))
+  }
+}

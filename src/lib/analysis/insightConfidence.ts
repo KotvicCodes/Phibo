@@ -6,7 +6,8 @@ import {
   benjaminiHochberg,
   confidenceFromPValue,
   hashSeed,
-  permutationTestDelta,
+  blockPermutationTestDelta,
+  buildCalendarSeries,
   type ConfidenceLevel
 } from "./stats"
 
@@ -48,21 +49,29 @@ export function calculateInsightConfidence(
     key: string
     tag: string
     metric: PrimaryInsightMetric
-    tagged: number[]
-    untagged: number[]
+    dates: Set<string>
+    taggedCount: number
+    untaggedCount: number
   }> = []
   for (const [tag, dates] of groupTagsByName(entries)) {
     for (const metric of primaryMetrics) {
-      const tagged: number[] = []
-      const untagged: number[] = []
+      let taggedCount = 0
+      let untaggedCount = 0
       for (const day of metrics) {
         const value = day[metric]
         if (typeof value !== "number" || !Number.isFinite(value)) continue
-        if (dates.has(day.date)) tagged.push(value)
-        else untagged.push(value)
+        if (dates.has(day.date)) taggedCount += 1
+        else untaggedCount += 1
       }
-      if (tagged.length === 0 || untagged.length === 0) continue
-      pairs.push({ key: `${tag}-${metric}`, tag, metric, tagged, untagged })
+      if (taggedCount === 0 || untaggedCount === 0) continue
+      pairs.push({
+        key: `${tag}-${metric}`,
+        tag,
+        metric,
+        dates,
+        taggedCount,
+        untaggedCount
+      })
     }
   }
 
@@ -71,14 +80,22 @@ export function calculateInsightConfidence(
     MIN_RESAMPLES,
     familySize * RESAMPLES_PER_FAMILY_MEMBER
   )
+  // Tests the same per-group winsorized contrast the cards display, with
+  // calendar blocks so streaky tags against persistent scores are not
+  // mistaken for effects.
+  // Each calendar is built when its test runs, so only one is held at a
+  // time. Tag days without a metric row still mark it, so a streak is not
+  // broken where no metrics were synced.
   const pValues = pairs.map((pair) => {
-    // The two-sided permutation p is symmetric under swapping the groups,
-    // so resampling the smaller side keeps near-daily tags cheap.
-    const [smaller, larger] =
-      pair.tagged.length <= pair.untagged.length
-        ? [pair.tagged, pair.untagged]
-        : [pair.untagged, pair.tagged]
-    const test = permutationTestDelta(smaller, larger, {
+    const series = buildCalendarSeries(
+      metrics.map((day) => ({
+        date: day.date,
+        value: day[pair.metric],
+        tagged: pair.dates.has(day.date)
+      })),
+      pair.dates
+    )
+    const test = blockPermutationTestDelta(series.values, series.tagged, {
       resamples,
       seed: hashSeed(pair.tag, pair.metric, metrics.length)
     })
@@ -91,13 +108,13 @@ export function calculateInsightConfidence(
     results.set(pair.key, {
       level: confidenceFromPValue(
         qValues[index],
-        pair.tagged.length,
-        pair.untagged.length
+        pair.taggedCount,
+        pair.untaggedCount
       ),
       pValue: pValues[index],
       qValue: qValues[index],
-      taggedCount: pair.tagged.length,
-      untaggedCount: pair.untagged.length
+      taggedCount: pair.taggedCount,
+      untaggedCount: pair.untaggedCount
     })
   })
   return { results, familySize }

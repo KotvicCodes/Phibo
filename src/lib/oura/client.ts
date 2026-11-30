@@ -92,7 +92,7 @@ export async function validateOuraToken(accessToken: string) {
       start_date: day,
       end_date: day
     }),
-    fetchOuraCollection(accessToken, "tag", {
+    fetchOuraCollection(accessToken, "enhanced_tag", {
       start_date: day,
       end_date: day
     })

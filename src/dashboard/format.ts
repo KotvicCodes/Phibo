@@ -80,16 +80,18 @@ export function formatMetricDelta(value: number | null) {
   return value === null ? "n/a" : formatDelta(value)
 }
 
+// Compares two adjacent 7-calendar-day windows, which need not be the
+// current calendar week for a historical import.
 export function formatScoreTrend(value: number | null) {
   if (value === null) {
-    return "needs last week"
+    return "needs the 7 days before"
   }
 
   if (Math.abs(value) < 0.1) {
-    return "same as last week"
+    return "same as the 7 days before"
   }
 
-  return `${Math.abs(value).toFixed(1)} ${value > 0 ? "higher" : "lower"} than last week`
+  return `${Math.abs(value).toFixed(1)} ${value > 0 ? "higher" : "lower"} than the 7 days before`
 }
 
 export function comparisonWidth(value: number | null) {
