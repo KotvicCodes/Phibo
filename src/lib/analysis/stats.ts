@@ -476,9 +476,13 @@ function autocorrelationAtLag(series: number[], lag: number) {
 // last date, one slot per day, so time-aware tests see real day distances.
 // Days without a row (or without a finite value) become NaN gaps and are
 // untagged; a gap day carrying the tag still counts as tagged, so the tag's
-// streak structure is kept even where the score is missing.
+// streak structure is kept even where the score is missing. `taggedDates`
+// marks tag days that may have no row at all (no metrics synced that day):
+// those inside the rows' span become tagged gaps, adding no score and not
+// widening the calendar.
 export function buildCalendarSeries(
-  rows: Array<{ date: string; value: number | null | undefined; tagged: boolean }>
+  rows: Array<{ date: string; value: number | null | undefined; tagged: boolean }>,
+  taggedDates?: Iterable<string>
 ) {
   const dayNumber = (date: string) => {
     const [year, month, day] = date.split("-").map(Number)
@@ -501,6 +505,11 @@ export function buildCalendarSeries(
     }
     tagged[slot] = tagged[slot] || row.tagged
   })
+
+  for (const date of taggedDates ?? []) {
+    const slot = dayNumber(date) - first
+    if (slot >= 0 && slot < length) tagged[slot] = true
+  }
 
   return { values, tagged }
 }

@@ -404,6 +404,26 @@ describe("blockPermutationTestDelta", () => {
     expect(values).toEqual([70, Number.NaN, Number.NaN, 60, Number.NaN])
     expect(tagged).toEqual([true, false, false, false, true])
   })
+
+  it("marks a tag day without a row like a tag day with an empty row", () => {
+    const withEmptyRow = buildCalendarSeries([
+      { date: "2026-03-07", value: 70, tagged: true },
+      { date: "2026-03-08", value: null, tagged: true },
+      { date: "2026-03-09", value: 72, tagged: true },
+      { date: "2026-03-10", value: 60, tagged: false }
+    ])
+    const withoutRow = buildCalendarSeries(
+      [
+        { date: "2026-03-07", value: 70, tagged: true },
+        { date: "2026-03-09", value: 72, tagged: true },
+        { date: "2026-03-10", value: 60, tagged: false }
+      ],
+      ["2026-03-07", "2026-03-08", "2026-03-09", "2026-03-01", "2026-03-12"]
+    )
+    // Tag days outside the rows' span neither widen the calendar nor add
+    // scores.
+    expect(withoutRow).toEqual(withEmptyRow)
+  })
 })
 
 describe("normalPValueFromZ", () => {

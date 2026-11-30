@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest"
 
-import type { DailyMetricRow } from "../db/types"
+import type { DailyMetricRow, TagEntryRow } from "../db/types"
 
 import { calculateExploreMetricImpacts, type ExploreDay } from "./correlations"
 import {
   calculateExploreConfidence,
   calculateExploreConfidenceMemoized,
+  datesWithAllTags,
   peekExploreConfidence
 } from "./exploreConfidence"
 import { createSeededRng } from "./stats"
@@ -201,6 +202,30 @@ describe("calculateExploreConfidence", () => {
     const hrv = calculateExploreConfidence(days, ["x"]).get("averageHrv")!
     expect(hrv.pValue!).toBeGreaterThan(0.15)
     expect(hrv.level).not.toBe("high")
+  })
+})
+
+describe("datesWithAllTags", () => {
+  it("keeps the days carrying every selected tag, with or without metrics", () => {
+    const entry = (date: string, tag: string) => ({ date, tag }) as TagEntryRow
+    const entries = [
+      entry("2026-03-07", "alcohol"),
+      entry("2026-03-07", "late meal"),
+      entry("2026-03-08", "alcohol"),
+      entry("2026-03-09", "late meal"),
+      entry("2026-03-09", "alcohol")
+    ]
+    expect([...datesWithAllTags(entries, ["late meal", "alcohol"])].sort()).toEqual([
+      "2026-03-07",
+      "2026-03-09"
+    ])
+    expect([...datesWithAllTags(entries, ["alcohol"])].sort()).toEqual([
+      "2026-03-07",
+      "2026-03-08",
+      "2026-03-09"
+    ])
+    expect(datesWithAllTags(entries, []).size).toBe(0)
+    expect(datesWithAllTags(entries, ["alcohol", "missing"]).size).toBe(0)
   })
 })
 

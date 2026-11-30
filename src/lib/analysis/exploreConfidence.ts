@@ -5,6 +5,7 @@ import {
   type ExploreDay,
   type ExploreMetricKey
 } from "./correlations"
+import { groupTagsByName } from "./shared"
 import {
   benjaminiHochberg,
   confidenceFromPValue,
@@ -46,7 +47,9 @@ const primaryScoreKeys = new Set<ExploreMetricKey>([
 export function calculateExploreConfidence(
   days: ExploreDay[],
   selectedTags: string[],
-  options?: { resamples?: number }
+  // `taggedDates`: days that carry every selected tag, including days with
+  // no metric row, so the calendar keeps the selection's streaks intact.
+  options?: { resamples?: number; taggedDates?: Iterable<string> }
 ): Map<ExploreMetricKey, ExploreMetricConfidence> {
   const result = new Map<ExploreMetricKey, ExploreMetricConfidence>()
   if (selectedTags.length === 0) return result
@@ -82,7 +85,8 @@ export function calculateExploreConfidence(
         date: day.date,
         value: day.metric[definition.key] as number | null,
         tagged: day.matches
-      }))
+      })),
+      options?.taggedDates
     )
     const test =
       tagged.length > 0 && other.length > 0
@@ -135,6 +139,19 @@ let memo: {
   result: Map<ExploreMetricKey, ExploreMetricConfidence>
 } | null = null
 
+// Days on which every selected tag was logged, the same rule as an Explore
+// day's `matches`, whether or not the day has a metric row.
+export function datesWithAllTags(entries: TagEntryRow[], selectedTags: string[]) {
+  if (selectedTags.length === 0) return new Set<string>()
+  const datesByTag = groupTagsByName(entries)
+  const [first, ...rest] = selectedTags.map(
+    (tag) => datesByTag.get(tag) ?? new Set<string>()
+  )
+  return new Set(
+    [...first].filter((date) => rest.every((dates) => dates.has(date)))
+  )
+}
+
 function selectionSignature(selectedTags: string[]) {
   return [...selectedTags].sort().join("\u0000")
 }
@@ -147,7 +164,9 @@ export function calculateExploreConfidenceMemoized(
 ): Map<ExploreMetricKey, ExploreMetricConfidence> {
   const cached = peekExploreConfidence(metrics, entries, selectedTags)
   if (cached !== undefined) return cached
-  const result = calculateExploreConfidence(days, selectedTags)
+  const result = calculateExploreConfidence(days, selectedTags, {
+    taggedDates: datesWithAllTags(entries, selectedTags)
+  })
   memo = {
     metrics,
     entries,

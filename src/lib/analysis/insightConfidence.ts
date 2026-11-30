@@ -70,12 +70,15 @@ export function calculateInsightConfidence(
         metric,
         taggedCount,
         untaggedCount,
+        // Tag days without a metric row still mark the calendar, so a
+        // streak is not broken where no metrics were synced.
         series: buildCalendarSeries(
           metrics.map((day) => ({
             date: day.date,
             value: day[metric],
             tagged: dates.has(day.date)
-          }))
+          })),
+          dates
         )
       })
     }
