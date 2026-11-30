@@ -41,7 +41,8 @@
   import {
     exploreMetricCategories,
     formatAverage,
-    formatExploreDelta
+    formatExploreDelta,
+    pickVisibleExploreMetric
   } from "./exploreCharts"
   import {
     groupExploreImpacts,
@@ -154,14 +155,21 @@
     selectedExploreTags = getSavedTagList(exploreTagsSettingKey)
 
     // A metric hidden in Settings while this view was closed cannot stay
-    // selected as an axis.
-    if (exploreHiddenMetrics.includes(selectedXMetric)) {
-      selectedXMetric = "sleepScore"
-    }
-
-    if (exploreHiddenMetrics.includes(selectedYMetric)) {
-      selectedYMetric = "readinessScore"
-    }
+    // selected as an axis; the fallback must be one the selector offers.
+    selectedXMetric = pickVisibleExploreMetric({
+      current: selectedXMetric,
+      preferred: "sleepScore",
+      hidden: exploreHiddenMetrics,
+      favorites: exploreFavoriteMetrics,
+      otherAxis: selectedYMetric
+    })
+    selectedYMetric = pickVisibleExploreMetric({
+      current: selectedYMetric,
+      preferred: "readinessScore",
+      hidden: exploreHiddenMetrics,
+      favorites: exploreFavoriteMetrics,
+      otherAxis: selectedXMetric
+    })
 
     exploreSettingsRestored = true
   })

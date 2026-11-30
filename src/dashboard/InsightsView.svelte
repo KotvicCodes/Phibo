@@ -32,7 +32,6 @@
   import { deferToIdle } from "./deferToIdle"
   import { impactTone } from "./exploreImpacts"
   import {
-    average,
     comparisonWidth,
     confidenceBadgeLabel,
     formatComparisonAverage,
@@ -44,6 +43,11 @@
     metricLabel,
     metricPlainLabel
   } from "./format"
+  import {
+    formatScoreWeekDetail,
+    summarizeScoreWeek,
+    type SummaryScoreKey
+  } from "./scoreSummary"
   import { scoreRangeTone, type ScoreRangeTone } from "./scoreTones"
   import { buildTagsByDate } from "./tagDays"
   import { formatTagLabel } from "./tagLabels"
@@ -64,7 +68,6 @@
   }
 
 
-  const scoreWeekDays = 7
 
   // The analysis inputs come straight from DashboardPage. This component
   // only exists while the Insights view is open, so tag edits made
@@ -206,49 +209,18 @@
 
   function createSummary(
     label: string,
-    key: keyof Pick<
-      DailyMetricRow,
-      "activityScore" | "readinessScore" | "sleepScore"
-    >,
+    key: SummaryScoreKey,
     metrics: DailyMetricRow[]
   ): MetricSummary {
-    const summaryMetrics = metrics.slice(-scoreWeekDays)
-    const value = average(summaryMetrics.map((day) => day[key]))
-    const trend = calculateScoreTrend(key, metrics)
-    const daysWithValue = summaryMetrics.filter((day) => day[key] != null).length
+    const summary = summarizeScoreWeek(metrics, key)
 
     return {
-      detail:
-        daysWithValue === 0
-          ? "0-100 scale"
-          : "current week",
+      detail: formatScoreWeekDetail(summary),
       label,
-      value: value === null ? "n/a" : `${Math.round(value)}`,
-      delta: formatScoreTrend(trend),
-      tone: scoreRangeTone(value)
+      value: summary.value === null ? "n/a" : `${Math.round(summary.value)}`,
+      delta: formatScoreTrend(summary.trend),
+      tone: scoreRangeTone(summary.value)
     }
-  }
-
-  function calculateScoreTrend(
-    key: keyof Pick<
-      DailyMetricRow,
-      "activityScore" | "readinessScore" | "sleepScore"
-    >,
-    metrics: DailyMetricRow[]
-  ) {
-    const currentDays = metrics.slice(-scoreWeekDays)
-    const previousDays = metrics.slice(
-      -scoreWeekDays * 2,
-      -scoreWeekDays
-    )
-    const currentAverage = average(currentDays.map((day) => day[key]))
-    const previousAverage = average(previousDays.map((day) => day[key]))
-
-    if (currentAverage === null || previousAverage === null) {
-      return null
-    }
-
-    return Math.round((currentAverage - previousAverage) * 10) / 10
   }
 
   function confidenceHelper(

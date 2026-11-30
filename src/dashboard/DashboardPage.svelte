@@ -9,6 +9,7 @@
     type ExploreMetricKey
   } from "../lib/analysis/correlations"
   import { db } from "../lib/db"
+  import { onExternalDataChange } from "../lib/db/changeFeed"
   import {
     loadStoredDailyMetrics,
     loadStoredTagEntries
@@ -27,7 +28,11 @@
   import { ImportRunCancelledError } from "../lib/oura/importRun"
   import { syncOuraRange } from "../lib/oura/sync"
   import { daysAgo, formatInputDate, shiftDate } from "./format"
-  import { exploreMetricCategories } from "./exploreCharts"
+  import {
+    exploreMetricCategories,
+    getVisibleExploreMetricKeys,
+    normalizeHiddenExploreMetrics
+  } from "./exploreCharts"
   import {
     clearOptimalOverrides,
     renameOptimalOverrideTags
@@ -38,6 +43,8 @@
   import {
     getEffectiveTagEntries,
     getTaggedMetricDates,
+    reconcileSessionDeletedRows,
+    reconcileTagFilter,
     type TagTimingMode
   } from "./tagDays"
   import ImportModal from "./ImportModal.svelte"
@@ -97,6 +104,8 @@
   let hoveredExploreDate = ""
   let openExploreImpactCategories: ExploreMetricCategory[] = []
   let selectedInsightKey = ""
+  // Bumped by a wipe in another tab to remount the open view ({#key} below).
+  let dataResetCount = 0
   // Guards the reactive save below, like the Explore settings restore.
   let dedupeUndoRestored = false
 
@@ -134,6 +143,17 @@
   // Each click cycles a metric through normal, favorite, and hidden.
   function cycleExploreMetricPreference(key: ExploreMetricKey) {
     if (exploreFavoriteMetrics.includes(key)) {
+      // Explore needs at least one metric for its axes, so the last
+      // visible metric goes back to normal instead of hidden.
+      if (
+        getVisibleExploreMetricKeys(exploreHiddenMetrics, []).length <= 1
+      ) {
+        exploreFavoriteMetrics = exploreFavoriteMetrics.filter(
+          (metricKey) => metricKey !== key
+        )
+        return
+      }
+
       exploreFavoriteMetrics = exploreFavoriteMetrics.filter(
         (metricKey) => metricKey !== key
       )
@@ -193,12 +213,58 @@
     }
   }
 
-  onMount(async () => {
+  onMount(() => {
+    // Another dashboard tab (the popup opens a new one each time) can
+    // import, edit tags, or delete everything. Reload when it commits so
+    // this tab never keeps showing or analyzing stale or wiped data.
+    const stopListening = onExternalDataChange(({ wiped }) => {
+      void refreshFromOtherTab(wiped)
+    })
+
+    void restoreDashboard()
+
+    return stopListening
+  })
+
+  async function refreshFromOtherTab(wiped: boolean) {
+    const [savedToken] = await Promise.all([
+      db.authTokens.get("oura"),
+      loadLocalOuraData()
+    ])
+
+    savedOuraToken = savedToken ?? null
+    lastDedupeIds = getSavedDedupeIds(deletedTagRows)
+
+    sessionDeletedTagRows = reconcileSessionDeletedRows(
+      sessionDeletedTagRows,
+      tagEntries,
+      deletedTagRows
+    )
+    tagsFilterTags = reconcileTagFilter(
+      tagsFilterTags,
+      tagEntries,
+      deletedTagRows
+    )
+
+    // Only an announced wipe resets. Deleting the last tag also empties the
+    // tables, but this tab's restorable deletions must survive that.
+    if (wiped) {
+      handleDataDeleted()
+      // The open view may hold tag choices in memory; remount it. A wipe
+      // in this tab happens on Settings, which holds none, and keeps its
+      // confirmation message.
+      dataResetCount += 1
+    }
+  }
+
+  async function restoreDashboard() {
     activeView = getSavedActiveView()
     exploreFavoriteMetrics = getSavedMetricList(
       exploreFavoriteMetricsSettingKey
     )
-    exploreHiddenMetrics = getSavedMetricList(exploreHiddenMetricsSettingKey)
+    exploreHiddenMetrics = normalizeHiddenExploreMetrics(
+      getSavedMetricList(exploreHiddenMetricsSettingKey)
+    )
     exploreSettingsRestored = true
     excludeUntaggedDays =
       localStorage.getItem(excludeUntaggedDaysSettingKey) !== "false"
@@ -227,7 +293,7 @@
     } else if (savedToken) {
       syncMessage = "Oura key is connected. Your data stays on this device."
     }
-  })
+  }
 
   function setTagSortMode(mode: TagSortMode) {
     tagSortMode = mode
@@ -579,10 +645,10 @@
 
     tagEntries = savedTags
     deletedTagRows = savedDeletedRows
-
-    if (savedMetrics.length > 0) {
-      dailyMetrics = withDerivedMetricFields(savedMetrics)
-    }
+    // Always replace the metrics, even with an empty list: after a wipe in
+    // another tab, keeping the old rows would show deleted data.
+    dailyMetrics =
+      savedMetrics.length > 0 ? withDerivedMetricFields(savedMetrics) : []
   }
 
 
@@ -671,72 +737,77 @@
     />
   {/if}
 
-  {#if activeView === "insights"}
-    <InsightsView
-      analysisMetrics={analysisDailyMetrics}
-      analysisEntries={effectiveTagEntries}
-      {dailyMetrics}
-      bind:selectedInsightKey
-    />
-  {:else if activeView === "explore"}
-    <ExploreView
-      analysisMetrics={analysisDailyMetrics}
-      analysisEntries={effectiveTagEntries}
-      {dailyMetrics}
-      {availableTags}
-      {tagNightCounts}
-      {showTagCounts}
-      {tagSortMode}
-      {setTagSortMode}
-      {exploreFavoriteMetrics}
-      {exploreHiddenMetrics}
-      bind:selectedExploreDate
-      bind:hoveredExploreDate
-      bind:openExploreImpactCategories
-    />
-  {:else if activeView === "optimal"}
-    <OptimalView
-      analysisMetrics={analysisDailyMetrics}
-      analysisEntries={effectiveTagEntries}
-      {dailyMetrics}
-    />
-  {:else if activeView === "tags"}
-    <TagsView
-      bind:tagEntries
-      bind:deletedTagRows
-      bind:sessionDeletedTagRows
-      bind:tagsViewDate
-      bind:tagsFilterSearch
-      bind:tagsFilterTags
-      {dailyMetrics}
-      {availableTags}
-      {tagNightCounts}
-      {showTagCounts}
-      {tagSortMode}
-      {setTagSortMode}
-    />
-  {:else}
-    <SettingsView
-      bind:dailyMetrics
-      bind:tagEntries
-      bind:deletedTagRows
-      bind:lastDedupeIds
-      {excludeUntaggedDays}
-      {showTagCounts}
-      {tagTimingMode}
-      {exploreFavoriteMetrics}
-      {exploreHiddenMetrics}
-      analysisDayCount={analysisDailyMetrics.length}
-      {excludedUntaggedDayCount}
-      {updateExcludeUntaggedDays}
-      {updateShowTagCounts}
-      {updateTagTimingMode}
-      {cycleExploreMetricPreference}
-      isImportOrSyncRunning={isImporting || isSyncing}
-      onDataDeleted={handleDataDeleted}
-      onTagRenamed={handleTagRenamed}
-    />
-  {/if}
+  <!-- A wipe in another tab remounts the open view so tag choices it holds
+       in memory (Explore selection, Optimal overrides) cannot outlive the
+       data. -->
+  {#key dataResetCount}
+    {#if activeView === "insights"}
+      <InsightsView
+        analysisMetrics={analysisDailyMetrics}
+        analysisEntries={effectiveTagEntries}
+        {dailyMetrics}
+        bind:selectedInsightKey
+      />
+    {:else if activeView === "explore"}
+      <ExploreView
+        analysisMetrics={analysisDailyMetrics}
+        analysisEntries={effectiveTagEntries}
+        {dailyMetrics}
+        {availableTags}
+        {tagNightCounts}
+        {showTagCounts}
+        {tagSortMode}
+        {setTagSortMode}
+        {exploreFavoriteMetrics}
+        {exploreHiddenMetrics}
+        bind:selectedExploreDate
+        bind:hoveredExploreDate
+        bind:openExploreImpactCategories
+      />
+    {:else if activeView === "optimal"}
+      <OptimalView
+        analysisMetrics={analysisDailyMetrics}
+        analysisEntries={effectiveTagEntries}
+        {dailyMetrics}
+      />
+    {:else if activeView === "tags"}
+      <TagsView
+        bind:tagEntries
+        bind:deletedTagRows
+        bind:sessionDeletedTagRows
+        bind:tagsViewDate
+        bind:tagsFilterSearch
+        bind:tagsFilterTags
+        {dailyMetrics}
+        {availableTags}
+        {tagNightCounts}
+        {showTagCounts}
+        {tagSortMode}
+        {setTagSortMode}
+      />
+    {:else}
+      <SettingsView
+        bind:dailyMetrics
+        bind:tagEntries
+        bind:deletedTagRows
+        bind:lastDedupeIds
+        {excludeUntaggedDays}
+        {showTagCounts}
+        {tagTimingMode}
+        {exploreFavoriteMetrics}
+        {exploreHiddenMetrics}
+        analysisDayCount={analysisDailyMetrics.length}
+        {excludedUntaggedDayCount}
+        {updateExcludeUntaggedDays}
+        {updateShowTagCounts}
+        {updateTagTimingMode}
+        {cycleExploreMetricPreference}
+        isImportOrSyncRunning={isImporting || isSyncing}
+        onDataDeleted={handleDataDeleted}
+        onTagRenamed={handleTagRenamed}
+      />
+    {/if}
+  {/key}
 </main>
 
 <style>
