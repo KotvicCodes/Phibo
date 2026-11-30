@@ -24,6 +24,7 @@
     getSafeImportErrorMessage,
     importOuraFiles
   } from "../lib/oura/import"
+  import { ImportRunCancelledError } from "../lib/oura/importRun"
   import { syncOuraRange } from "../lib/oura/sync"
   import { daysAgo, formatInputDate, shiftDate } from "./format"
   import { exploreMetricCategories } from "./exploreCharts"
@@ -247,6 +248,12 @@
   }
 
   async function importFiles(files: File[]) {
+    // Every entry point (button, drop zone) goes through here, so one guard
+    // keeps imports from overlapping.
+    if (isImporting) {
+      return
+    }
+
     if (files.length === 0) {
       importMessage = "Choose an Oura export ZIP, JSON, or CSV file."
       return
@@ -283,7 +290,10 @@
     } catch (error) {
       // Only fixed text and counts are shown; anything else could quote
       // file names or file content.
-      importMessage = getSafeImportErrorMessage(error)
+      importMessage =
+        error instanceof ImportRunCancelledError
+          ? "Import stopped because local data was deleted. Nothing was imported."
+          : getSafeImportErrorMessage(error)
     } finally {
       isImporting = false
     }
@@ -305,27 +315,30 @@
     syncMessage = "Checking Oura key..."
 
     try {
-      await validateOuraToken(token)
+      // The key check runs inside the sync's import run, so deleting local
+      // data while it is pending cancels the whole connect-and-sync.
+      await syncWithToken(token, async () => {
+        await validateOuraToken(token)
 
-      const now = new Date().toISOString()
-      const authToken: AuthTokenRow = {
-        id: "oura",
-        accessToken: token,
-        expiresAt: null,
-        lastSyncedAt: null,
-        lastValidatedAt: now,
-        scopes: ["daily", "tag"],
-        source: "user_token",
-        tokenType: "bearer",
-        updatedAt: now
-      }
+        const now = new Date().toISOString()
+        const authToken: AuthTokenRow = {
+          id: "oura",
+          accessToken: token,
+          expiresAt: null,
+          lastSyncedAt: null,
+          lastValidatedAt: now,
+          scopes: ["daily", "tag"],
+          source: "user_token",
+          tokenType: "bearer",
+          updatedAt: now
+        }
 
-      await db.authTokens.put(authToken)
-      savedOuraToken = authToken
-      isEditingToken = false
-      accessToken = ""
-
-      await syncWithToken(token)
+        await db.authTokens.put(authToken)
+        savedOuraToken = authToken
+        isEditingToken = false
+        accessToken = ""
+        syncMessage = "Syncing Oura data..."
+      })
     } catch (error) {
       syncMessage = formatOuraConnectionError(error)
     } finally {
@@ -358,8 +371,13 @@
     }
   }
 
-  async function syncWithToken(token: string) {
-    const result = await syncOuraRange(token, startDate, endDate)
+  async function syncWithToken(
+    token: string,
+    beforeFetch?: () => Promise<void>
+  ) {
+    const result = await syncOuraRange(token, startDate, endDate, {
+      beforeFetch
+    })
     const lastSyncedAt = new Date().toISOString()
 
     await loadLocalOuraData()
@@ -483,6 +501,10 @@
   }
 
   function formatOuraConnectionError(error: unknown) {
+    if (error instanceof ImportRunCancelledError) {
+      return "Sync stopped because local data was deleted. Nothing was saved."
+    }
+
     if (error instanceof OuraApiError) {
       if (error.status === 401) {
         return "Oura rejected this key. Check that it is active and pasted correctly."
@@ -707,6 +729,7 @@
       {updateShowTagCounts}
       {updateTagTimingMode}
       {cycleExploreMetricPreference}
+      isImportOrSyncRunning={isImporting || isSyncing}
       onDataDeleted={handleDataDeleted}
       onTagRenamed={handleTagRenamed}
     />

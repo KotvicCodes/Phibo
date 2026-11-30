@@ -2,6 +2,7 @@ import JSZip from "jszip"
 import Papa from "papaparse"
 import { db } from "../db"
 import { filterTombstonedTagEntries, getDeletedTagIdSet } from "../tags/store"
+import { assertImportRunActive, ImportRunCancelledError } from "./importRun"
 import {
   hasInvalidRecordDay,
   mapTagEntries,
@@ -175,10 +176,12 @@ export async function importOuraFiles(files: File[]) {
       filesImported += 1
       invalidDateRows += rows.filter(hasInvalidRecordDay).length
 
-      if (file.kind === "tags") {
-        tags.push(...rows)
-      } else {
-        metricInput[file.kind].push(...rows)
+      // Append row by row: spreading a large file's rows into push() as
+      // arguments overflows the call stack.
+      const target = file.kind === "tags" ? tags : metricInput[file.kind]
+
+      for (const row of rows) {
+        target.push(row)
       }
     }
 
@@ -203,6 +206,8 @@ export async function importOuraFiles(files: File[]) {
       db.deletedTagIds,
       db.importRuns,
       async () => {
+        await assertImportRunActive(importRunId)
+
         if (dailyMetrics.length > 0) {
           // Merge into any previously stored rows so importing a subset of
           // files (for example only workout.csv) does not null out metrics
@@ -248,6 +253,10 @@ export async function importOuraFiles(files: File[]) {
       unsupportedFiles: expandedFiles.unsupported
     } satisfies OuraImportResult
   } catch (error) {
+    if (error instanceof ImportRunCancelledError) {
+      throw error
+    }
+
     await db.importRuns.update(importRunId, {
       errorMessage: getSafeImportErrorMessage(error),
       finishedAt: new Date().toISOString(),

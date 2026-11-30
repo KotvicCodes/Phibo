@@ -54,6 +54,10 @@
   export let updateTagTimingMode: (event: Event) => void
   export let cycleExploreMetricPreference: (key: ExploreMetricKey) => void
   // Lets the parent reset its import messaging after a local data wipe.
+  // While an import or sync runs, deleting would race its pending write.
+  // The data layer also cancels such writes, but blocking here keeps the
+  // outcome obvious.
+  export let isImportOrSyncRunning = false
   export let onDataDeleted: () => void
   // Lets the parent rewrite settings that store tag labels, like the
   // Optimal overrides and the Tags view filter selections.
@@ -375,6 +379,10 @@
   }
 
   async function deleteAllLocalData() {
+    if (isImportOrSyncRunning) {
+      return
+    }
+
     if (!deleteDataArmed) {
       deleteDataArmed = true
       deleteDataMessage =
@@ -658,16 +666,18 @@
               type="button"
               class="delete-data-button"
               class:armed={deleteDataArmed}
-              disabled={isDeletingData || !hasLocalData}
+              disabled={isDeletingData || !hasLocalData || isImportOrSyncRunning}
               on:click={deleteAllLocalData}
             >
               {isDeletingData
                 ? "Deleting"
-                : deleteDataArmed
-                  ? "Confirm delete"
-                  : hasLocalData
-                    ? "Delete local data"
-                    : "No local data"}
+                : isImportOrSyncRunning
+                  ? "Wait for import"
+                  : deleteDataArmed
+                    ? "Confirm delete"
+                    : hasLocalData
+                      ? "Delete local data"
+                      : "No local data"}
             </button>
             {#if deleteDataArmed && !isDeletingData}
               <button
