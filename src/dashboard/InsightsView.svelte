@@ -774,9 +774,11 @@
       <details class="methodology">
         <summary>How these numbers work</summary>
         <p>
-          <strong>Observed</strong> is the plain average difference between
-          tagged and untagged nights in your current analysis sample. It can
-          blame a tag for something a co-occurring tag did.
+          <strong>Observed</strong> is the gap between tagged and untagged
+          nights in your current analysis sample, the one shown in the
+          Effect row. Each side's average pulls its most extreme nights in
+          to their neighbours first, so one unusual night cannot dominate
+          it. It can blame a tag for something a co-occurring tag did.
         </p>
         <p>
           <strong>Adjusted</strong> comes from a model that looks at all your
@@ -795,9 +797,9 @@
           allowed to argue away what your nights actually looked like.
         </p>
         <p>
-          <strong>Confidence</strong> reflects a shuffle test of the same
-          gap shown here: how often chance alone would produce a gap at
-          least this large. When a tag comes in streaks and your scores
+          <strong>Confidence</strong> reflects a shuffle test of the
+          observed gap, not of the adjusted effect: how often chance alone
+          would produce a gap at least this large. When a tag comes in streaks and your scores
           drift slowly, whole stretches of days are shuffled together, so a
           streak lining up with a good or bad spell is not mistaken for an
           effect. Because
