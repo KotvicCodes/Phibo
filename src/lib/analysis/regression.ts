@@ -74,6 +74,18 @@ export interface RidgeFit {
   intercept: number
   coefficients: number[]
   standardErrors: number[]
+  // Variance inflation factor of each column against all the others
+  // (1 / (1 - R^2) on the standardized design), or null when standard
+  // errors were not requested. Huge values flag columns the data cannot
+  // separate from other columns: their individual coefficients are an
+  // arbitrary split chosen by the penalty, not evidence. Constant columns
+  // report Infinity.
+  varianceInflation: number[] | null
+  // Number of calendar lags in the Newey-West window. Zero covers two
+  // cases: the option was omitted (independent-errors covariance), or the
+  // serial-correlation-robust covariance ran with no lags (a residual-
+  // weighted, heteroskedasticity-robust estimate).
+  neweyWestLags: number
   // Full coefficient covariance on the raw feature scale, so callers can
   // put a standard error on a SUM of coefficients. Null when standard
   // errors were not requested. Rows and columns of constant (dropped)
@@ -220,16 +232,39 @@ function solvePrepared(
 // Closed-form ridge on standardized columns. Coefficients and standard
 // errors are mapped back to the raw feature scale, so with binary tag
 // features a coefficient reads directly in outcome units (score points).
-// Standard errors use the sandwich estimate
-// Var(b) = sigma^2 (Z'Z + lambda I)^-1 Z'Z (Z'Z + lambda I)^-1
-// with sigma^2 = RSS / max(1, n - df), where df = trace(G (G + lambda I)^-1)
-// is ridge's effective degrees of freedom, fewer than the column count k.
+//
+// Standard errors use the sandwich P^-1 S P^-1 with P = Z'Z + lambda I.
+// With independent errors S = sigma^2 Z'Z. The noise variance divides the
+// RSS by ridge's residual degrees of freedom, n - 1 - 2 df + df2 with
+// df = trace(H) and df2 = trace(H'H) for the smoother H (the intercept takes
+// the 1): ridge's smoother is not idempotent, so its prediction degrees of
+// freedom (df) are not its residual ones, and using n - df understates the
+// noise.
+//
+// Daily health data is serially correlated, so callers can pass
+// `neweyWestLags` ("auto" or a number) with the calendar day of each row:
+// S then becomes the Bartlett-weighted Newey-West estimate over calendar
+// lags, with the same residual degrees-of-freedom scaling, so persistent
+// residuals lined up with persistent tags widen the errors instead of
+// passing for independent evidence. "auto" picks the lag window from the
+// residuals' lag-1 autocorrelation (Andrews' AR(1) plug-in rule).
 export function fitRidge(
   rows: number[][],
   outcomes: number[],
-  options: { lambda: number; computeStandardErrors?: boolean }
+  options: {
+    lambda: number
+    computeStandardErrors?: boolean
+    neweyWestLags?: number | "auto"
+    rowDays?: number[]
+  }
 ): RidgeFit | null {
   const { lambda } = options
+  if (
+    typeof options.neweyWestLags === "number" &&
+    !Number.isFinite(options.neweyWestLags)
+  ) {
+    throw new RangeError("neweyWestLags must be a finite number or \"auto\"")
+  }
   const computeStandardErrors = options.computeStandardErrors ?? true
 
   const prepared = prepareRidge(rows, outcomes)
@@ -243,15 +278,19 @@ export function fitRidge(
   // cross-validation path skips them; it only needs predictions.
   const standardErrors = new Array<number>(featureCount).fill(0)
   let covariance: number[][] | null = null
+  let varianceInflation: number[] | null = null
+  let neweyWestLags = 0
   if (computeStandardErrors) {
-    // Residual variance on the standardized fit.
+    // Residuals of the standardized fit.
     let rss = 0
+    const residuals = new Array<number>(n)
     for (let i = 0; i < n; i += 1) {
       let predicted = 0
       for (let j = 0; j < featureCount; j += 1) {
         predicted += columns[j][i] * solved.standardizedCoefficients[j]
       }
       const residual = centeredY[i] - predicted
+      residuals[i] = residual
       rss += residual * residual
     }
     // Sandwich covariance on the standardized scale, reusing the Cholesky
@@ -277,22 +316,71 @@ export function fitRidge(
       }
     }
 
-    // Ridge's effective degrees of freedom are trace(H) = trace(G P^-1),
-    // the diagonal sum of the matrix just built, not the raw column count:
-    // the penalty shrinks each direction, so the fit spends fewer than k
-    // parameters, and dropped (constant) columns contribute a clean zero.
-    // Dividing the RSS by n minus this effective count, rather than n - k,
-    // stops the residual variance (and every standard error downstream)
-    // from carrying a conservative upward bias.
+    // trace(H) and trace(H'H) for H = Z P^-1 Z': with M = G P^-1,
+    // trace(H) = trace(M) and trace(H H) = sum of M[a][k] * M[k][a]. The
+    // intercept adds its own exact projection, hence the extra 1 below.
     let effectiveDof = 0
+    let effectiveDofSquared = 0
     for (let a = 0; a < featureCount; a += 1) {
       effectiveDof += gramTimesInverse[a][a]
+      for (let k = 0; k < featureCount; k += 1) {
+        effectiveDofSquared += gramTimesInverse[a][k] * gramTimesInverse[k][a]
+      }
     }
-    const sigmaSquared = rss / Math.max(1, n - effectiveDof)
+    const residualDof = Math.max(
+      1,
+      n - 1 - 2 * effectiveDof + effectiveDofSquared
+    )
 
-    // Cov(b) = sigma^2 * P^-1 G P^-1 where P = G + lambda I, then divided
-    // back onto the raw feature scale. Only the upper triangle is computed
-    // and mirrored, so the result is exactly symmetric.
+    // The middle of the sandwich on the standardized scale.
+    const lagWindow =
+      options.neweyWestLags === undefined
+        ? null
+        : options.neweyWestLags === "auto"
+          ? autoNeweyWestLags(residuals, options.rowDays)
+          : Math.max(0, Math.floor(options.neweyWestLags))
+    let middle: number[][]
+    if (lagWindow === null) {
+      const sigmaSquared = rss / residualDof
+      middle = gram.map((row) => row.map((value) => sigmaSquared * value))
+    } else {
+      neweyWestLags = lagWindow
+      // Kiefer and Vogelsang's fixed-b correction: with a lag window that is
+      // a sizable share b of the sample, the Bartlett estimate is biased
+      // down and its t-ratios have fatter tails than the normal. Scaling the
+      // variance by (cv(b) / 1.96)^2, with cv(b) their fitted 5% two-sided
+      // critical value, lets the usual normal thresholds keep their level.
+      const share = Math.min(1, (lagWindow + 1) / n)
+      const criticalValue =
+        1.96 + 2.9694 * share + 0.416 * share ** 2 - 0.5324 * share ** 3
+      const fixedBScale = (criticalValue / 1.96) ** 2
+      middle = neweyWestMiddle(
+        columns,
+        residuals,
+        options.rowDays,
+        lagWindow
+      ).map((row) =>
+        row.map((value) => (value * n * fixedBScale) / residualDof)
+      )
+    }
+    // M P^-1 for the middle matrix, reused for every row of the product.
+    const middleTimesInverse: number[][] = Array.from(
+      { length: featureCount },
+      () => new Array<number>(featureCount).fill(0)
+    )
+    for (let a = 0; a < featureCount; a += 1) {
+      for (let k = 0; k < featureCount; k += 1) {
+        let sum = 0
+        for (let b = 0; b < featureCount; b += 1) {
+          sum += middle[a][b] * penalizedInverse[b][k]
+        }
+        middleTimesInverse[a][k] = sum
+      }
+    }
+
+    // Cov(b) = P^-1 S P^-1, then divided back onto the raw feature scale.
+    // Only the upper triangle is computed and mirrored, so the result is
+    // exactly symmetric.
     covariance = Array.from({ length: featureCount }, () =>
       new Array<number>(featureCount).fill(0)
     )
@@ -302,13 +390,15 @@ export function fitRidge(
         if (constant[k]) continue
         let sum = 0
         for (let a = 0; a < featureCount; a += 1) {
-          sum += penalizedInverse[j][a] * gramTimesInverse[a][k]
+          sum += penalizedInverse[j][a] * middleTimesInverse[a][k]
         }
-        const value = (sigmaSquared * sum) / (scales[j] * scales[k])
+        const value = sum / (scales[j] * scales[k])
         covariance[j][k] = value
         covariance[k][j] = value
       }
     }
+
+    varianceInflation = varianceInflationFactors(gram, constant)
 
     // Derived from the same matrix so a variance and its standard error can
     // never disagree.
@@ -322,9 +412,129 @@ export function fitRidge(
     coefficients: solved.coefficients,
     standardErrors,
     covariance,
+    varianceInflation,
+    neweyWestLags,
     lambda,
     usedDays: n
   }
+}
+
+// Newey-West middle matrix with Bartlett weights over calendar lags:
+// sum over |l| <= L of (1 - |l| / (L + 1)) Gamma_l, Gamma_l = sum_t u_t u_{t-l}'
+// with u_t = e_t z_t. Computed as (1 / (L + 1)) times the sum of outer
+// products of moving calendar-window sums of u, which equals the Bartlett
+// sum exactly and costs one k x k outer product per calendar day instead
+// of one per pair of rows and lag. Days without a row contribute nothing,
+// so calendar gaps are respected.
+function neweyWestMiddle(
+  columns: number[][],
+  residuals: number[],
+  rowDays: number[] | undefined,
+  lags: number
+) {
+  const featureCount = columns.length
+  const n = residuals.length
+  const days = (rowDays ?? residuals.map((_, index) => index)).map(Math.round)
+  const firstDay = Math.min(...days)
+  const span = Math.max(...days) - firstDay + 1
+  const byDay: Array<number[] | null> = new Array(span).fill(null)
+  for (let i = 0; i < n; i += 1) {
+    const u = new Array<number>(featureCount)
+    for (let j = 0; j < featureCount; j += 1) u[j] = residuals[i] * columns[j][i]
+    const slot = Math.round(days[i] - firstDay)
+    const existing = byDay[slot]
+    if (existing) {
+      for (let j = 0; j < featureCount; j += 1) existing[j] += u[j]
+    } else {
+      byDay[slot] = u
+    }
+  }
+
+  const middle: number[][] = Array.from({ length: featureCount }, () =>
+    new Array<number>(featureCount).fill(0)
+  )
+  const windowSum = new Array<number>(featureCount).fill(0)
+  // Windows cover [start, start + lags] for every start from -lags to the
+  // last day, so edge pairs get the same weights as interior ones.
+  for (let end = 0; end < span + lags; end += 1) {
+    const entering = end < span ? byDay[end] : null
+    if (entering) for (let j = 0; j < featureCount; j += 1) windowSum[j] += entering[j]
+    const leavingDay = end - lags - 1
+    const leaving = leavingDay >= 0 ? byDay[leavingDay] : null
+    if (leaving) for (let j = 0; j < featureCount; j += 1) windowSum[j] -= leaving[j]
+    for (let a = 0; a < featureCount; a += 1) {
+      const left = windowSum[a]
+      if (left === 0) continue
+      const row = middle[a]
+      for (let b = a; b < featureCount; b += 1) row[b] += left * windowSum[b]
+    }
+  }
+  for (let a = 0; a < featureCount; a += 1) {
+    for (let b = a; b < featureCount; b += 1) {
+      const value = middle[a][b] / (lags + 1)
+      middle[a][b] = value
+      middle[b][a] = value
+    }
+  }
+  return middle
+}
+
+// Lag window for the Bartlett kernel: three times Andrews' AR(1) plug-in
+// 1.1447 * (alpha * n)^(1/3), alpha = 4 rho^2 / (1 - rho^2)^2, using the
+// lag-1 autocorrelation of residuals on adjacent calendar days, capped at a
+// quarter of the rows. Plain Andrews windows still overstated significance
+// on persistent null histories (AR 0.9 scores against streaky tags); the
+// wider window plus the fixed-b scaling in fitRidge brought them down to
+// about the rate seen on independent data.
+function autoNeweyWestLags(residuals: number[], rowDays: number[] | undefined) {
+  const n = residuals.length
+  const days = rowDays ?? residuals.map((_, index) => index)
+  let variance = 0
+  for (const residual of residuals) variance += residual * residual
+  variance /= n
+  // Pairs are found by calendar day, so the rows may arrive in any order.
+  const residualByDay = new Map<number, number>()
+  days.forEach((day, index) => {
+    const key = Math.round(day)
+    residualByDay.set(key, (residualByDay.get(key) ?? 0) + residuals[index])
+  })
+  let covariance = 0
+  let pairs = 0
+  for (const [day, residual] of residualByDay) {
+    const previous = residualByDay.get(day - 1)
+    if (previous === undefined) continue
+    covariance += residual * previous
+    pairs += 1
+  }
+  if (pairs === 0 || variance === 0) return 0
+  const rho = Math.max(0, Math.min(0.97, covariance / pairs / variance))
+  if (rho === 0) return 0
+  const alpha = (4 * rho * rho) / (1 - rho * rho) ** 2
+  return Math.min(
+    Math.floor(n / 4),
+    Math.floor(3 * 1.1447 * Math.cbrt(alpha * n))
+  )
+}
+
+// VIF_j = G_jj * [G^-1]_jj on the standardized Gram matrix, i.e.
+// 1 / (1 - R^2) of column j regressed on the others. A tiny ridge keeps the
+// inverse finite for exactly collinear designs, where the factor becomes
+// enormous instead of undefined.
+function varianceInflationFactors(gram: number[][], constant: boolean[]) {
+  const size = gram.length
+  const ridge = 1e-9 * Math.max(1, ...gram.map((row, index) => row[index]))
+  const lower = choleskyDecompose(
+    gram.map((row, index) =>
+      row.map((value, col) =>
+        index === col ? value + (constant[index] ? 1 : ridge) : value
+      )
+    )
+  )
+  if (lower === null) return new Array<number>(size).fill(Number.POSITIVE_INFINITY)
+  const inverse = invertFromCholesky(lower)
+  return gram.map((row, index) =>
+    constant[index] ? Number.POSITIVE_INFINITY : row[index] * inverse[index][index]
+  )
 }
 
 // Picks lambda by blocked k-fold cross-validation: folds are contiguous in

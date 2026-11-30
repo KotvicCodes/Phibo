@@ -1,10 +1,15 @@
 import type { DailyMetricRow, TagEntryRow } from "../db/types"
 import { calculateSupportScore } from "./correlations"
 import { average, groupTagsByName, roundToOne, winsorizedMean } from "./shared"
-import type { ConfidenceLevel } from "./stats"
 import {
-  adjustedHeadlineEffect,
-  summedEffectConfidence,
+  confidenceFromPValue,
+  normalPValueFromZ,
+  type ConfidenceLevel
+} from "./stats"
+import {
+  sharedSteadyStateAssessments,
+  weightedSteadyStateEffect,
+  type SteadyStateAssessment,
   type TagEffectsModel
 } from "./tagEffects"
 
@@ -85,6 +90,39 @@ export const optimalTargets: OptimalTargetOption[] = [
   { id: "activity", label: "Activity", categories: ["activityScore"] }
 ]
 
+function meetsMediumConfidence(level: ConfidenceLevel | null) {
+  return level === "medium" || level === "high"
+}
+
+// Confidence of a rescaled steady-state contribution. Its p-value comes
+// from its own covariance-aware error, and the steady state's family
+// correction carries over as the q/p ratio (the family size when p is 0).
+// The result is never stronger than the steady state's own badge, so
+// equal shares (the same z-score) reproduce it exactly.
+function contributionLevel(
+  weighted: { effect: number; standardError: number | null },
+  assessment: SteadyStateAssessment
+): ConfidenceLevel | null {
+  // Without a covariance for the columns the contribution cannot be
+  // assessed beyond the steady state it rescales; keep that badge.
+  if (weighted.standardError === null) return assessment.level
+  if (!(weighted.standardError > 0)) return null
+  const pValue = normalPValueFromZ(weighted.effect / weighted.standardError)
+  if (pValue === null) return null
+  // A p-value that underflowed to zero has no finite q/p ratio, so the
+  // largest Benjamini-Hochberg factor, the family size, stands in for it.
+  const factor =
+    assessment.pValue > 0
+      ? assessment.qValue / assessment.pValue
+      : assessment.familySize
+  const qValue = Math.min(1, Math.max(assessment.qValue, pValue * factor))
+  return confidenceFromPValue(
+    qValue,
+    assessment.support.tagged,
+    assessment.support.comparison
+  )
+}
+
 export function calculateOptimalDay(
   metrics: DailyMetricRow[],
   tags: TagEntryRow[],
@@ -119,6 +157,11 @@ export function calculateOptimalDay(
   )
   const targetCategories =
     optimalTargets.find((option) => option.id === target)?.categories ?? []
+  // The badges Insights shows for the same model effects: sleep and
+  // readiness corrected as one family, activity on its own.
+  const steadyStateAssessments = sharedSteadyStateAssessments(
+    scoreCategories.map((category) => adjustedModels[category.key])
+  )
   // The overall baseline stays a plain mean: it is a whole-dataset average
   // where winsorizing is nearly a no-op, and when a single tag blankets the
   // data it would clip that tag's own untagged minority and collapse its
@@ -162,11 +205,19 @@ export function calculateOptimalDay(
       // observed delta instead of the model (conflict or missing estimate),
       // so the row's confidence dims to low. Filled while deltas compute.
       const usedObservedFallback = mapCategories(() => false)
+      // Confidence of the contribution each adjusted category adds, set
+      // when the model's value is used. Filled while deltas compute.
+      const contributionConfidence = mapCategories(
+        (): ConfidenceLevel | null => null
+      )
       const deltas = mapCategories((key) => {
         if (!adjustedCategories.has(key)) return observedDeltas[key]
-        const effect = adjustedModels[key]?.effects.get(tag)
+        const model = adjustedModels[key]
+        const effect = model?.effects.get(tag)
         const observed = observedDeltas[key]
-        const guarded = adjustedHeadlineEffect(effect)
+        const assessment = steadyStateAssessments.get(`${key}:${tag}`)
+        const guarded =
+          assessment !== undefined && meetsMediumConfidence(assessment.level)
         const rawSum =
           effect == null ||
           (effect.sameDayEffect === null && effect.nextDayEffect === null)
@@ -183,13 +234,60 @@ export function calculateOptimalDay(
           Math.abs(value) >= ADJUSTED_CONFLICT_MIN_EFFECT &&
           Math.sign(observed) !== 0 &&
           Math.sign(value) !== Math.sign(observed)
-        if (guarded !== null) {
-          if (opposes(guarded)) {
+        if (guarded && model != null && effect != null) {
+          if (opposes(effect.steadyStateEffect ?? 0)) {
             usedObservedFallback[key] = true
             return observed
           }
-          if (metrics.length === 0) return null
-          return guarded * (1 - daysWithTag.length / metrics.length)
+          // Each component is scaled by its own absence share among this
+          // score's observations (the population its baseline and model
+          // use): the same-day effect by the share of scored days without
+          // the tag, the next-day effect by the share of scored days that
+          // do not follow a tag day, since the baseline already contains
+          // each effect on the days it applies to. Rows without this score
+          // (an import of unrelated metrics) must not dilute either share.
+          const scored = metrics.filter((day) => day[key] != null)
+          if (scored.length === 0) return null
+          const sameDayShare =
+            1 - scored.filter((day) => taggedDates.has(day.date)).length / scored.length
+          const nextDayShare =
+            1 -
+            scored.filter((day) => taggedDates.has(previousDate(day.date))).length /
+              scored.length
+          const weighted = weightedSteadyStateEffect(model, tag, {
+            sameDay: sameDayShare,
+            nextDay: nextDayShare
+          })
+          // Separate shares can tip a mixed-sign pair the other way or
+          // change its precision, so the contribution Optimal adds is
+          // assessed itself: the direction check, and a confidence from its
+          // own covariance-aware error under the steady state's family
+          // correction. Equal shares leave the z-score, and so the badge,
+          // exactly as Insights shows it.
+          const level =
+            weighted === null
+              ? null
+              : contributionLevel(weighted, assessment as SteadyStateAssessment)
+          if (weighted !== null && level !== null && meetsMediumConfidence(level)) {
+            if (opposes(weighted.effect)) {
+              usedObservedFallback[key] = true
+              return observed
+            }
+            contributionConfidence[key] = level
+            return weighted.effect
+          }
+          // The model cannot attest the contribution it would add: treat
+          // it like a low-confidence estimate below.
+        }
+        // A tag the model cannot separate from other columns contributes
+        // nothing on its own: its share of the joint effect is arbitrary,
+        // and the observed fallbacks below would hand every member of the
+        // group the same shared delta, which Optimal would then add twice.
+        if (
+          effect != null &&
+          (!effect.sameDayIdentifiable || !effect.nextDayIdentifiable)
+        ) {
+          return null
         }
         if (rawSum !== null) {
           if (opposes(rawSum)) {
@@ -245,19 +343,10 @@ export function calculateOptimalDay(
       const confidences = mapCategories((key) => {
         if (!adjustedCategories.has(key)) return null
         if (usedObservedFallback[key]) return "low"
-        // Same rule as Insights: rate the guarded headline by the covariance-
-        // aware standard error of the summed effect, gated on the tag's own
-        // model sample. Both views now describe one model's confidence one
-        // way instead of Optimal taking the weakest component confidence.
-        const model = adjustedModels[key]
-        if (model == null) return null
-        const modeledTagDays = model.effects.get(tag)?.daysWithTag ?? 0
-        return summedEffectConfidence(
-          model,
-          tag,
-          modeledTagDays,
-          model.modeledDays - modeledTagDays
-        )
+        // The contribution's own confidence, which equals the steady-state
+        // badge Insights shows whenever both components share one absence
+        // share. Null when the model's value was not used.
+        return contributionConfidence[key]
       })
 
       const rawTargetContribution = targetCategories.reduce(
@@ -637,4 +726,10 @@ function mapCategories<Value>(compute: (key: ScoreCategory) => Value) {
 
 function clampScore(value: number) {
   return Math.min(100, Math.max(0, value))
+}
+
+// The calendar day before a YYYY-MM-DD date, independent of timezone.
+function previousDate(date: string) {
+  const [year, month, day] = date.split("-").map(Number)
+  return new Date(Date.UTC(year, month - 1, day - 1)).toISOString().slice(0, 10)
 }

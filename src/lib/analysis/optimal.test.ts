@@ -9,7 +9,7 @@ import {
   type TagEffect,
   type TagEffectsModel
 } from "./tagEffects"
-import { isoDate, tagRow } from "./testHelpers"
+import { isoDate, tagRow, withSteadyState } from "./testHelpers"
 
 interface BuildOptions {
   days?: number
@@ -262,7 +262,10 @@ function mockEffect(partial: Partial<TagEffect> & { tag: string }): TagEffect {
     nextDayConfidence: null,
     nextDayStandardError: null,
     nextDayIndex: null,
-    ...partial
+    sameDayIdentifiable: true,
+    nextDayIdentifiable: true,
+    confoundedWith: [],
+    ...withSteadyState(partial)
   }
 }
 
@@ -396,9 +399,13 @@ describe("calculateOptimalDay adjusted mode", () => {
       target: "sleep",
       adjustedModels: { sleepScore: twinModel }
     })
-    expect(twinAdjusted.estimates.sleepScore!).toBeCloseTo(
-      oneAdjusted.estimates.sleepScore!,
-      0
+    // The twins cannot be told apart, so neither gets a standalone
+    // contribution; above all they are not each credited with a share that
+    // adds up past the single tag's effect (#11).
+    expect(twinModel!.effects.get("wine")?.sameDayIdentifiable).toBe(false)
+    expect(twinModel!.effects.get("party")?.confoundedWith).toContain("wine")
+    expect(twinAdjusted.estimates.sleepScore!).toBeLessThanOrEqual(
+      oneAdjusted.estimates.sleepScore! + 0.5
     )
   })
 
@@ -570,11 +577,9 @@ describe("calculateOptimalDay adjusted mode", () => {
     expect(withNull.contributions).toEqual(plain.contributions)
   })
 
-  it("rates the row by the summed effect's covariance-aware SE", () => {
-    // Same rule Insights uses since v0.4.24: the badge no longer echoes the
-    // weaker component's own confidence label. It prices the summed effect
-    // (6 + 2 = 8) by the standard error of that sum. Independent-looking
-    // component labels ("high", "medium") do not decide it; the SE does.
+  it("rates the row by the model's steady-state confidence", () => {
+    // The same family-corrected steady-state badge Insights shows, not the
+    // weaker component's own label.
     const { metrics, tags } = build({ tagEvery: { mag: 3 } })
     const model: TagEffectsModel = {
       ...mockModel([
@@ -586,10 +591,10 @@ describe("calculateOptimalDay adjusted mode", () => {
           sameDayIndex: 0,
           nextDayEffect: 2,
           nextDayConfidence: "medium" as ConfidenceLevel,
-          nextDayIndex: 1
+          nextDayIndex: 1,
+          steadyStateConfidence: "high" as ConfidenceLevel
         })
       ]),
-      // var(sum) = 1 + 0 + 0 + 1 = 2, SE sqrt(2), ratio 8/1.41 = 5.7 -> high.
       covariance: [
         [1, 0],
         [0, 1]

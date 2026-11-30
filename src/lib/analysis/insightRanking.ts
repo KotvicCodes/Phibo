@@ -8,11 +8,8 @@ import {
 } from "./correlations"
 import type { InsightConfidenceModel } from "./insightConfidence"
 import { roundToOne } from "./shared"
-import { confidenceFromEffectSe, type ConfidenceLevel } from "./stats"
-import {
-  adjustedHeadlineEffectWithSe,
-  type TagEffectsModel
-} from "./tagEffects"
+import type { ConfidenceLevel } from "./stats"
+import { pooledSteadyStateConfidence, type TagEffectsModel } from "./tagEffects"
 
 const primaryMetrics: PrimaryInsightMetric[] = ["sleepScore", "readinessScore"]
 
@@ -77,6 +74,10 @@ export function getAdjustedTagInsights(
     return naive
   }
 
+  const pooledConfidence = pooledSteadyStateConfidence([
+    models.sleepScore,
+    models.readinessScore
+  ])
   const candidates: TagInsight[] = []
   for (const metric of primaryMetrics) {
     const model = models[metric]
@@ -102,8 +103,15 @@ export function getAdjustedTagInsights(
     }
     for (const correlation of correlations) {
       const effect = model.effects.get(correlation.tag)
-      const guardedWithSe = adjustedHeadlineEffectWithSe(model, correlation.tag)
-      const guarded = guardedWithSe?.effect ?? null
+      // The cards are picked from the sleep and readiness models together,
+      // so whether the model may speak, and its badge, use the confidence
+      // corrected across that pooled family (the detail panel reads the
+      // same pooled value).
+      const pooledLevel = pooledConfidence.get(`${metric}:${correlation.tag}`) ?? null
+      const guarded =
+        pooledLevel === "medium" || pooledLevel === "high"
+          ? (effect?.steadyStateEffect ?? null)
+          : null
       // The raw ungated sum distinguishes "the model estimated this tag
       // but cannot attest a reliable effect" from "the model was never
       // able to estimate it". Without this, a confounded tag partialled
@@ -140,29 +148,13 @@ export function getAdjustedTagInsights(
         } else {
           value = guarded
           evidence = "adjusted"
-          // The summed effect is priced on its own z-score, outside the
-          // Benjamini-Hochberg family that corrects the individual
-          // coefficients. It is one pre-specified quantity per card, not a
-          // winner picked out of many, the same reason Explore's primary
-          // scores sit outside its exploratory FDR family.
-          //
-          // No standard error means no badge at all: a fabricated "low"
-          // would read as a claim about precision the fit never made.
-          //
-          // The counts come from the model's own sample, never from the
-          // correlations: those are computed over the analysis sample,
-          // which by default drops untagged days, so subtracting one from
-          // the model's day count would mix two different histories.
-          const standardError = guardedWithSe?.standardError ?? null
-          adjustedConfidence =
-            standardError === null
-              ? undefined
-              : confidenceFromEffectSe(
-                  guarded,
-                  standardError,
-                  effect?.daysWithTag ?? 0,
-                  model.modeledDays - (effect?.daysWithTag ?? 0)
-                )
+          // Benjamini-Hochberg corrected across every tag's steady-state
+          // contrast in both score models, the family the ranked cards are
+          // searched from; an unadjusted z-score or a single model's family
+          // would undo part of that correction. Gated on the model's own
+          // sample, never the correlations' counts (which by default drop
+          // untagged days), so the card and the detail panel always agree.
+          adjustedConfidence = pooledLevel ?? undefined
         }
       } else if (rawSum !== null) {
         // All components are low confidence. The model still estimated
@@ -240,6 +232,13 @@ export function getDiscoveryImpact(
 ): DiscoveryImpact | null {
   if (correlation == null) return null
 
+  // The same pooled sleep and readiness family the cards use, so a
+  // discovery speaks for the model, and badges it, exactly when a card
+  // for the same tag and score would.
+  const pooledConfidence = pooledSteadyStateConfidence([
+    models.sleepScore,
+    models.readinessScore
+  ])
   let best: DiscoveryImpact | null = null
   for (const metric of primaryMetrics) {
     const observedDelta = correlation.deltas[metric] ?? null
@@ -249,11 +248,14 @@ export function getDiscoveryImpact(
     const observedSignificant =
       (observedLevel === "medium" || observedLevel === "high") &&
       observedDelta !== null
-    const model = models[metric]
-    const guarded = adjustedHeadlineEffectWithSe(model, correlation.tag)
-    // From the model's own sample, not the correlation's: the two count
-    // different histories, since the analysis sample drops untagged days.
-    const modeledTagDays = model?.effects.get(correlation.tag)?.daysWithTag ?? 0
+    const pooledLevel =
+      pooledConfidence.get(`${metric}:${correlation.tag}`) ?? null
+    const steadyState =
+      models[metric]?.effects.get(correlation.tag)?.steadyStateEffect ?? null
+    const guarded =
+      (pooledLevel === "medium" || pooledLevel === "high") && steadyState !== null
+        ? { effect: steadyState }
+        : null
 
     let candidate: DiscoveryImpact | null = null
     if (
@@ -263,15 +265,8 @@ export function getDiscoveryImpact(
       candidate = {
         metric,
         delta: roundToOne(guarded.effect),
-        confidence:
-          guarded.standardError === null || model === null
-            ? null
-            : confidenceFromEffectSe(
-                guarded.effect,
-                guarded.standardError,
-                modeledTagDays,
-                model.modeledDays - modeledTagDays
-              ),
+        // The same pooled steady-state badge the cards show.
+        confidence: pooledLevel,
         evidence: "adjusted"
       }
     } else if (observedDelta !== null) {

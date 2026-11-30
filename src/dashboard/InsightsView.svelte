@@ -16,11 +16,9 @@
   } from "../lib/analysis/insightConfidence"
   import type { ConfidenceLevel } from "../lib/analysis/stats"
   import {
-    adjustedHeadlineEffectWithSe,
     calculateTagEffectsMemoized,
     peekTagEffects,
-    summedEffectConfidence,
-    type TagEffect,
+    pooledSteadyStateConfidence,
     type TagEffectsModel
   } from "../lib/analysis/tagEffects"
   import type { DailyMetricRow, TagEntryRow } from "../lib/db/types"
@@ -142,7 +140,8 @@
           ? undefined
           : (insightConfidenceMap.get(insightKey(selectedInsight)) ?? null),
         selectedInsight.metric === "sleepScore" ? sleepEffects : readinessEffects,
-        effectsReady
+        effectsReady,
+        pooledSteadyStateConfidence([sleepEffects, readinessEffects])
       )
     : []
 
@@ -244,7 +243,8 @@
   function adjustedEffectStats(
     item: TagInsight,
     model: TagEffectsModel | null,
-    ready: boolean
+    ready: boolean,
+    pooledConfidence: Map<string, ConfidenceLevel>
   ): InsightStat[] {
     if (!ready) {
       return [
@@ -267,6 +267,21 @@
       ]
     }
     const effect = model.effects.get(item.tag)
+    // A coefficient the data cannot separate from another column is an
+    // arbitrary split, so it is not shown as an effect at all.
+    const inseparable =
+      effect !== undefined &&
+      (!effect.sameDayIdentifiable || !effect.nextDayIdentifiable)
+    if (inseparable) {
+      return [
+        {
+          helper: `can't be separated from ${formatConfounders(effect.confoundedWith)}: your history does not have enough independent examples to tell their effects apart`,
+          label: "Adjusted",
+          unit: "",
+          value: "n/a"
+        }
+      ]
+    }
     const stats: InsightStat[] = [
       {
         helper:
@@ -296,18 +311,12 @@
         value: "n/a"
       })
     }
-    // When both components clear the trust bar the card ranks on their sum,
-    // and the sum has its own precision: the two coefficients come from
-    // overlapping design columns, so it is neither the weaker component's
-    // confidence nor what adding their errors separately would suggest.
-    const headline = adjustedHeadlineEffectWithSe(model, item.tag)
-    if (headline !== null && usesBothComponents(effect)) {
-      const level = summedEffectConfidence(
-        model,
-        item.tag,
-        item.daysWithTag,
-        model.modeledDays - item.daysWithTag
-      )
+    // The card ranks on the steady-state contrast (the full sum of the
+    // columns the tag earned, so also a lag-only one), which has its own
+    // precision and the same badge the card shows: corrected across both
+    // score models, the family the cards are picked from.
+    if (effect?.steadyStateEffect != null) {
+      const level = pooledConfidence.get(`${model.metric}:${item.tag}`) ?? null
       stats.push({
         helper:
           level === null
@@ -315,22 +324,21 @@
             : `same-day plus carry-over, the effect the card ranks on (${confidenceBadgeLabel(level).toLowerCase()} confidence)`,
         label: "Steady state",
         unit: "pts",
-        value: formatDelta(headline.effect)
+        value: formatDelta(effect.steadyStateEffect)
       })
     }
     return stats
   }
 
-  function usesBothComponents(effect: TagEffect | undefined) {
-    const trusted = (level: ConfidenceLevel | null) =>
-      level === "medium" || level === "high"
-
-    return (
-      effect?.sameDayEffect != null &&
-      trusted(effect.sameDayConfidence) &&
-      effect.nextDayEffect != null &&
-      trusted(effect.nextDayConfidence)
+  function formatConfounders(labels: string[]) {
+    const names = labels.map((label) =>
+      label.startsWith("a combination") || label.startsWith("the ") || /days$/.test(label)
+        ? label
+        : formatTagLabel(label)
     )
+    return names.length <= 1
+      ? (names[0] ?? "another tag")
+      : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
   }
 
   function createInsightStats(
@@ -338,7 +346,8 @@
     metrics: DailyMetricRow[],
     confidence: InsightPairConfidence | null | undefined,
     effectsModel: TagEffectsModel | null,
-    effectsModelReady: boolean
+    effectsModelReady: boolean,
+    pooledConfidence: Map<string, ConfidenceLevel>
   ): InsightStat[] {
     const correlation = correlations.find((correlation) => correlation.tag === item.tag)
     const daysWithoutTag =
@@ -410,7 +419,12 @@
         // land, so the observed row reads from the raw correlation instead.
         value: formatMetricDelta(correlation?.deltas[item.metric] ?? null)
       },
-      ...adjustedEffectStats(item, effectsModel, effectsModelReady),
+      ...adjustedEffectStats(
+        item,
+        effectsModel,
+        effectsModelReady,
+        pooledConfidence
+      ),
       ...metricStats
     ]
   }
@@ -760,8 +774,9 @@
           <strong>Next day</strong> is the same model's estimate of the tag's
           carry-over onto the following day. The rewarding and concerning
           cards rank tags by the model's total effect, today plus the
-          next-day carry-over, counting only the parts the model is at
-          least medium-confident about. The observed effect stays the
+          next-day carry-over, always counting both parts; the model only
+          speaks when that combined effect is at least medium-confident.
+          The observed effect stays the
           anchor: when the model cannot speak confidently, or points in the
           opposite direction from a significant observed effect, the card
           shows the observed effect instead and says so. A tag always
@@ -793,7 +808,16 @@
           A tag logged on back-to-back nights makes its same-day and next-day
           effects hard to separate; the model then splits the effect between
           them, so both can look smaller than the observed difference. That
-          is caution, not a bug.
+          is caution, not a bug. A tag that always comes with another tag, or
+          only ever falls on one weekday, cannot be separated at all, so it
+          gets no adjusted effect and the panel says what it is tied to.
+        </p>
+        <p>
+          The <strong>model badge</strong> rates the steady-state effect,
+          same-day plus next-day together, corrected for every tag the model
+          checked. Its errors allow for good and bad spells lasting several
+          days, so a habit that runs in streaks is not mistaken for a strong
+          effect.
         </p>
       </details>
     </div>
