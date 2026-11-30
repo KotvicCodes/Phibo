@@ -32,7 +32,8 @@
     clearOptimalOverrides,
     renameOptimalOverrideTags
   } from "./optimalOverrides"
-  import { exploreTagsSettingKey } from "./storedSettings"
+  import { renameTagInList } from "../lib/tags/identity"
+  import { exploreTagsSettingKey, renameSavedTagList } from "./storedSettings"
   import { sortTagsForDisplay, type TagSortMode } from "./tagLabels"
   import {
     getEffectiveTagEntries,
@@ -552,12 +553,14 @@
   }
 
   // Settings that store tag labels must follow a rename: the Optimal
-  // include/exclude overrides and the Tags view filter selections.
+  // include/exclude overrides, Explore's saved selection, and the Tags view
+  // filter selections.
   function handleTagRenamed(fromLabel: string, toLabel: string) {
     renameOptimalOverrideTags(fromLabel, toLabel)
-    tagsFilterTags = tagsFilterTags.filter(
-      (tag) => tag.toLocaleLowerCase() !== fromLabel.toLocaleLowerCase()
+    renameSavedTagList(exploreTagsSettingKey, (labels) =>
+      renameTagInList(labels, fromLabel, toLabel)
     )
+    tagsFilterTags = renameTagInList(tagsFilterTags, fromLabel, toLabel)
     // Session crossed-out chips carry entry snapshots too, so they follow
     // the rename like the database tombstones do.
     sessionDeletedTagRows = sessionDeletedTagRows.map((row) =>

@@ -27,6 +27,7 @@
   } from "./optimalOverrides"
   import { scoreRangeTone } from "./scoreTones"
   import { formatTagLabel } from "./tagLabels"
+  import { alignTagLabels, buildCanonicalTagLabels } from "../lib/tags/identity"
 
   const optimalTargetSettingKey = "phibo.optimalTarget"
 
@@ -56,6 +57,22 @@
   let optimalIncludedTags = savedOverrides.includedTags
 
   $: hasLocalData = dailyMetrics.length > 0
+  // Saved overrides may use another case spelling of a tag than the one
+  // the analysis now shows; move them onto it so they keep applying.
+  $: canonicalTagLabels = buildCanonicalTagLabels(analysisEntries)
+  $: {
+    const excluded = alignTagLabels(optimalExcludedTags, canonicalTagLabels)
+    const included = alignTagLabels(optimalIncludedTags, canonicalTagLabels)
+
+    if (
+      excluded.join("\n") !== optimalExcludedTags.join("\n") ||
+      included.join("\n") !== optimalIncludedTags.join("\n")
+    ) {
+      optimalExcludedTags = excluded
+      optimalIncludedTags = included
+      saveOptimalOverrides(excluded, included)
+    }
+  }
   // Ridge models per category, fit deferred so the view paints first.
   // Shared with Insights and Explore through the tagEffects memo, so most
   // visits apply cached fits synchronously. Null means still computing.
