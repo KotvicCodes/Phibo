@@ -93,6 +93,10 @@ export type ExploreMetricCategory = "Activity" | "Health" | "Readiness" | "Sleep
 
 export interface ExploreMetricDefinition {
   category: ExploreMetricCategory
+  // Decimals for the tagged vs other delta. Metrics whose day-to-day
+  // spread is below one unit (Avg MET, breathing rate, workouts per day)
+  // need two, or a real gap reads as +0.0 beside its badge.
+  deltaDecimals?: 1 | 2
   // Long durations are stored in minutes but read better as hours (7h 24m).
   // Short durations like sleep latency stay in plain minutes.
   displayAsHours?: boolean
@@ -246,6 +250,7 @@ export const exploreMetricDefinitions: ExploreMetricDefinition[] = [
   },
   {
     category: "Activity",
+    deltaDecimals: 2,
     domainMin: 0,
     higherIsBetter: true,
     key: "averageMetMinutes",
@@ -346,6 +351,7 @@ export const exploreMetricDefinitions: ExploreMetricDefinition[] = [
   },
   {
     category: "Readiness",
+    deltaDecimals: 2,
     domainMin: 0,
     higherIsBetter: true,
     key: "averageBreath",
@@ -591,6 +597,7 @@ export const exploreMetricDefinitions: ExploreMetricDefinition[] = [
   },
   {
     category: "Activity",
+    deltaDecimals: 2,
     domainMin: 0,
     higherIsBetter: true,
     key: "workoutCount",
@@ -624,6 +631,7 @@ export const exploreMetricDefinitions: ExploreMetricDefinition[] = [
   },
   {
     category: "Health",
+    deltaDecimals: 2,
     domainMax: 100,
     domainMin: 0,
     higherIsBetter: true,
@@ -659,6 +667,7 @@ export const exploreMetricDefinitions: ExploreMetricDefinition[] = [
   },
   {
     category: "Health",
+    deltaDecimals: 2,
     domainMin: 0,
     higherIsBetter: true,
     key: "resilienceLevelScore",
@@ -979,11 +988,21 @@ export function calculateExploreMetricImpacts(
       taggedDays.map((day) => day[definition.key])
     )
     const otherAverage = average(otherDays.map((day) => day[definition.key]))
-    const delta =
+    const rawDelta =
       taggedAverage === null || otherAverage === null
         ? null
-        : roundToOne(taggedAverage - otherAverage)
-    const toneDelta = delta === null ? null : metricToneDelta(definition, delta)
+        : taggedAverage - otherAverage
+    // Rounded for display only: the effect size, which drives the bar, the
+    // tone and the group headline, uses the unrounded gap so small-scale
+    // metrics are not quantized to 0 or doubled by rounding.
+    const delta =
+      rawDelta === null
+        ? null
+        : definition.deltaDecimals === 2
+          ? roundToTwo(rawDelta)
+          : roundToOne(rawDelta)
+    const toneDelta =
+      rawDelta === null ? null : metricToneDelta(definition, rawDelta)
     const deviation = pooledStandardDeviation(
       taggedDays.map((day) => day[definition.key]),
       otherDays.map((day) => day[definition.key])
