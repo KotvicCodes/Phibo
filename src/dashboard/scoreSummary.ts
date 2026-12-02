@@ -23,9 +23,9 @@ export interface ScoreWeekSummary {
 
 // Summarizes a score over calendar windows, not row counts: the current
 // window is the 7 calendar days ending on the latest day with data, and the
-// trend compares it with the 7 calendar days before. Missing days (or days
-// left out of the analysis) shrink a window's sample instead of stretching
-// it across older weeks.
+// trend compares it with the 7 calendar days before. Missing days shrink a
+// window's sample instead of stretching it across older weeks. Callers pass
+// every imported day, not the analysis sample, so "scored" means scored.
 export function summarizeScoreWeek(
   metrics: DailyMetricRow[],
   key: SummaryScoreKey,

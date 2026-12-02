@@ -200,10 +200,14 @@
       })
     })
   }
+  // The weekly cards summarize the scores themselves, not a tag contrast,
+  // so they read every imported day: the exclude-untagged setting would
+  // otherwise count excluded days as unscored and anchor the window on the
+  // latest tagged day instead of the latest day with data.
   $: summaries = [
-    createSummary("Sleep", "sleepScore", analysisMetrics),
-    createSummary("Readiness", "readinessScore", analysisMetrics),
-    createSummary("Activity", "activityScore", analysisMetrics)
+    createSummary("Sleep", "sleepScore", dailyMetrics),
+    createSummary("Readiness", "readinessScore", dailyMetrics),
+    createSummary("Activity", "activityScore", dailyMetrics)
   ]
 
   function createSummary(
