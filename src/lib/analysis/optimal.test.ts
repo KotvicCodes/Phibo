@@ -105,6 +105,39 @@ describe("calculateOptimalDay naive behavior (characterization)", () => {
     expect(row.deltas.sleepScore).toBeCloseTo(0.5, 1)
   })
 
+  it("gives null tags no systematic offset on skewed scores (#46)", () => {
+    // Sleep is left-skewed: 88% N(82, 5), 12% N(60, 8). The tag has no
+    // effect. A winsorized tagged mean against the plain overall mean used
+    // to hand it about +0.4 points at 15 tagged nights.
+    const rng = createSeededRng(46)
+    const normal = () =>
+      Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng())
+    let total = 0
+    const runs = 2500
+    for (let run = 0; run < runs; run += 1) {
+      const metrics: DailyMetricRow[] = []
+      const tags: TagEntryRow[] = []
+      for (let index = 0; index < 315; index += 1) {
+        const date = isoDate(index)
+        const sleepScore =
+          rng() < 0.88 ? 82 + 5 * normal() : 60 + 8 * normal()
+        metrics.push({
+          date,
+          sleepScore,
+          readinessScore: null,
+          activityScore: null
+        } as DailyMetricRow)
+        if (index % 21 === 0) tags.push(tagRow(date, "null"))
+      }
+      const result = calculateOptimalDay(metrics, tags, { target: "sleep" })
+      const row = [...result.contributions, ...result.otherEligibleTags].find(
+        (item) => item.tag === "null"
+      )!
+      total += row.deltas.sleepScore as number
+    }
+    expect(Math.abs(total / runs)).toBeLessThan(0.2)
+  })
+
   it("gives every eligible tag a support score of one", () => {
     // The 10-tagged / 8-untagged gate sits at or above both knees of
     // calculateSupportScore, so the weighting is inert for eligible tags.
