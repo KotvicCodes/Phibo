@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest"
 
 import type { DailyMetricRow, TagEntryRow } from "../db/types"
 import { calculateTagCorrelations } from "./correlations"
-import { calculateInsightConfidence } from "./insightConfidence"
+import {
+  calculateInsightConfidence,
+  type InsightConfidenceModel
+} from "./insightConfidence"
 import { getAdjustedTagInsights, getDiscoveryImpact } from "./insightRanking"
 import { calculateOptimalDay } from "./optimal"
 import { createSeededRng } from "./stats"
@@ -26,6 +29,20 @@ function gaussian(rng: () => number) {
 
 function sleepDay(date: string, sleepScore: number | null): DailyMetricRow {
   return { date, sleepScore, readinessScore: null, activityScore: null } as DailyMetricRow
+}
+
+// An observed-confidence result marking the given "tag-metric" pairs as
+// significant, for the Optimal conflict guard.
+function significantObserved(keys: string[]): InsightConfidenceModel {
+  return {
+    results: new Map(
+      keys.map((key) => [
+        key,
+        { level: "high", pValue: 0.001, qValue: 0.01, taggedCount: 30, untaggedCount: 90 }
+      ])
+    ),
+    familySize: keys.length
+  }
 }
 
 describe("unidentifiable contrasts (#11)", () => {
@@ -425,7 +442,8 @@ describe("second review follow-ups", () => {
     const result = calculateOptimalDay(metrics, tags, {
       target: "sleep",
       includedTags: ["tea"],
-      adjustedModels: { sleepScore: model }
+      adjustedModels: { sleepScore: model },
+      observedConfidence: { sleepScore: significantObserved(["tea-sleepScore"]) }
     })
     const row = [...result.contributions, ...result.otherEligibleTags].find(
       (candidate) => candidate.tag === "tea"

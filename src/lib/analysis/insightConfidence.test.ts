@@ -111,6 +111,23 @@ describe("calculateInsightConfidence", () => {
     )
   })
 
+  it("tests a separate activity family without touching the Insights one", () => {
+    const { metrics: base, tags } = build({ nullTags: 3 })
+    const rng = createSeededRng(8)
+    const metrics = base.map((day) => ({
+      ...day,
+      activityScore: 70 + (rng() - 0.5) * 16
+    }))
+    const night = calculateInsightConfidence(metrics, tags)
+    const activity = calculateInsightConfidence(metrics, tags, ["activityScore"])
+    expect([...activity.results.keys()].every((key) => key.endsWith("-activityScore"))).toBe(
+      true
+    )
+    expect(activity.familySize).toBe(3)
+    // Adding activity scores leaves the sleep and readiness family alone.
+    expect(night.results).toEqual(calculateInsightConfidence(base, tags).results)
+  })
+
   it("skips pairs with an empty side", () => {
     const { metrics } = build({})
     // A tag on every single day has no untagged side.

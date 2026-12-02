@@ -1,5 +1,7 @@
 import type { DailyMetricRow, TagEntryRow } from "../db/types"
+import { opposesObserved } from "./conflict"
 import { calculateSupportScore } from "./correlations"
+import type { InsightConfidenceModel } from "./insightConfidence"
 import { average, groupTagsByName, roundToOne, winsorizedMean } from "./shared"
 import {
   confidenceFromPValue,
@@ -15,11 +17,6 @@ import {
 
 export const OPTIMAL_MIN_TAGGED_DAYS = 10
 const OPTIMAL_MIN_UNTAGGED_DAYS = 8
-// Sign-guard thresholds: the observed delta must be this large (points)
-// before it can overrule the model, and a model value must be this large
-// before its direction counts as a claim at all.
-const OBSERVED_CONFLICT_MIN_DELTA = 2
-const ADJUSTED_CONFLICT_MIN_EFFECT = 1.5
 
 export type ScoreCategory = "activityScore" | "readinessScore" | "sleepScore"
 export type OptimalTarget =
@@ -143,6 +140,12 @@ export function calculateOptimalDay(
     // shrinks thin coefficients and holds co-occurring tags constant.
     // Categories without a model keep the naive path unchanged.
     adjustedModels?: Partial<Record<ScoreCategory, TagEffectsModel | null>>
+    // Observed permutation tests per category (keyed "tag-metric"), which
+    // decide whether an observed delta is solid enough to overrule a model
+    // value that points the other way: the same rule Insights and Explore
+    // use. A category without one (its deferred pass has not landed) never
+    // declares a conflict, as in Insights.
+    observedConfidence?: Partial<Record<ScoreCategory, InsightConfidenceModel | null>>
   } = {}
 ): OptimalDayResult {
   const target = options.target ?? "total"
@@ -228,12 +231,15 @@ export function calculateOptimalDay(
         // signs, and its own confidence cannot detect that. Both sides
         // must be meaningful before a conflict is declared; a coefficient
         // partialled to near zero is the desired outcome, not a flip.
+        // The tested contrast is tagged vs untagged; this delta, tagged vs
+        // all days, always has the same sign.
+        const observedLevel = options.observedConfidence?.[key]?.results.get(
+          `${tag}-${key}`
+        )?.level
+        const observedSignificant =
+          observedLevel === "medium" || observedLevel === "high"
         const opposes = (value: number) =>
-          observed !== null &&
-          Math.abs(observed) >= OBSERVED_CONFLICT_MIN_DELTA &&
-          Math.abs(value) >= ADJUSTED_CONFLICT_MIN_EFFECT &&
-          Math.sign(observed) !== 0 &&
-          Math.sign(value) !== Math.sign(observed)
+          opposesObserved(value, observed, observedSignificant)
         if (guarded && model != null && effect != null) {
           if (opposes(effect.steadyStateEffect ?? 0)) {
             usedObservedFallback[key] = true
