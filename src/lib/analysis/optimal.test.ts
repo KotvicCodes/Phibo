@@ -325,6 +325,46 @@ describe("calculateOptimalDay adjusted mode", () => {
     expect(row.deltas.sleepScore).toBeCloseTo(0.5, 1)
   })
 
+  it("credits leaving a harmful tag out of the optimal day (#47)", () => {
+    // A -5 tag on every 3rd day is never selected. The baseline carries its
+    // -5/3, which the optimal day (where it is absent) should win back.
+    const { metrics, tags } = build({ tagEvery: { alcohol: 3 }, noiseSpread: 16 })
+    const model = mockModel([
+      mockEffect({ tag: "alcohol", sameDayEffect: -5, sameDayConfidence: "high" })
+    ])
+    const result = calculateOptimalDay(metrics, tags, {
+      target: "sleep",
+      adjustedModels: { sleepScore: model }
+    })
+    const alcohol = result.otherEligibleTags.find((item) => item.tag === "alcohol")!
+    expect(result.contributions.some((item) => item.tag === "alcohol")).toBe(false)
+    expect(result.estimateDeltas.sleepScore as number).toBeGreaterThan(1)
+    // Adding it back costs its whole effect, not just (1 - p) of it.
+    expect(alcohol.targetImpact).toBeLessThan(-4)
+  })
+
+  it("charges the full effect for excluding a near-daily habit (#47)", () => {
+    const days = 120
+    const { metrics } = build({ days, noiseSpread: 16 })
+    const tags: TagEntryRow[] = []
+    for (let i = 0; i < days - 10; i += 1) tags.push(tagRow(isoDate(i), "daily"))
+    const model = mockModel([
+      mockEffect({ tag: "daily", sameDayEffect: 6, sameDayConfidence: "high" })
+    ])
+    const options = { target: "sleep" as const, adjustedModels: { sleepScore: model } }
+    const kept = calculateOptimalDay(metrics, tags, options)
+    const dropped = calculateOptimalDay(metrics, tags, {
+      ...options,
+      excludedTags: ["daily"]
+    })
+    // Kept it adds 6 * 10/120 = 0.5 over the baseline; dropped it removes
+    // 6 * 110/120 = 5.5 (before saturation), instead of leaving the
+    // estimate at the baseline.
+    expect(
+      (kept.estimates.sleepScore as number) - (dropped.estimates.sleepScore as number)
+    ).toBeGreaterThan(4)
+  })
+
   it("sums adjusted deltas plainly instead of damping them", () => {
     // Two disjoint tags, boost 6 each, p = 1/4, no noise. The naive delta
     // for each tag is 3 (the other tag lifts the shared baseline by 1.5,
