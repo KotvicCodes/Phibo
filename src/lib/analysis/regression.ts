@@ -1,4 +1,9 @@
-const LAMBDA_CANDIDATES = [1, 4, 16, 64]
+// Both ends saturate for every sample the model accepts (60+ rows, and a
+// standardized column's Gram diagonal is n): 0.25 shrinks a coefficient by
+// under 0.5%, effectively least squares, and 1024 keeps under 10% of it at
+// n = 90, effectively zero. So a pick at either end means "no shrinkage" or
+// "no signal", not that the grid cut the search short.
+const LAMBDA_CANDIDATES = [0.25, 1, 4, 16, 64, 256, 1024]
 const FALLBACK_LAMBDA = 16
 const MIN_CV_ROWS = 60
 const DEFAULT_FOLDS = 5

@@ -737,7 +737,7 @@ describe("third review follow-ups", () => {
   })
 })
 
-describe("unpenalized controls (#58)", () => {
+describe("unpenalized controls (#58) and the lambda grid (#59)", () => {
   function weekday(date: string) {
     return new Date(`${date}T12:00:00`).getDay()
   }
@@ -773,5 +773,34 @@ describe("unpenalized controls (#58)", () => {
     }
     expect(Math.abs(total / runs)).toBeLessThan(0.3)
     expect(mediumOrHigh / runs).toBeLessThan(0.15)
+  })
+
+  it("lets cross-validation settle inside the grid on clear effects", () => {
+    // Tag A (30% of days, -6) and B (20%, +4), noise SD 7, one year. The old
+    // grid, [1, 4, 16, 64] with penalized controls, picked 64 in 98 of 100
+    // fits, so the grid edge decided, not the data.
+    let atOldTop = 0
+    let atTop = 0
+    const runs = 40
+    for (let run = 0; run < runs; run += 1) {
+      const rng = createSeededRng(run + 99)
+      const metrics: DailyMetricRow[] = []
+      const tags: TagEntryRow[] = []
+      for (let index = 0; index < 365; index += 1) {
+        const date = isoDate(index)
+        const a = rng() < 0.3
+        const b = rng() < 0.2
+        metrics.push(
+          sleepDay(date, 75 + (a ? -6 : 0) + (b ? 4 : 0) + 7 * gaussian(rng))
+        )
+        if (a) tags.push(tagRow(date, "A"))
+        if (b) tags.push(tagRow(date, "B"))
+      }
+      const model = calculateTagEffects(metrics, tags, "sleepScore")!
+      if (model.lambda >= 64) atOldTop += 1
+      if (model.lambda >= 1024) atTop += 1
+    }
+    expect(atOldTop / runs).toBeLessThan(0.5)
+    expect(atTop / runs).toBeLessThan(0.1)
   })
 })
