@@ -366,6 +366,7 @@ export function mergeDailyMetrics(input: OuraMetricInput) {
       getWeightedSessionAverage(sessions, "average_hrv", "AverageHrv") ??
       row.averageHrv
     row.sleepEfficiency =
+      getCombinedSleepEfficiency(sessions) ??
       getWeightedSessionAverage(sessions, "efficiency", "Efficiency") ??
       row.sleepEfficiency
     row.awakeMinutes =
@@ -720,6 +721,38 @@ function getSessionMin(
     .filter((value): value is number => value !== null)
 
   return values.length > 0 ? Math.min(...values) : null
+}
+
+// Efficiency is a ratio (sleep / time in bed), so several sessions combine
+// as total sleep over total time in bed. Averaging the per-session ratios
+// weighted by sleep time would overweight the efficient sessions. A single
+// session keeps Oura's own value; days where a session lacks either
+// duration fall back to the weighted average.
+function getCombinedSleepEfficiency(sessions: OuraRecord[]) {
+  if (sessions.length < 2) {
+    return null
+  }
+
+  let sleepTotal = 0
+  let bedTotal = 0
+
+  for (const session of sessions) {
+    const sleep = getNumber(
+      session,
+      "total_sleep_duration",
+      "TotalSleepDuration"
+    )
+    const bed = getNumber(session, "time_in_bed", "TimeInBed")
+
+    if (sleep === null || bed === null || bed <= 0 || sleep < 0) {
+      return null
+    }
+
+    sleepTotal += sleep
+    bedTotal += bed
+  }
+
+  return Math.round(Math.min(sleepTotal / bedTotal, 1) * 1000) / 10
 }
 
 function getWeightedSessionAverage(
