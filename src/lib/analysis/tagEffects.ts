@@ -226,7 +226,9 @@ export function calculateTagEffects(
   // would absorb part of that weekday's effect.
   const tagColumnCount = sameDayTags.length + lagTags.length
   const penalized = rows[0].map((_, index) => index < tagColumnCount)
-  const lambda = selectRidgeLambda(rows, outcomes, { penalized })
+  // Penalized on the 0/1 scale, so a tag seen on few days is shrunk more
+  // than one seen on many (see RidgePenaltyOptions.rawScale).
+  const lambda = selectRidgeLambda(rows, outcomes, { penalized, rawScale: true })
   // Serial-correlation-robust errors over calendar lags: persistent scores
   // and streaky tags otherwise pass for many independent observations.
   // Whole calendar days from the date fields: local-noon timestamps shift
@@ -238,6 +240,7 @@ export function calculateTagEffects(
     lambda,
     neweyWestLags: "auto",
     penalized,
+    rawScale: true,
     rowDays
   })
   if (fit === null) return null

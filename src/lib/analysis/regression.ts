@@ -1,8 +1,10 @@
-// Both ends saturate for every sample the model accepts (60+ rows, and a
-// standardized column's Gram diagonal is n): 0.25 shrinks a coefficient by
-// under 0.5%, effectively least squares, and 1024 keeps under 10% of it at
-// n = 90, effectively zero. So a pick at either end means "no shrinkage" or
-// "no signal", not that the grid cut the search short.
+// Both ends saturate for the tag columns the model penalizes on their raw
+// 0/1 scale, where a tag's shrinkage is about m / (m + lambda) with
+// m = n p (1 - p), roughly its tagged days for a rare tag: 0.25 shrinks a
+// tag on 5 of 60 days by about 5% and anything better supported by less,
+// and 1024 leaves under 3% of any tag's effect in a 90 day sample. So a
+// pick at either end means "no shrinkage" or "no signal", not that the grid
+// cut the search short.
 const LAMBDA_CANDIDATES = [0.25, 1, 4, 16, 64, 256, 1024]
 const FALLBACK_LAMBDA = 16
 const MIN_CV_ROWS = 60
@@ -214,23 +216,38 @@ interface RidgeSolution {
 // collinear with each other, far too small to shrink anything.
 const UNPENALIZED_JITTER = 1e-9
 
+export interface RidgePenaltyOptions {
+  // False leaves a column unshrunk (a control the model must hold fully
+  // constant); omitted, every column is penalized.
+  penalized?: boolean[]
+  // Penalize lambda * beta^2 on each column's raw scale instead of its
+  // standardized one. For a 0/1 tag column the standardized penalty shrinks
+  // by n / (n + lambda) whatever the tag's frequency, so a tag on 5 days is
+  // shrunk exactly like one on 200. On the raw scale the shrinkage is about
+  // n p (1 - p) / (n p (1 - p) + lambda): rare tags, backed by few days,
+  // are shrunk more.
+  rawScale?: boolean
+}
+
 // The cheap, per-lambda half: shift the Gram diagonal, factor, solve, and
-// map the coefficients back to the raw feature scale. `penalized[j]` false
-// leaves column j unshrunk (a control the model must hold fully constant);
-// omitted, every column is penalized. Constant columns are all zeros after
-// standardization and always take lambda, which keeps their diagonal
-// positive.
+// map the coefficients back to the raw feature scale. Constant columns are
+// all zeros after standardization and always take lambda, which keeps
+// their diagonal positive.
 function solvePrepared(
   prepared: RidgePrepared,
   lambda: number,
-  penalized?: boolean[]
+  penalty: RidgePenaltyOptions = {}
 ): RidgeSolution | null {
   const { featureCount, gram, zty, yMean, means, scales, constant } = prepared
+  const { penalized, rawScale } = penalty
   const penalizedGram = gram.map((row, index) =>
     row.map((value, col) => {
       if (index !== col) return value
-      if (constant[index] || penalized === undefined || penalized[index]) {
-        return value + lambda
+      if (constant[index]) return value + lambda
+      if (penalized === undefined || penalized[index]) {
+        // beta_raw = beta_std / scale, so lambda beta_raw^2 is
+        // (lambda / scale^2) beta_std^2.
+        return value + (rawScale ? lambda / scales[index] ** 2 : lambda)
       }
       return value * (1 + UNPENALIZED_JITTER)
     })
@@ -255,8 +272,8 @@ function solvePrepared(
 // features a coefficient reads directly in outcome units (score points).
 //
 // Standard errors use the sandwich P^-1 S P^-1 with P = Z'Z + lambda D,
-// where D is diagonal with 1 for penalized columns and 0 for unpenalized
-// ones (`penalized`, default all).
+// where D is diagonal: 1 for penalized columns (1 / scale^2 with
+// `rawScale`) and 0 for unpenalized ones (`penalized`, default all).
 // With independent errors S = sigma^2 Z'Z. The noise variance divides the
 // RSS by ridge's residual degrees of freedom, n - 1 - 2 df + df2 with
 // df = trace(H) and df2 = trace(H'H) for the smoother H (the intercept takes
@@ -279,6 +296,7 @@ export function fitRidge(
     computeStandardErrors?: boolean
     neweyWestLags?: number | "auto"
     penalized?: boolean[]
+    rawScale?: boolean
     rowDays?: number[]
   }
 ): RidgeFit | null {
@@ -293,7 +311,10 @@ export function fitRidge(
 
   const prepared = prepareRidge(rows, outcomes)
   if (prepared === null) return null
-  const solved = solvePrepared(prepared, lambda, options.penalized)
+  const solved = solvePrepared(prepared, lambda, {
+    penalized: options.penalized,
+    rawScale: options.rawScale
+  })
   if (solved === null) return null
   const { n, featureCount, columns, centeredY, scales, constant, gram } =
     prepared
@@ -567,7 +588,12 @@ function varianceInflationFactors(gram: number[][], constant: boolean[]) {
 export function selectRidgeLambda(
   rows: number[][],
   outcomes: number[],
-  options?: { candidates?: number[]; folds?: number; penalized?: boolean[] }
+  options?: {
+    candidates?: number[]
+    folds?: number
+    penalized?: boolean[]
+    rawScale?: boolean
+  }
 ): number {
   const candidates = options?.candidates ?? LAMBDA_CANDIDATES
   const folds = options?.folds ?? DEFAULT_FOLDS
@@ -589,11 +615,10 @@ export function selectRidgeLambda(
     const prepared = prepareRidge(trainRows, trainOutcomes)
     if (prepared === null) continue
     for (let index = 0; index < candidates.length; index += 1) {
-      const solution = solvePrepared(
-        prepared,
-        candidates[index],
-        options?.penalized
-      )
+      const solution = solvePrepared(prepared, candidates[index], {
+        penalized: options?.penalized,
+        rawScale: options?.rawScale
+      })
       if (solution === null) continue
       let squared = 0
       for (let i = 0; i < testRows.length; i += 1) {
