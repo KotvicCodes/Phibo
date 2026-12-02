@@ -438,7 +438,7 @@
         guarded.standardError === null || support === null
           ? null
           : confidenceFromEffectSe(
-              guarded.effect,
+              guarded.testEffect,
               guarded.standardError,
               support.taggedCount,
               support.untaggedCount

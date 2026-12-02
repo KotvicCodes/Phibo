@@ -804,3 +804,37 @@ describe("unpenalized controls (#58) and the lambda grid (#59)", () => {
     expect(atTop / runs).toBeLessThan(0.1)
   })
 })
+
+describe("inference on an unshrunk fit (#43)", () => {
+  it("does not badge a co-occurring null tag for another tag's effect", () => {
+    // Tag A on 30% of days with -6; tag B has no effect but is logged on
+    // 80% of A days and 10% of the others. Testing the shrunk ridge
+    // coefficient gave B a medium+ same-day badge in about a quarter of
+    // fits, because ridge spreads A's effect onto it.
+    let mediumOrHigh = 0
+    let displayedA = 0
+    let testedA = 0
+    const runs = 100
+    for (let run = 0; run < runs; run += 1) {
+      const rng = createSeededRng(run + 1)
+      const metrics: DailyMetricRow[] = []
+      const tags: TagEntryRow[] = []
+      for (let index = 0; index < 400; index += 1) {
+        const date = isoDate(index)
+        const a = rng() < 0.3
+        const b = rng() < (a ? 0.8 : 0.1)
+        metrics.push(sleepDay(date, 75 + (a ? -6 : 0) + 7 * gaussian(rng)))
+        if (a) tags.push(tagRow(date, "A"))
+        if (b) tags.push(tagRow(date, "B"))
+      }
+      const effects = calculateTagEffects(metrics, tags, "sleepScore")!.effects
+      const level = effects.get("B")!.sameDayConfidence
+      if (level === "medium" || level === "high") mediumOrHigh += 1
+      displayedA += effects.get("A")!.sameDayEffect as number
+      testedA += effects.get("A")!.sameDayTestEffect as number
+    }
+    expect(mediumOrHigh / runs).toBeLessThan(0.15)
+    // The displayed value stays the shrunk one; the tested one is not.
+    expect(Math.abs(displayedA / runs)).toBeLessThan(Math.abs(testedA / runs))
+  })
+})

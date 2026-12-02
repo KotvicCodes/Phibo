@@ -619,6 +619,7 @@ describe("standard errors for summed effects", () => {
 
     expect(combinedGuardedSameDayEffectWithSe(without, ["alpha"])).toEqual({
       effect: combinedGuardedSameDayEffect(model, ["alpha"]),
+      testEffect: model.effects.get("alpha")!.sameDayTestEffect,
       standardError: null
     })
   })
@@ -647,7 +648,7 @@ describe("coefficient confidence multiplicity", () => {
     // Insights cards and the Optimal sums as a real finding.
     const uncorrected = effects.map((effect) =>
       confidenceFromEffectSe(
-        effect.sameDayEffect ?? 0,
+        effect.sameDayTestEffect ?? 0,
         effect.sameDayStandardError ?? 0,
         effect.daysWithTag,
         model.modeledDays - effect.daysWithTag
