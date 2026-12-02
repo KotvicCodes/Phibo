@@ -305,8 +305,10 @@ export function blockPermutationTestDelta(
 }
 
 // Winsorized mean of the unmarked values in `sortedValues` (ascending),
-// given their count and sum: the k lowest and k highest are clamped to the
-// next value inward, matching winsorizedMeanOfFinite.
+// given their count and sum, with the interpolated thresholds of
+// winsorizedMeanOfFinite: the k + 1 lowest values (positions 0..k) all
+// become the low threshold, which lies between positions k and k + 1, and
+// the highest mirror that.
 function walkWinsorizedMean(
   sortedValues: number[],
   marked: Uint8Array,
@@ -314,36 +316,45 @@ function walkWinsorizedMean(
   sum: number,
   fraction: number
 ) {
-  const k = Math.floor(fraction * count)
-  if (k === 0) return sum / count
+  const t = fraction * count
+  if (count < 2 || t <= 0) return sum / count
+  const k = Math.floor(t)
+  const r = t - k
 
-  let lowSum = 0
-  let low = 0
-  let seen = 0
-  for (let index = 0; index < sortedValues.length; index += 1) {
-    if (marked[index]) continue
-    if (seen === k) {
-      low = sortedValues[index]
-      break
+  // Sum of positions 0..k and the values at positions k and k + 1.
+  const walk = (from: number, step: number) => {
+    let tailSum = 0
+    let at = 0
+    let next = 0
+    let seen = 0
+    for (
+      let index = from;
+      index >= 0 && index < sortedValues.length;
+      index += step
+    ) {
+      if (marked[index]) continue
+      if (seen <= k) {
+        tailSum += sortedValues[index]
+        at = sortedValues[index]
+      } else {
+        next = sortedValues[index]
+        break
+      }
+      seen += 1
     }
-    lowSum += sortedValues[index]
-    seen += 1
+    return { tailSum, threshold: at + r * (next - at) }
   }
+  const lowTail = walk(0, 1)
+  const highTail = walk(sortedValues.length - 1, -1)
 
-  let highSum = 0
-  let high = 0
-  seen = 0
-  for (let index = sortedValues.length - 1; index >= 0; index -= 1) {
-    if (marked[index]) continue
-    if (seen === k) {
-      high = sortedValues[index]
-      break
-    }
-    highSum += sortedValues[index]
-    seen += 1
-  }
-
-  return (sum - lowSum + k * low - highSum + k * high) / count
+  return (
+    (sum -
+      lowTail.tailSum +
+      (k + 1) * lowTail.threshold -
+      highTail.tailSum +
+      (k + 1) * highTail.threshold) /
+    count
+  )
 }
 
 // Block length for blockPermutationTestDelta. The variance of a mean
