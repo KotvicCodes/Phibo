@@ -64,8 +64,8 @@ export function confidenceBadgeLabel(level: ConfidenceLevel) {
   return level === "high" ? "High" : level === "medium" ? "Medium" : "Low"
 }
 
-export function formatDelta(value: number) {
-  return `${value > 0 ? "+" : ""}${value.toFixed(1)}`
+export function formatDelta(value: number, decimals = 1) {
+  return `${value > 0 ? "+" : ""}${value.toFixed(decimals)}`
 }
 
 export function formatNullableDelta(value: number | null, suffix = "") {
