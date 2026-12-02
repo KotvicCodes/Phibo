@@ -119,7 +119,14 @@
   // synchronous reactive, so it runs deferred like the model fits.
   let insightConfidenceModel: InsightConfidenceModel | null = null
   let insightConfidenceToken = 0
-  $: scheduleInsightConfidence(analysisMetrics, analysisEntries)
+  // Fewer analysis days than imported days means the exclude-untagged
+  // setting dropped some, so the permutation calendar skips missing days
+  // instead of treating them as unscored gaps.
+  $: scheduleInsightConfidence(
+    analysisMetrics,
+    analysisEntries,
+    analysisMetrics.length < dailyMetrics.length
+  )
   $: insightConfidenceMap = insightConfidenceModel?.results ?? null
   $: insightFamilySize = insightConfidenceModel?.familySize ?? 0
   // Adjusted effects run on the full history (trimmed to the tagging span
@@ -147,11 +154,12 @@
 
   function scheduleInsightConfidence(
     metrics: DailyMetricRow[],
-    entries: TagEntryRow[]
+    entries: TagEntryRow[],
+    compactCalendar: boolean
   ) {
     insightConfidenceToken += 1
     const token = insightConfidenceToken
-    const cached = peekInsightConfidence(metrics, entries)
+    const cached = peekInsightConfidence(metrics, entries, compactCalendar)
     if (cached !== undefined) {
       insightConfidenceModel = cached
       return
@@ -161,7 +169,8 @@
       if (token !== insightConfidenceToken) return
       insightConfidenceModel = calculateInsightConfidenceMemoized(
         metrics,
-        entries
+        entries,
+        compactCalendar
       )
     })
   }

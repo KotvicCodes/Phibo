@@ -49,7 +49,12 @@ export function calculateExploreConfidence(
   selectedTags: string[],
   // `taggedDates`: days that carry every selected tag, including days with
   // no metric row, so the calendar keeps the selection's streaks intact.
-  options?: { resamples?: number; taggedDates?: Iterable<string> }
+  // `compactCalendar`: see calculateInsightConfidence.
+  options?: {
+    compactCalendar?: boolean
+    resamples?: number
+    taggedDates?: Iterable<string>
+  }
 ): Map<ExploreMetricKey, ExploreMetricConfidence> {
   const result = new Map<ExploreMetricKey, ExploreMetricConfidence>()
   if (selectedTags.length === 0) return result
@@ -89,7 +94,8 @@ export function calculateExploreConfidence(
         value: day.metric[definition.key] as number | null,
         tagged: day.matches
       })),
-      taggedDates
+      taggedDates,
+      { compact: options?.compactCalendar }
     )
     const test =
       tagged.length > 0 && other.length > 0
@@ -139,6 +145,7 @@ let memo: {
   metrics: DailyMetricRow[]
   entries: TagEntryRow[]
   signature: string
+  compactCalendar: boolean
   result: Map<ExploreMetricKey, ExploreMetricConfidence>
 } | null = null
 
@@ -163,17 +170,25 @@ export function calculateExploreConfidenceMemoized(
   metrics: DailyMetricRow[],
   entries: TagEntryRow[],
   days: ExploreDay[],
-  selectedTags: string[]
+  selectedTags: string[],
+  compactCalendar = false
 ): Map<ExploreMetricKey, ExploreMetricConfidence> {
-  const cached = peekExploreConfidence(metrics, entries, selectedTags)
+  const cached = peekExploreConfidence(
+    metrics,
+    entries,
+    selectedTags,
+    compactCalendar
+  )
   if (cached !== undefined) return cached
   const result = calculateExploreConfidence(days, selectedTags, {
+    compactCalendar,
     taggedDates: datesWithAllTags(entries, selectedTags)
   })
   memo = {
     metrics,
     entries,
     signature: selectionSignature(selectedTags),
+    compactCalendar,
     result
   }
   return result
@@ -182,13 +197,15 @@ export function calculateExploreConfidenceMemoized(
 export function peekExploreConfidence(
   metrics: DailyMetricRow[],
   entries: TagEntryRow[],
-  selectedTags: string[]
+  selectedTags: string[],
+  compactCalendar = false
 ): Map<ExploreMetricKey, ExploreMetricConfidence> | undefined {
   if (
     memo &&
     memo.metrics === metrics &&
     memo.entries === entries &&
-    memo.signature === selectionSignature(selectedTags)
+    memo.signature === selectionSignature(selectedTags) &&
+    memo.compactCalendar === compactCalendar
   ) {
     return memo.result
   }
