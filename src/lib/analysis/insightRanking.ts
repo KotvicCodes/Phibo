@@ -90,9 +90,19 @@ export function getAdjustedTagInsights(
       // could outrank a larger adjusted one purely through the multiplier.
       // Support still decides which naive insights qualify at all, inside
       // getRankedTagInsights; only the ordering weight is rewritten here.
+      // Like the observed fallbacks of a metric that has a model, a naive
+      // card needs a significant observed contrast: otherwise one score
+      // would show unverified gaps while the other demands evidence. Until
+      // the deferred observed pass lands (null), neither metric shows them.
       candidates.push(
         ...[...naive.rewarding, ...naive.concerning]
-          .filter((insight) => insight.metric === metric)
+          .filter((insight) => {
+            if (insight.metric !== metric) return false
+            const level = observedConfidence?.results.get(
+              `${insight.tag}-${metric}`
+            )?.level
+            return level === "medium" || level === "high"
+          })
           .map((insight) => ({
             ...insight,
             supportScore: 1,
