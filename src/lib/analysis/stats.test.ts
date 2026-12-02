@@ -7,6 +7,7 @@ import {
   createSeededRng,
   hashSeed,
   blockPermutationTestDelta,
+  blockPermutationTestSteps,
   buildCalendarSeries,
   estimateBlockLength,
   normalPValueFromZ
@@ -588,5 +589,27 @@ describe("confidence mapping", () => {
     // (nonsensical) standard error stays low.
     expect(confidenceFromEffectSe(0, 0, 10, 20)).toBe("low")
     expect(confidenceFromEffectSe(5, -1, 10, 20)).toBe("low")
+  })
+})
+
+describe("blockPermutationTestSteps", () => {
+  it("pauses during long tests and returns the one-shot result", () => {
+    const rng = createSeededRng(21)
+    const values = Array.from({ length: 400 }, () => 70 + rng() * 10)
+    const tagged = values.map((_, index) => index % 3 === 0)
+    // A real gap, so early stopping does not end the test after a few draws.
+    tagged.forEach((isTagged, index) => {
+      if (isTagged) values[index] += 4
+    })
+    const options = { resamples: 1000, seed: 5 }
+    const steps = blockPermutationTestSteps(values, tagged, options)
+    let pauses = 0
+    let step = steps.next()
+    while (!step.done) {
+      pauses += 1
+      step = steps.next()
+    }
+    expect(pauses).toBeGreaterThanOrEqual(4)
+    expect(step.value).toEqual(blockPermutationTestDelta(values, tagged, options))
   })
 })

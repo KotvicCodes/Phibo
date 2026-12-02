@@ -4,7 +4,7 @@ import type { DailyMetricRow, TagEntryRow } from "../db/types"
 
 import {
   calculateInsightConfidence,
-  calculateInsightConfidenceMemoized,
+  createInsightConfidenceJob,
   peekInsightConfidence
 } from "./insightConfidence"
 import { createSeededRng } from "./stats"
@@ -120,11 +120,28 @@ describe("calculateInsightConfidence", () => {
     expect(model.results.size).toBe(0)
   })
 
-  it("memoizes on input identities", () => {
+  it("memoizes a finished job on input identities", () => {
     const { metrics, tags } = build({ nullTags: 3 })
-    const first = calculateInsightConfidenceMemoized(metrics, tags)
-    expect(calculateInsightConfidenceMemoized(metrics, tags)).toBe(first)
+    const job = createInsightConfidenceJob(metrics, tags)
+    let first = job.run(0)
+    expect(peekInsightConfidence(metrics, tags)).toBeUndefined()
+    while (first === null) first = job.run(0)
     expect(peekInsightConfidence(metrics, tags)).toBe(first)
     expect(peekInsightConfidence([...metrics], tags)).toBeUndefined()
+  })
+
+  it("runs one test per zero-budget slice and matches the one-shot result", () => {
+    const { metrics, tags } = build({ nullTags: 3 })
+    const job = createInsightConfidenceJob(metrics, tags)
+    let slices = 1
+    let sliced = job.run(0)
+    while (sliced === null) {
+      slices += 1
+      sliced = job.run(0)
+    }
+    const whole = calculateInsightConfidence(metrics, tags)
+    // One slice per tested pair, plus the first, which only lists the pairs.
+    expect(slices).toBe(whole.familySize + 1)
+    expect(sliced).toEqual(whole)
   })
 })

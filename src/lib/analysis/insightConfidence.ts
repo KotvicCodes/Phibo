@@ -6,7 +6,7 @@ import {
   benjaminiHochberg,
   confidenceFromPValue,
   hashSeed,
-  blockPermutationTestDelta,
+  blockPermutationTestSteps,
   buildCalendarSeries,
   type ConfidenceLevel
 } from "./stats"
@@ -45,6 +45,23 @@ export function calculateInsightConfidence(
   metrics: DailyMetricRow[],
   entries: TagEntryRow[]
 ): InsightConfidenceModel {
+  const steps = insightConfidenceSteps(metrics, entries)
+  let step = steps.next()
+  while (!step.done) step = steps.next()
+  return step.value
+}
+
+// The same pass in small steps (a slice of one permutation test each, see
+// blockPermutationTestSteps), so a caller can spread it
+// over several idle callbacks instead of freezing the page for seconds on a
+// long history where most tags have real effects (early stopping never
+// triggers then). Every pair keeps its seed and the shared resample budget,
+// and the q-values are only computed once all p-values exist, so the result
+// is identical to the one-shot call.
+export function* insightConfidenceSteps(
+  metrics: DailyMetricRow[],
+  entries: TagEntryRow[]
+): Generator<void, InsightConfidenceModel, void> {
   const pairs: Array<{
     key: string
     tag: string
@@ -86,7 +103,9 @@ export function calculateInsightConfidence(
   // Each calendar is built when its test runs, so only one is held at a
   // time. Tag days without a metric row still mark it, so a streak is not
   // broken where no metrics were synced.
-  const pValues = pairs.map((pair) => {
+  const pValues: Array<number | null> = []
+  for (const pair of pairs) {
+    yield
     const series = buildCalendarSeries(
       metrics.map((day) => ({
         date: day.date,
@@ -95,12 +114,16 @@ export function calculateInsightConfidence(
       })),
       pair.dates
     )
-    const test = blockPermutationTestDelta(series.values, series.tagged, {
-      resamples,
-      seed: hashSeed(pair.tag, pair.metric, metrics.length)
-    })
-    return test?.pValue ?? null
-  })
+    const test = yield* blockPermutationTestSteps(
+      series.values,
+      series.tagged,
+      {
+        resamples,
+        seed: hashSeed(pair.tag, pair.metric, metrics.length)
+      }
+    )
+    pValues.push(test?.pValue ?? null)
+  }
   const qValues = benjaminiHochberg(pValues)
 
   const results = new Map<string, InsightPairConfidence>()
@@ -128,15 +151,35 @@ let memo: {
   result: InsightConfidenceModel
 } | null = null
 
-export function calculateInsightConfidenceMemoized(
+// Runs the pass in slices of about `budgetMs`: each call does at least one
+// test and stops before a further test would likely overrun the budget
+// (judged by the slowest test so far). Returns the model once the last
+// test ran, null while work remains. The finished model is memoized for
+// peekInsightConfidence.
+export function createInsightConfidenceJob(
   metrics: DailyMetricRow[],
   entries: TagEntryRow[]
-): InsightConfidenceModel {
-  const cached = peekInsightConfidence(metrics, entries)
-  if (cached !== undefined) return cached
-  const result = calculateInsightConfidence(metrics, entries)
-  memo = { metrics, entries, result }
-  return result
+) {
+  const steps = insightConfidenceSteps(metrics, entries)
+  let slowest = 0
+  return {
+    run(budgetMs: number): InsightConfidenceModel | null {
+      const start = performance.now()
+      let elapsed = 0
+      do {
+        const before = performance.now()
+        const step = steps.next()
+        if (step.done) {
+          memo = { metrics, entries, result: step.value }
+          return step.value
+        }
+        const after = performance.now()
+        slowest = Math.max(slowest, after - before)
+        elapsed = after - start
+      } while (elapsed + slowest <= budgetMs)
+      return null
+    }
+  }
 }
 
 export function peekInsightConfidence(
