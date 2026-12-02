@@ -25,10 +25,14 @@ export interface TagEffect {
   // of them can look their covariances up on the model. Null when the tag
   // did not earn that column.
   sameDayIndex: number | null
+  // The near-unpenalized estimate every test of this column uses (see
+  // INFERENCE_LAMBDA). Omitted (in mocks) means the displayed value.
+  sameDayTestEffect?: number | null
   nextDayEffect: number | null
   nextDayConfidence: ConfidenceLevel | null
   nextDayStandardError: number | null
   nextDayIndex: number | null
+  nextDayTestEffect?: number | null
   // False when the design cannot separate the column from others (a tag
   // always logged with another tag, or only on one weekday): the
   // coefficient is then an arbitrary split chosen by the penalty, so it
@@ -44,6 +48,9 @@ export interface TagEffect {
   // steady-state contrast in this model and gated on the model's own day
   // counts. Null when the tag has no identifiable columns.
   steadyStateEffect: number | null
+  // The inference fit's same-day plus next-day sum, the value tested
+  // against steadyStateStandardError. Omitted means steadyStateEffect.
+  steadyStateTestEffect?: number | null
   steadyStateStandardError: number | null
   steadyStateConfidence: ConfidenceLevel | null
   // Unadjusted p-value of the steady-state contrast and the day counts its
@@ -59,8 +66,9 @@ export interface TagEffectsModel {
   modeledDays: number
   untaggedDays: number
   lambda: number
-  // Coefficient covariance on the score-point scale, indexed by the column
-  // numbers on TagEffect. Null when the fit did not produce one.
+  // Coefficient covariance of the inference fit on the score-point scale,
+  // indexed by the column numbers on TagEffect: it prices the test effects,
+  // not the shrunk displayed ones. Null when the fit did not produce one.
   covariance: number[][] | null
 }
 
@@ -74,6 +82,15 @@ const CONFOUNDER_CORRELATION = 0.9
 // has anything to contrast against.
 const MIN_COMPARISON_DAYS = 8
 const MIN_TAG_DAYS = 5
+// Penalty of the fit every p-value comes from. The displayed effects use
+// the cross-validated lambda, but a ridge coefficient is biased: it spreads
+// a real tag's effect onto correlated columns, so testing it would credit
+// a co-occurring null tag with part of that effect far more often than the
+// nominal rate. This lambda, on the raw 0/1 scale, is effectively least
+// squares (it shrinks a tag on 5 of 60 days by under 0.01%), whose
+// coefficients are unbiased under "this tag has no effect", while still
+// keeping the factorization defined for nearly collinear columns.
+const INFERENCE_LAMBDA = 1e-4
 
 // Local calendar shift; src/dashboard/format.ts has the same helper, but the
 // analysis layer must not import from the dashboard layer.
@@ -208,8 +225,10 @@ export function calculateTagEffects(
     // Annual seasonality (one sine and cosine over the year), so a tag
     // logged mostly in one season is not credited with that season's
     // baseline shift (winter sleep, summer activity). On short spans these
-    // columns are nearly collinear with the trend term; ridge splits such
-    // overlap harmlessly instead of blowing up.
+    // columns are nearly collinear with the trend term. They are not
+    // penalized, but that only makes the split between the controls
+    // arbitrary: the tag coefficients depend on the span of the controls,
+    // not on how it is divided among them.
     const yearAngle = (2 * Math.PI * dayNumber(day.date)) / 365.25
     row.push(Math.sin(yearAngle))
     row.push(Math.cos(yearAngle))
@@ -218,7 +237,15 @@ export function calculateTagEffects(
     outcomes.push(day[metric] as number)
   }
 
-  const lambda = selectRidgeLambda(rows, outcomes)
+  // Only the tag columns are shrunk. The weekday, season and trend columns
+  // are there to be held constant; shrinking them would hold them only
+  // partly constant, and a tag concentrated on weekends (or in one season)
+  // would absorb part of that weekday's effect.
+  const tagColumnCount = sameDayTags.length + lagTags.length
+  const penalized = rows[0].map((_, index) => index < tagColumnCount)
+  // Penalized on the 0/1 scale, so a tag seen on few days is shrunk more
+  // than one seen on many (see RidgePenaltyOptions.rawScale).
+  const lambda = selectRidgeLambda(rows, outcomes, { penalized, rawScale: true })
   // Serial-correlation-robust errors over calendar lags: persistent scores
   // and streaky tags otherwise pass for many independent observations.
   // Whole calendar days from the date fields: local-noon timestamps shift
@@ -228,12 +255,32 @@ export function calculateTagEffects(
   options.onFit?.({ rowDays })
   const fit = fitRidge(rows, outcomes, {
     lambda,
-    neweyWestLags: "auto",
-    rowDays
+    computeStandardErrors: false,
+    penalized,
+    rawScale: true
   })
   if (fit === null) return null
+  // Inference: standard errors, covariance, identifiability and every
+  // p-value come from the near-unpenalized fit of the same design (see
+  // INFERENCE_LAMBDA). Falls back to the displayed fit only if that one
+  // cannot be factored.
+  const inference =
+    fitRidge(rows, outcomes, {
+      lambda: INFERENCE_LAMBDA,
+      neweyWestLags: "auto",
+      penalized,
+      rawScale: true,
+      rowDays
+    }) ??
+    fitRidge(rows, outcomes, {
+      lambda,
+      neweyWestLags: "auto",
+      penalized,
+      rawScale: true,
+      rowDays
+    })
+  if (inference === null) return null
 
-  const tagColumnCount = sameDayTags.length + lagTags.length
   const columnLabels = [
     ...sameDayTags.map((column) => column.tag),
     ...lagTags.map((column) => `${column.tag} (the day before)`),
@@ -243,7 +290,7 @@ export function calculateTagEffects(
     "the long-term trend"
   ]
   const identifiable = (index: number) =>
-    (fit.varianceInflation?.[index] ?? 0) < MAX_IDENTIFIABLE_VIF
+    (inference.varianceInflation?.[index] ?? 0) < MAX_IDENTIFIABLE_VIF
   const confoundersOf = (index: number) =>
     identifiable(index) ? [] : strongCorrelates(rows, index, columnLabels)
 
@@ -288,10 +335,10 @@ export function calculateTagEffects(
   // would describe an arbitrary split, not evidence.
   const coefficientPValues: Array<number | null> = []
   for (let index = 0; index < tagColumnCount; index += 1) {
-    const standardError = fit.standardErrors[index]
+    const standardError = inference.standardErrors[index]
     coefficientPValues.push(
       standardError > 0 && identifiable(index)
-        ? normalPValueFromZ(fit.coefficients[index] / standardError)
+        ? normalPValueFromZ(inference.coefficients[index] / standardError)
         : null
     )
   }
@@ -301,7 +348,8 @@ export function calculateTagEffects(
     const effect = effectFor(column.tag)
     effect.daysWithTag = column.count
     effect.sameDayEffect = fit.coefficients[index]
-    effect.sameDayStandardError = fit.standardErrors[index]
+    effect.sameDayTestEffect = inference.coefficients[index]
+    effect.sameDayStandardError = inference.standardErrors[index]
     effect.sameDayIndex = index
     effect.sameDayIdentifiable = identifiable(index)
     effect.confoundedWith.push(...confoundersOf(index))
@@ -320,7 +368,8 @@ export function calculateTagEffects(
       ).length
     }
     effect.nextDayEffect = fit.coefficients[index]
-    effect.nextDayStandardError = fit.standardErrors[index]
+    effect.nextDayTestEffect = inference.coefficients[index]
+    effect.nextDayStandardError = inference.standardErrors[index]
     effect.nextDayIndex = index
     // The count gate uses lagCount (column.count for a lag column: days whose
     // PREVIOUS day carried the tag), not the tag-day count. That is
@@ -359,12 +408,18 @@ export function calculateTagEffects(
     const usable =
       indices.length > 0 && indices.every((index) => identifiable(index))
     const sum = indices.reduce((total, index) => total + fit.coefficients[index], 0)
-    const standardError = usable ? sumStandardError(fit.covariance, indices) : null
+    const testSum = indices.reduce(
+      (total, index) => total + inference.coefficients[index],
+      0
+    )
+    const standardError = usable
+      ? sumStandardError(inference.covariance, indices)
+      : null
     const pValue =
       standardError !== null && standardError > 0
-        ? normalPValueFromZ(sum / standardError)
+        ? normalPValueFromZ(testSum / standardError)
         : null
-    return { effect, usable, sum, standardError, pValue }
+    return { effect, usable, sum, testSum, standardError, pValue }
   })
   const steadyStateQValues = benjaminiHochberg(
     steadyStates.map((state) => state.pValue)
@@ -372,6 +427,7 @@ export function calculateTagEffects(
   steadyStates.forEach((state, index) => {
     if (!state.usable) return
     state.effect.steadyStateEffect = state.sum
+    state.effect.steadyStateTestEffect = state.testSum
     state.effect.steadyStateStandardError = state.standardError
     state.effect.steadyStatePValue = state.pValue
     // Gated on the model's own sample, the same counts every view uses:
@@ -398,7 +454,7 @@ export function calculateTagEffects(
     modeledDays,
     untaggedDays,
     lambda,
-    covariance: fit.covariance
+    covariance: inference.covariance
   }
 }
 
@@ -449,12 +505,16 @@ export function adjustedHeadlineEffect(
 export function adjustedHeadlineEffectWithSe(
   model: TagEffectsModel | null,
   tag: string
-): { effect: number; standardError: number | null } | null {
+): { effect: number; testEffect: number; standardError: number | null } | null {
   if (model === null) return null
   const effect = model.effects.get(tag)
   const headline = adjustedHeadlineEffect(effect)
   if (headline === null || effect == null) return null
-  return { effect: headline, standardError: effect.steadyStateStandardError }
+  return {
+    effect: headline,
+    testEffect: effect.steadyStateTestEffect ?? headline,
+    standardError: effect.steadyStateStandardError
+  }
 }
 
 // A tag's steady-state confidence corrected within its own model and gated
@@ -557,40 +617,52 @@ export function sharedSteadyStateAssessments(
 }
 
 // A tag's same-day and next-day coefficients combined with separate
-// weights, with the covariance-aware standard error of that combination
-// (null when the fit has no covariance for its columns). Null when the tag
-// has no identifiable steady state.
+// weights, the same combination of the test coefficients (what a badge
+// for it must test), and the covariance-aware standard error of that
+// combination (null when the fit has no covariance for its columns). Null
+// when the tag has no identifiable steady state.
 export function weightedSteadyStateEffect(
   model: TagEffectsModel,
   tag: string,
   weights: { sameDay: number; nextDay: number }
-): { effect: number; standardError: number | null } | null {
+): { effect: number; testEffect: number; standardError: number | null } | null {
   const effect = model.effects.get(tag)
   if (effect == null || effect.steadyStateEffect === null) return null
-  const terms: Array<{ index: number | null; weight: number; value: number }> = []
+  const terms: Array<{
+    index: number | null
+    weight: number
+    value: number
+    testValue: number
+  }> = []
   if (effect.sameDayEffect !== null) {
     terms.push({
       index: effect.sameDayIndex,
       weight: weights.sameDay,
-      value: effect.sameDayEffect
+      value: effect.sameDayEffect,
+      testValue: effect.sameDayTestEffect ?? effect.sameDayEffect
     })
   }
   if (effect.nextDayEffect !== null) {
     terms.push({
       index: effect.nextDayIndex,
       weight: weights.nextDay,
-      value: effect.nextDayEffect
+      value: effect.nextDayEffect,
+      testValue: effect.nextDayTestEffect ?? effect.nextDayEffect
     })
   }
   if (terms.length === 0) return null
   const value = terms.reduce((total, term) => total + term.weight * term.value, 0)
+  const testValue = terms.reduce(
+    (total, term) => total + term.weight * term.testValue,
+    0
+  )
   const covariance = model.covariance
   const indices = terms.map((term) => term.index)
   if (
     covariance === null ||
     indices.some((index) => index == null || covariance[index] === undefined)
   ) {
-    return { effect: value, standardError: null }
+    return { effect: value, testEffect: testValue, standardError: null }
   }
   let variance = 0
   terms.forEach((row, rowIndex) => {
@@ -601,7 +673,11 @@ export function weightedSteadyStateEffect(
         covariance[indices[rowIndex] as number][indices[columnIndex] as number]
     })
   })
-  return { effect: value, standardError: Math.sqrt(Math.max(0, variance)) }
+  return {
+    effect: value,
+    testEffect: testValue,
+    standardError: Math.sqrt(Math.max(0, variance))
+  }
 }
 
 // Guarded variant of the combined same-day prediction for a tag selection:
@@ -618,9 +694,10 @@ export function combinedGuardedSameDayEffect(
 export function combinedGuardedSameDayEffectWithSe(
   model: TagEffectsModel | null,
   tags: string[]
-): { effect: number; standardError: number | null } | null {
+): { effect: number; testEffect: number; standardError: number | null } | null {
   if (model === null || tags.length === 0) return null
   let sum = 0
+  let testSum = 0
   const indices: Array<number | null> = []
   for (const tag of tags) {
     const effect = model.effects.get(tag)
@@ -632,10 +709,12 @@ export function combinedGuardedSameDayEffectWithSe(
       return null
     }
     sum += effect.sameDayEffect
+    testSum += effect.sameDayTestEffect ?? effect.sameDayEffect
     indices.push(effect.sameDayIndex)
   }
   return {
     effect: sum,
+    testEffect: testSum,
     standardError: sumStandardError(model.covariance, indices)
   }
 }

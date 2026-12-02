@@ -15,7 +15,8 @@ const primaryMetrics: PrimaryInsightMetric[] = ["sleepScore", "readinessScore"]
 
 // Same bar as the naive ranking's weighted-impact cutoff, but in plain
 // score points: the ridge coefficients need no support weighting (the
-// penalty already shrinks thin tags) and no per-metric weight heuristic.
+// penalty works on the raw 0/1 scale, so it shrinks tags seen on few days
+// more) and no per-metric weight heuristic.
 const MIN_ADJUSTED_IMPACT = 1.5
 
 // Whether a model value contradicts the observed direction hard enough to
