@@ -1,12 +1,12 @@
 import type { DailyMetricRow, TagEntryRow } from "../db/types"
 
 import type { PrimaryInsightMetric } from "./correlations"
+import { fixedBPValue } from "./fixedB"
 import { fitRidge, selectRidgeLambda } from "./regression"
 import { groupTagsByName } from "./shared"
 import {
   benjaminiHochberg,
   confidenceFromPValue,
-  normalPValueFromZ,
   type ConfidenceLevel
 } from "./stats"
 
@@ -62,6 +62,20 @@ export interface TagEffectsModel {
   // Coefficient covariance on the score-point scale, indexed by the column
   // numbers on TagEffect. Null when the fit did not produce one.
   covariance: number[][] | null
+  // The fit's fixed-b share (see RidgeFit.fixedBShare). Every p-value from
+  // this model's coefficients and covariance goes through modelPValue.
+  // Omitted (in mocks) means 0, the normal test.
+  fixedBShare?: number
+}
+
+// Two-sided p-value of a ratio of this model's coefficients (or a weighted
+// sum of them) over its standard error, at the fixed-b null its Newey-West
+// errors call for.
+export function modelPValue(
+  model: Pick<TagEffectsModel, "fixedBShare">,
+  z: number
+): number | null {
+  return fixedBPValue(z, model.fixedBShare ?? 0)
 }
 
 const MIN_MODELED_DAYS = 60
@@ -291,7 +305,7 @@ export function calculateTagEffects(
     const standardError = fit.standardErrors[index]
     coefficientPValues.push(
       standardError > 0 && identifiable(index)
-        ? normalPValueFromZ(fit.coefficients[index] / standardError)
+        ? fixedBPValue(fit.coefficients[index] / standardError, fit.fixedBShare)
         : null
     )
   }
@@ -362,7 +376,7 @@ export function calculateTagEffects(
     const standardError = usable ? sumStandardError(fit.covariance, indices) : null
     const pValue =
       standardError !== null && standardError > 0
-        ? normalPValueFromZ(sum / standardError)
+        ? fixedBPValue(sum / standardError, fit.fixedBShare)
         : null
     return { effect, usable, sum, standardError, pValue }
   })
@@ -398,7 +412,8 @@ export function calculateTagEffects(
     modeledDays,
     untaggedDays,
     lambda,
-    covariance: fit.covariance
+    covariance: fit.covariance,
+    fixedBShare: fit.fixedBShare
   }
 }
 

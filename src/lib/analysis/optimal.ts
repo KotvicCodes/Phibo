@@ -3,10 +3,10 @@ import { calculateSupportScore } from "./correlations"
 import { average, groupTagsByName, roundToOne, winsorizedMean } from "./shared"
 import {
   confidenceFromPValue,
-  normalPValueFromZ,
   type ConfidenceLevel
 } from "./stats"
 import {
+  modelPValue,
   sharedSteadyStateAssessments,
   weightedSteadyStateEffect,
   type SteadyStateAssessment,
@@ -100,6 +100,7 @@ function meetsMediumConfidence(level: ConfidenceLevel | null) {
 // The result is never stronger than the steady state's own badge, so
 // equal shares (the same z-score) reproduce it exactly.
 function contributionLevel(
+  model: TagEffectsModel,
   weighted: { effect: number; standardError: number | null },
   assessment: SteadyStateAssessment
 ): ConfidenceLevel | null {
@@ -107,7 +108,7 @@ function contributionLevel(
   // assessed beyond the steady state it rescales; keep that badge.
   if (weighted.standardError === null) return assessment.level
   if (!(weighted.standardError > 0)) return null
-  const pValue = normalPValueFromZ(weighted.effect / weighted.standardError)
+  const pValue = modelPValue(model, weighted.effect / weighted.standardError)
   if (pValue === null) return null
   // A p-value that underflowed to zero has no finite q/p ratio, so the
   // largest Benjamini-Hochberg factor, the family size, stands in for it.
@@ -267,7 +268,11 @@ export function calculateOptimalDay(
           const level =
             weighted === null
               ? null
-              : contributionLevel(weighted, assessment as SteadyStateAssessment)
+              : contributionLevel(
+                  model,
+                  weighted,
+                  assessment as SteadyStateAssessment
+                )
           if (weighted !== null && level !== null && meetsMediumConfidence(level)) {
             if (opposes(weighted.effect)) {
               usedObservedFallback[key] = true
