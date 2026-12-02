@@ -1,6 +1,5 @@
 import type { DailyMetricRow, TagEntryRow } from "../db/types"
 
-import type { PrimaryInsightMetric } from "./correlations"
 import { groupTagsByName } from "./shared"
 import {
   benjaminiHochberg,
@@ -25,7 +24,17 @@ export interface InsightConfidenceModel {
   familySize: number
 }
 
-const primaryMetrics: PrimaryInsightMetric[] = ["sleepScore", "readinessScore"]
+// Scores whose observed contrasts can be tested. Insights tests sleep and
+// readiness as one family (its cards are searched from both); Optimal adds
+// activity as a family of its own, so the Insights q-values do not change.
+export type ObservedScoreMetric = keyof Pick<
+  DailyMetricRow,
+  "activityScore" | "readinessScore" | "sleepScore"
+>
+export const insightObservedFamily: ObservedScoreMetric[] = [
+  "sleepScore",
+  "readinessScore"
+]
 
 // The ranked insights are chosen BECAUSE their deltas are extreme, so a raw
 // per-tag p-value is optimistic: the top delta among N candidates clears
@@ -43,18 +52,19 @@ const RESAMPLES_PER_FAMILY_MEMBER = 25
 
 export function calculateInsightConfidence(
   metrics: DailyMetricRow[],
-  entries: TagEntryRow[]
+  entries: TagEntryRow[],
+  family: ObservedScoreMetric[] = insightObservedFamily
 ): InsightConfidenceModel {
   const pairs: Array<{
     key: string
     tag: string
-    metric: PrimaryInsightMetric
+    metric: ObservedScoreMetric
     dates: Set<string>
     taggedCount: number
     untaggedCount: number
   }> = []
   for (const [tag, dates] of groupTagsByName(entries)) {
-    for (const metric of primaryMetrics) {
+    for (const metric of family) {
       let taggedCount = 0
       let untaggedCount = 0
       for (const day of metrics) {
@@ -120,31 +130,38 @@ export function calculateInsightConfidence(
   return { results, familySize }
 }
 
-// InsightsView is destroyed on every view switch, so the memo lives at
-// module scope, keyed on the input array identities like the model memo.
-let memo: {
-  metrics: DailyMetricRow[]
-  entries: TagEntryRow[]
-  result: InsightConfidenceModel
-} | null = null
+// InsightsView and OptimalView are destroyed on every view switch, so the
+// memo lives at module scope, one entry per family, keyed on the input
+// array identities like the model memo.
+const memo = new Map<
+  string,
+  {
+    metrics: DailyMetricRow[]
+    entries: TagEntryRow[]
+    result: InsightConfidenceModel
+  }
+>()
 
 export function calculateInsightConfidenceMemoized(
   metrics: DailyMetricRow[],
-  entries: TagEntryRow[]
+  entries: TagEntryRow[],
+  family: ObservedScoreMetric[] = insightObservedFamily
 ): InsightConfidenceModel {
-  const cached = peekInsightConfidence(metrics, entries)
+  const cached = peekInsightConfidence(metrics, entries, family)
   if (cached !== undefined) return cached
-  const result = calculateInsightConfidence(metrics, entries)
-  memo = { metrics, entries, result }
+  const result = calculateInsightConfidence(metrics, entries, family)
+  memo.set(family.join(","), { metrics, entries, result })
   return result
 }
 
 export function peekInsightConfidence(
   metrics: DailyMetricRow[],
-  entries: TagEntryRow[]
+  entries: TagEntryRow[],
+  family: ObservedScoreMetric[] = insightObservedFamily
 ): InsightConfidenceModel | undefined {
-  if (memo && memo.metrics === metrics && memo.entries === entries) {
-    return memo.result
+  const cached = memo.get(family.join(","))
+  if (cached && cached.metrics === metrics && cached.entries === entries) {
+    return cached.result
   }
   return undefined
 }

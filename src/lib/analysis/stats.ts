@@ -647,12 +647,19 @@ export function confidenceFromEffectSe(
   // non-zero effect is maximally significant (infinite ratio), mirroring the
   // p-value path where p approaching zero reads high, not low. Only a zero
   // effect with zero error is genuinely uninformative.
-  const ratio =
-    standardError === 0
-      ? effect === 0
-        ? 0
-        : Number.POSITIVE_INFINITY
-      : Math.abs(effect) / standardError
-  const strength = ratio > 2 ? "high" : ratio > 1.3 ? "medium" : "none"
-  return confidenceFromCounts(strength, taggedCount, untaggedCount)
+  if (standardError === 0) {
+    return confidenceFromCounts(
+      effect === 0 ? "none" : "high",
+      taggedCount,
+      untaggedCount
+    )
+  }
+  // The same two-sided p cuts (0.05 and 0.15) every other badge uses, so a
+  // z-score earns the same level here as anywhere else: z = 1.96 and 1.44,
+  // not the looser 2 and 1.3 this used to apply.
+  return confidenceFromPValue(
+    normalPValueFromZ(effect / standardError),
+    taggedCount,
+    untaggedCount
+  )
 }

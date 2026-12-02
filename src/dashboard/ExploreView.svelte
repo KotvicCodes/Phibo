@@ -19,6 +19,7 @@
     confidenceFromEffectSe,
     type ConfidenceLevel
   } from "../lib/analysis/stats"
+  import { opposesObserved } from "../lib/analysis/conflict"
   import {
     calculateTagEffectsMemoized,
     combinedGuardedSameDayEffectWithSe,
@@ -389,9 +390,6 @@
     confidence: ConfidenceLevel | null
   }
 
-  // A model value must be meaningful before its direction counts as a
-  // claim, mirroring the guards in the insight ranking and Optimal.
-  const scoreConflictMinEffect = 1.5
 
   // The guarded sum may refine the observed comparison shown right above
   // it, but it must not contradict its direction: when the model points
@@ -413,12 +411,7 @@
       null
     const level = confidence?.get(metric)?.level
     const significant = level === "medium" || level === "high"
-    const conflicted =
-      significant &&
-      observed !== null &&
-      Math.abs(guarded.effect) >= scoreConflictMinEffect &&
-      Math.sign(observed) !== 0 &&
-      Math.sign(guarded.effect) !== Math.sign(observed)
+    const conflicted = opposesObserved(guarded.effect, observed, significant)
     if (conflicted) {
       return { value: null, conflicted: true, confidence: null }
     }

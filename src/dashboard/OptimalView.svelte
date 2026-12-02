@@ -14,6 +14,12 @@
     type TagEffectsModel
   } from "../lib/analysis/tagEffects"
   import type { DailyMetricRow, TagEntryRow } from "../lib/db/types"
+  import {
+    calculateInsightConfidenceMemoized,
+    peekInsightConfidence,
+    type InsightConfidenceModel,
+    type ObservedScoreMetric
+  } from "../lib/analysis/insightConfidence"
   import { deferToIdle } from "./deferToIdle"
   import { impactTone } from "./exploreImpacts"
   import {
@@ -81,6 +87,16 @@
   > | null = null
   let modelsToken = 0
   $: scheduleOptimalModels(dailyMetrics, analysisEntries)
+  // Observed permutation tests that let a solid observed gap overrule a
+  // model value pointing the other way, the rule Insights and Explore use.
+  // Sleep and readiness share the Insights family (and its memo); activity
+  // is tested as its own family. Null until the deferred pass lands, which
+  // keeps the guard off meanwhile, as in Insights.
+  let observedConfidence: Partial<
+    Record<ScoreCategory, InsightConfidenceModel | null>
+  > | null = null
+  let observedToken = 0
+  $: scheduleObservedConfidence(analysisMetrics, analysisEntries)
   $: modelsReady = adjustedModels !== null
   $: optimalHasOverrides =
     optimalExcludedTags.length > 0 || optimalIncludedTags.length > 0
@@ -89,7 +105,8 @@
     excludedTags: optimalExcludedTags,
     includedTags: optimalIncludedTags,
     boundsMetrics: dailyMetrics,
-    adjustedModels: adjustedModels ?? {}
+    adjustedModels: adjustedModels ?? {},
+    observedConfidence: observedConfidence ?? {}
   })
   // The no-overrides reference only exists for the "vs optimal" diffs, so
   // without overrides it reuses the main result instead of recomputing.
@@ -99,7 +116,8 @@
     ? calculateOptimalDay(analysisMetrics, analysisEntries, {
         target: optimalTarget,
         boundsMetrics: dailyMetrics,
-        adjustedModels: adjustedModels ?? {}
+        adjustedModels: adjustedModels ?? {},
+        observedConfidence: observedConfidence ?? {}
       })
     : optimalDay
   $: optimalEstimateDiffs = scoreCategories.reduce(
@@ -184,6 +202,48 @@
       deferToIdle(() => fitNext(index + 1))
     }
     deferToIdle(() => fitNext(0))
+  }
+
+  const activityObservedFamily: ObservedScoreMetric[] = ["activityScore"]
+
+  // Cached passes apply synchronously; otherwise each family runs in its
+  // own idle callback and both land together.
+  function scheduleObservedConfidence(
+    metrics: DailyMetricRow[],
+    entries: TagEntryRow[]
+  ) {
+    observedToken += 1
+    const token = observedToken
+    const night = peekInsightConfidence(metrics, entries)
+    const activity = peekInsightConfidence(metrics, entries, activityObservedFamily)
+    const combine = (
+      nightModel: InsightConfidenceModel,
+      activityModel: InsightConfidenceModel
+    ) => ({
+      sleepScore: nightModel,
+      readinessScore: nightModel,
+      activityScore: activityModel
+    })
+    if (night !== undefined && activity !== undefined) {
+      observedConfidence = combine(night, activity)
+      return
+    }
+    observedConfidence = null
+    deferToIdle(() => {
+      if (token !== observedToken) return
+      const nightModel = calculateInsightConfidenceMemoized(metrics, entries)
+      deferToIdle(() => {
+        if (token !== observedToken) return
+        observedConfidence = combine(
+          nightModel,
+          calculateInsightConfidenceMemoized(
+            metrics,
+            entries,
+            activityObservedFamily
+          )
+        )
+      })
+    })
   }
 
   const confidenceRank: Record<ConfidenceLevel, number> = {
@@ -367,10 +427,11 @@
             </li>
             <li>
               The model may refine a tag's effect but never reverse it:
-              when its estimate points against a solid observed difference,
-              the row falls back to the observed averages and dims, so a
-              tag that clearly hurts you can never be recommended for your
-              optimal day.
+              when its estimate points against an observed difference with
+              a medium or high confidence badge (the same test Insights
+              shows), the row falls back to the observed averages and dims,
+              so a tag that clearly hurts you can never be recommended for
+              your optimal day.
             </li>
             <li>
               Remove tags you cannot realistically use, or add other tags from

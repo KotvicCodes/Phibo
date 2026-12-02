@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import type { DailyMetricRow, TagEntryRow } from "../db/types"
 
+import type { InsightConfidenceModel } from "./insightConfidence"
 import { calculateOptimalDay, OPTIMAL_MIN_TAGGED_DAYS } from "./optimal"
 import { createSeededRng, type ConfidenceLevel } from "./stats"
 import {
@@ -57,6 +58,20 @@ function build(options: BuildOptions = {}) {
     } as DailyMetricRow)
   }
   return { metrics, tags }
+}
+
+// An observed-confidence result marking the given "tag-metric" pairs as
+// significant, for the Optimal conflict guard.
+function significantObserved(keys: string[]): InsightConfidenceModel {
+  return {
+    results: new Map(
+      keys.map((key) => [
+        key,
+        { level: "high", pValue: 0.001, qValue: 0.01, taggedCount: 30, untaggedCount: 90 }
+      ])
+    ),
+    familySize: keys.length
+  }
 }
 
 describe("calculateOptimalDay naive behavior (characterization)", () => {
@@ -516,7 +531,10 @@ describe("calculateOptimalDay adjusted mode", () => {
     }
     const result = calculateOptimalDay(metrics, [...tags, ...beerTags], {
       target: "readiness",
-      adjustedModels: { readinessScore: model }
+      adjustedModels: { readinessScore: model },
+      observedConfidence: {
+        readinessScore: significantObserved(["beer-readinessScore"])
+      }
     })
     const row = [...result.contributions, ...result.otherEligibleTags].find(
       (item) => item.tag === "beer"
@@ -531,11 +549,35 @@ describe("calculateOptimalDay adjusted mode", () => {
     const forced = calculateOptimalDay(metrics, [...tags, ...beerTags], {
       target: "readiness",
       includedTags: ["beer"],
-      adjustedModels: { readinessScore: model }
+      adjustedModels: { readinessScore: model },
+      observedConfidence: {
+        readinessScore: significantObserved(["beer-readinessScore"])
+      }
     })
     expect(forced.estimates.readinessScore!).toBeLessThan(
       result.estimates.readinessScore!
     )
+
+    // The conflict needs a significant observed contrast, as in Insights
+    // and Explore: a large but untested (or unconvincing) gap does not
+    // overrule the model on its own.
+    for (const observedConfidence of [
+      undefined,
+      { readinessScore: { results: new Map(), familySize: 0 } }
+    ]) {
+      const unverified = calculateOptimalDay(metrics, [...tags, ...beerTags], {
+        target: "readiness",
+        adjustedModels: { readinessScore: model },
+        observedConfidence
+      })
+      const beer = [
+        ...unverified.contributions,
+        ...unverified.otherEligibleTags
+      ].find((item) => item.tag === "beer")!
+      // No observed fallback: the low-confidence model sum is not used
+      // either, so beer contributes nothing.
+      expect(beer.deltas.readinessScore).toBeNull()
+    }
   })
 
   it("mixes adjusted and naive categories independently", () => {

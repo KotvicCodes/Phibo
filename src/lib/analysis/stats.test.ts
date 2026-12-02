@@ -577,6 +577,15 @@ describe("confidence mapping", () => {
     expect(confidenceFromEffectSe(Number.NaN, 2, 10, 20)).toBe("low")
   })
 
+  it("uses the same p cuts as confidenceFromPValue", () => {
+    // z = 1.97 and 1.95 straddle p = 0.05; z = 1.45 and 1.42 straddle 0.15.
+    expect(confidenceFromEffectSe(1.97, 1, 10, 20)).toBe("high")
+    expect(confidenceFromEffectSe(1.95, 1, 10, 20)).toBe("medium")
+    expect(confidenceFromEffectSe(1.45, 1, 10, 20)).toBe("medium")
+    // The old z > 1.3 cut called this medium although p is about 0.17.
+    expect(confidenceFromEffectSe(1.35, 1, 10, 20)).toBe("low")
+  })
+
   it("promotes a pinned-down effect (zero SE) instead of downgrading it", () => {
     // A non-zero effect with zero standard error is maximally significant,
     // the same direction the p-value path takes as p approaches zero.
