@@ -736,3 +736,42 @@ describe("third review follow-ups", () => {
     expect(row?.confidences.sleepScore).toBe("high")
   })
 })
+
+describe("unpenalized controls (#58)", () => {
+  function weekday(date: string) {
+    return new Date(`${date}T12:00:00`).getDay()
+  }
+
+  it("does not credit a weekend-heavy null tag with the weekend dip", () => {
+    // Weekends score 5 lower; the tag has no effect but is logged on 70% of
+    // weekend days and 10% of weekdays. Penalized weekday columns used to
+    // hand it about -0.8 points and a medium+ badge in about 30% of fits.
+    let total = 0
+    let mediumOrHigh = 0
+    const runs = 60
+    for (let run = 0; run < runs; run += 1) {
+      const rng = createSeededRng(run + 7)
+      const metrics: DailyMetricRow[] = []
+      const tags: TagEntryRow[] = []
+      for (let index = 0; index < 180; index += 1) {
+        const date = isoDate(index)
+        const weekend = weekday(date) === 0 || weekday(date) === 6
+        metrics.push(sleepDay(date, 75 - (weekend ? 5 : 0) + 5 * gaussian(rng)))
+        if (rng() < (weekend ? 0.7 : 0.1)) tags.push(tagRow(date, "weekend"))
+        if (rng() < 0.2) tags.push(tagRow(date, "other"))
+      }
+      const effect = calculateTagEffects(metrics, tags, "sleepScore")!.effects.get(
+        "weekend"
+      )!
+      total += effect.sameDayEffect ?? 0
+      if (
+        effect.sameDayConfidence === "medium" ||
+        effect.sameDayConfidence === "high"
+      ) {
+        mediumOrHigh += 1
+      }
+    }
+    expect(Math.abs(total / runs)).toBeLessThan(0.3)
+    expect(mediumOrHigh / runs).toBeLessThan(0.15)
+  })
+})
