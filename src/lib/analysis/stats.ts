@@ -50,6 +50,25 @@ export interface PermutationResult {
 // matters for the badge.
 const STOP_AFTER_HITS = 20
 
+export interface BlockPermutationOptions {
+  blockLength?: number
+  fraction?: number
+  resamples?: number
+  seed?: number
+  stopAfterHits?: number
+  // Test seam: receives each resample's two groups and the contrast the
+  // test computed for them, so a test can check the fast path against a
+  // plain recomputation. Building the groups costs O(days), so it only
+  // happens when a callback is given. It is only called for draws that
+  // leave scores on both sides, so it can run fewer times than
+  // `resamples`.
+  inspectResample?: (sample: {
+    tagged: number[]
+    untagged: number[]
+    delta: number
+  }) => void
+}
+
 // Permutation test of a tag's observed contrast on calendar-ordered daily
 // data that respects serial dependence.
 //
@@ -77,25 +96,28 @@ const STOP_AFTER_HITS = 20
 export function blockPermutationTestDelta(
   values: number[],
   tagged: boolean[],
-  options?: {
-    blockLength?: number
-    fraction?: number
-    resamples?: number
-    seed?: number
-    stopAfterHits?: number
-    // Test seam: receives each resample's two groups and the contrast the
-    // test computed for them, so a test can check the fast path against a
-    // plain recomputation. Building the groups costs O(days), so it only
-    // happens when a callback is given. It is only called for draws that
-    // leave scores on both sides, so it can run fewer times than
-    // `resamples`.
-    inspectResample?: (sample: {
-      tagged: number[]
-      untagged: number[]
-      delta: number
-    }) => void
-  }
+  options?: BlockPermutationOptions
 ): PermutationResult | null {
+  const steps = blockPermutationTestSteps(values, tagged, options)
+  let step = steps.next()
+  while (!step.done) step = steps.next()
+  return step.value
+}
+
+// Resamples between yields of blockPermutationTestSteps: small enough that
+// a slice stays a few milliseconds on long histories, large enough that
+// the generator overhead does not show.
+const RESAMPLES_PER_STEP = 200
+
+// The same test as blockPermutationTestDelta, pausing every
+// RESAMPLES_PER_STEP resamples so a caller can spread one long test over
+// several idle callbacks. Draws, early stopping and the result are
+// identical to the one-shot call.
+export function* blockPermutationTestSteps(
+  values: number[],
+  tagged: boolean[],
+  options?: BlockPermutationOptions
+): Generator<void, PermutationResult | null, void> {
   const n = Math.min(values.length, tagged.length)
   const fraction = options?.fraction ?? WINSORIZE_FRACTION
   const present: number[] = []
@@ -174,6 +196,7 @@ export function blockPermutationTestDelta(
   let drawn = 0
 
   for (let resample = 0; resample < resamples; resample += 1) {
+    if (resample > 0 && resample % RESAMPLES_PER_STEP === 0) yield
     const offset = Math.floor(rng() * n)
     let blockedSpan = blockCount * blockLength
     let cutCount = 0
