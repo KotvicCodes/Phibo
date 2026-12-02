@@ -63,8 +63,9 @@ export interface OuraMetricInput {
   smoothedCardiovascularAge: OuraDailySummary[]
   vo2Max: OuraDailySummary[]
   workouts: OuraRecord[]
-  // True when the input includes a workout source (even an empty one), so
-  // days without a workout record mean zero workouts rather than unknown.
+  // True when the input includes a workout source, so days without a
+  // workout record inside the source's span mean zero workouts rather than
+  // unknown.
   workoutsCovered?: boolean
 }
 
@@ -417,19 +418,36 @@ export function mergeDailyMetrics(input: OuraMetricInput) {
   })
 
   if (input.workoutsCovered) {
-    // A workout source lists every workout, so any other day in this input
-    // had none. Without the zeros, workout averages would only compare
-    // workout days with workout days ("per workout day" rather than "per
-    // day"). Rows only exist for days some source in this input covers.
-    // Days that do have a workout keep null minutes or calories when the
-    // records lack them; those are unknown, not zero.
-    rowsByDate.forEach((row) => {
-      if (row.workoutCount == null) {
-        row.workoutCount = 0
-        row.workoutMinutes = 0
-        row.workoutCalories = 0
+    // A workout source lists every workout in the span it covers, so a day
+    // inside that span without one had none. Without the zeros, workout
+    // averages would only compare workout days with workout days ("per
+    // workout day" rather than "per day"). The span runs from the first to
+    // the last workout in the source: days outside it (or every day, for a
+    // source with no workouts) stay unknown, so an older or partial workout
+    // file never overwrites stored totals with zeros. Days that do have a
+    // workout keep null minutes or calories when the records lack them;
+    // those are unknown, not zero.
+    let firstWorkoutDay: string | null = null
+    let lastWorkoutDay: string | null = null
+    for (const record of input.workouts) {
+      const day = getRecordDay(record)
+      if (!day) continue
+      if (firstWorkoutDay === null || day < firstWorkoutDay) firstWorkoutDay = day
+      if (lastWorkoutDay === null || day > lastWorkoutDay) lastWorkoutDay = day
+    }
+    if (firstWorkoutDay !== null && lastWorkoutDay !== null) {
+      for (const row of rowsByDate.values()) {
+        if (
+          row.workoutCount == null &&
+          row.date >= firstWorkoutDay &&
+          row.date <= lastWorkoutDay
+        ) {
+          row.workoutCount = 0
+          row.workoutMinutes = 0
+          row.workoutCalories = 0
+        }
       }
-    })
+    }
   }
 
   return Array.from(rowsByDate.values()).sort((left, right) =>

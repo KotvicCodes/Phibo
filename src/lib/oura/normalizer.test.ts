@@ -115,23 +115,23 @@ describe("sleep efficiency across sessions", () => {
 describe("workout days", () => {
   const sleep = [
     { day: "2026-03-01", score: 80 },
-    { day: "2026-03-02", score: 75 }
+    { day: "2026-03-02", score: 75 },
+    { day: "2026-03-03", score: 78 },
+    { day: "2026-03-04", score: 77 }
   ]
-  const workouts = [
-    {
-      id: "w1",
-      day: "2026-03-02",
-      calories: 300,
-      start_datetime: "2026-03-02T07:00:00+00:00",
-      end_datetime: "2026-03-02T07:45:00+00:00"
-    }
-  ]
+  const workout = (id: string, day: string) => ({
+    id,
+    day,
+    calories: 300,
+    start_datetime: `${day}T07:00:00+00:00`,
+    end_datetime: `${day}T07:45:00+00:00`
+  })
 
-  it("records zero workouts on covered days without one", () => {
+  it("records zero workouts on days inside the workout data's span", () => {
     const rows = mergeDailyMetrics({
       ...emptyInput,
       dailySleep: sleep,
-      workouts,
+      workouts: [workout("w1", "2026-03-01"), workout("w2", "2026-03-03")],
       workoutsCovered: true
     })
     expect(
@@ -142,8 +142,12 @@ describe("workout days", () => {
         row.workoutCalories
       ])
     ).toEqual([
-      ["2026-03-01", 0, 0, 0],
-      ["2026-03-02", 1, 45, 300]
+      ["2026-03-01", 1, 45, 300],
+      ["2026-03-02", 0, 0, 0],
+      ["2026-03-03", 1, 45, 300],
+      // After the last workout the source says nothing, so it stays
+      // unknown and cannot overwrite a stored total with zero.
+      ["2026-03-04", null, null, null]
     ])
   })
 
@@ -154,11 +158,20 @@ describe("workout days", () => {
     expect(row.workoutCalories).toBeNull()
   })
 
+  it("leaves every day unknown for a workout source with no workouts", () => {
+    const rows = mergeDailyMetrics({
+      ...emptyInput,
+      dailySleep: sleep,
+      workoutsCovered: true
+    })
+    expect(rows.every((row) => row.workoutCount === null)).toBe(true)
+  })
+
   it("keeps unknown minutes on a workout day whose record has no times", () => {
     const rows = mergeDailyMetrics({
       ...emptyInput,
       dailySleep: sleep,
-      workouts: [{ id: "w2", day: "2026-03-01" }],
+      workouts: [{ id: "w3", day: "2026-03-01" }, workout("w4", "2026-03-03")],
       workoutsCovered: true
     })
     expect(rows[0].workoutCount).toBe(1)
