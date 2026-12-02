@@ -41,9 +41,13 @@ const primaryMetrics: PrimaryInsightMetric[] = ["sleepScore", "readinessScore"]
 const MIN_RESAMPLES = 2000
 const RESAMPLES_PER_FAMILY_MEMBER = 25
 
+// `compactCalendar`: the metrics are a sample that dropped days on purpose
+// (untagged days excluded), so days without a row are left off the
+// permutation calendar instead of becoming gaps (see buildCalendarSeries).
 export function calculateInsightConfidence(
   metrics: DailyMetricRow[],
-  entries: TagEntryRow[]
+  entries: TagEntryRow[],
+  options?: { compactCalendar?: boolean }
 ): InsightConfidenceModel {
   const pairs: Array<{
     key: string
@@ -93,7 +97,8 @@ export function calculateInsightConfidence(
         value: day[pair.metric],
         tagged: pair.dates.has(day.date)
       })),
-      pair.dates
+      pair.dates,
+      { compact: options?.compactCalendar }
     )
     const test = blockPermutationTestDelta(series.values, series.tagged, {
       resamples,
@@ -125,25 +130,35 @@ export function calculateInsightConfidence(
 let memo: {
   metrics: DailyMetricRow[]
   entries: TagEntryRow[]
+  compactCalendar: boolean
   result: InsightConfidenceModel
 } | null = null
 
 export function calculateInsightConfidenceMemoized(
   metrics: DailyMetricRow[],
-  entries: TagEntryRow[]
+  entries: TagEntryRow[],
+  compactCalendar = false
 ): InsightConfidenceModel {
-  const cached = peekInsightConfidence(metrics, entries)
+  const cached = peekInsightConfidence(metrics, entries, compactCalendar)
   if (cached !== undefined) return cached
-  const result = calculateInsightConfidence(metrics, entries)
-  memo = { metrics, entries, result }
+  const result = calculateInsightConfidence(metrics, entries, {
+    compactCalendar
+  })
+  memo = { metrics, entries, compactCalendar, result }
   return result
 }
 
 export function peekInsightConfidence(
   metrics: DailyMetricRow[],
-  entries: TagEntryRow[]
+  entries: TagEntryRow[],
+  compactCalendar = false
 ): InsightConfidenceModel | undefined {
-  if (memo && memo.metrics === metrics && memo.entries === entries) {
+  if (
+    memo &&
+    memo.metrics === metrics &&
+    memo.entries === entries &&
+    memo.compactCalendar === compactCalendar
+  ) {
     return memo.result
   }
   return undefined

@@ -269,7 +269,12 @@
     new Map()
   let exploreConfidenceReady = false
   let exploreConfidenceToken = 0
-  $: scheduleExploreConfidence(exploreDays, selectedExploreTags)
+  // See InsightsView: excluded days are left off the permutation calendar.
+  $: scheduleExploreConfidence(
+    exploreDays,
+    selectedExploreTags,
+    analysisMetrics.length < dailyMetrics.length
+  )
   $: impactConfidence = exploreConfidenceReady ? exploreConfidence : null
   // Adjusted score effects come from the shared ridge models (sleep and
   // readiness only); the linear sum over the selected tags is the model's
@@ -356,7 +361,11 @@
   // computations run in an idle callback, and the token discards stale runs
   // when the selection changes mid-flight. The empty-selection early return
   // also covers the reactive pass that runs before localStorage restore.
-  function scheduleExploreConfidence(days: ExploreDay[], tags: string[]) {
+  function scheduleExploreConfidence(
+    days: ExploreDay[],
+    tags: string[],
+    compactCalendar: boolean
+  ) {
     exploreConfidenceToken += 1
     const token = exploreConfidenceToken
     if (tags.length === 0 || !days.some((day) => day.matches)) {
@@ -364,7 +373,12 @@
       exploreConfidenceReady = false
       return
     }
-    const cached = peekExploreConfidence(analysisMetrics, analysisEntries, tags)
+    const cached = peekExploreConfidence(
+      analysisMetrics,
+      analysisEntries,
+      tags,
+      compactCalendar
+    )
     if (cached !== undefined) {
       exploreConfidence = cached
       exploreConfidenceReady = true
@@ -377,7 +391,8 @@
         analysisMetrics,
         analysisEntries,
         days,
-        tags
+        tags,
+        compactCalendar
       )
       exploreConfidenceReady = true
     })
