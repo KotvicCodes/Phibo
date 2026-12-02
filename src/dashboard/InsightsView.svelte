@@ -762,9 +762,11 @@
         <p>
           <strong>Observed</strong> is the gap between tagged and untagged
           nights in your current analysis sample, the one shown in the
-          Effect row. Each side's average pulls its most extreme nights in
-          to their neighbours first, so one unusual night cannot dominate
-          it. It can blame a tag for something a co-occurring tag did.
+          Effect row. Each side's average pulls its most extreme tenth of
+          nights in to their neighbours first (on sides under 10 nights,
+          part of the way), so one unusual night cannot dominate it, and
+          both sides trim the same share however many nights they have. It
+          can blame a tag for something a co-occurring tag did.
         </p>
         <p>
           <strong>Adjusted</strong> comes from a model that looks at all your

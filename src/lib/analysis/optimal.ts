@@ -162,11 +162,9 @@ export function calculateOptimalDay(
   const steadyStateAssessments = sharedSteadyStateAssessments(
     scoreCategories.map((category) => adjustedModels[category.key])
   )
-  // The overall baseline stays a plain mean: it is a whole-dataset average
-  // where winsorizing is nearly a no-op, and when a single tag blankets the
-  // data it would clip that tag's own untagged minority and collapse its
-  // delta to zero. Only the tagged group, small enough for one night to
-  // swing, is winsorized below.
+  // The overall baseline stays a plain mean: it is what the projection
+  // starts from. Winsorizing it would also clip a blanket tag's own
+  // untagged minority and collapse that tag's delta to zero.
   const baselines = mapCategories((key) =>
     average(metrics.map((day) => day[key]))
   )
@@ -193,13 +191,27 @@ export function calculateOptimalDay(
       // steady-state effect includes next-day carry-over: an optimal day is
       // a repeatable routine, so each day earns today's same-day effect and
       // yesterday's lag effect.
+      //
+      // For plain means, tagged minus overall equals the absence share times
+      // tagged minus untagged. The naive delta uses that form with each side
+      // winsorized the same way (as Insights does), so both sides estimate
+      // the same quantity under no effect. A winsorized tagged side against
+      // the plain overall mean gave every tag a positive offset on
+      // left-skewed scores, which the optimizer collected as an effect.
       const observedDeltas = mapCategories((key) => {
-        const taggedAverage = winsorizedMean(daysWithTag.map((day) => day[key]))
-        const overallAverage = baselines[key]
+        const taggedValues = daysWithTag.map((day) => day[key])
+        const untaggedValues = daysWithoutTag.map((day) => day[key])
+        const taggedAverage = winsorizedMean(taggedValues)
+        const untaggedAverage = winsorizedMean(untaggedValues)
+        const taggedCount = taggedValues.filter((value) => value != null).length
+        const untaggedCount = untaggedValues.filter(
+          (value) => value != null
+        ).length
 
-        return taggedAverage === null || overallAverage === null
+        return taggedAverage === null || untaggedAverage === null
           ? null
-          : taggedAverage - overallAverage
+          : (untaggedCount / (taggedCount + untaggedCount)) *
+              (taggedAverage - untaggedAverage)
       })
       // Fallback flags per category: set when an adjusted category uses the
       // observed delta instead of the model (conflict or missing estimate),

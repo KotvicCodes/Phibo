@@ -20,9 +20,14 @@ export function roundToOne(value: number) {
   return Math.round(value * 10) / 10
 }
 
-// Tail fraction winsorized off each end before averaging. Count-based:
-// k = floor(fraction * n) values per tail are pulled in, so below
-// 1 / fraction points per tail (k = 0) the estimator is exactly the mean.
+// Tail fraction winsorized off each end before averaging. Exact for every
+// group size: the clamp thresholds sit at the interpolated order statistic
+// fraction * n (see winsorizedMeanOfFinite), so 5 nights pull their extremes
+// half-way toward the next night, and 15 nights clamp one fully and the
+// next half-way. A whole-count k = floor(fraction * n) made the effective
+// fraction jump with n (none below 10 nights, 6.7% at 15, 10% at 300), so
+// on skewed scores a small tagged group and a large untagged one estimated
+// different quantities and showed a gap where the tag had no effect.
 export const WINSORIZE_FRACTION = 0.1
 
 // In-place quickselect: leaves the value that belongs at `position` in the
@@ -61,27 +66,35 @@ function selectNth(arr: number[], position: number): number {
   return arr[position]
 }
 
-// Winsorized mean of already-finite numbers: the k most extreme values on
-// each tail are clamped to the nearest retained value before averaging, so
-// one freak night cannot drag a well-sampled group's average far. The
-// smallest groups (k = 0) fall back to the plain mean, since a handful of
-// nights cannot distinguish an outlier from signal. Returns null on empty.
-// Reorders `values` (via the quickselect above); callers pass throwaways.
+// Winsorized mean of already-finite numbers: each tail's extreme values are
+// clamped before averaging, so one freak night cannot drag a group's average
+// far. With t = fraction * n, k = floor(t) and r = t - k, the low threshold
+// is the sorted value at position k moved r of the way to position k + 1
+// (the high one mirrors it), so exactly t values' worth of each tail is
+// pulled in at every group size. Fraction 0 (or a single value) is the plain
+// mean. Returns null on empty. Reorders `values` (via the quickselect
+// above); callers pass throwaways.
 export function winsorizedMeanOfFinite(
   values: number[],
   fraction = WINSORIZE_FRACTION
 ): number | null {
   const n = values.length
   if (n === 0) return null
-  const k = Math.floor(fraction * n)
-  if (k === 0) {
+  const t = fraction * n
+  if (n < 2 || t <= 0) {
     let sum = 0
     for (const value of values) sum += value
     return sum / n
   }
-  // Only the two clamp thresholds are needed, not a full sort.
-  const low = selectNth(values, k)
-  const high = selectNth(values, n - 1 - k)
+  const k = Math.floor(t)
+  const r = t - k
+  // Only the clamp thresholds are needed, not a full sort.
+  const lowAt = selectNth(values, k)
+  const lowNext = r > 0 ? selectNth(values, k + 1) : lowAt
+  const highAt = selectNth(values, n - 1 - k)
+  const highNext = r > 0 ? selectNth(values, n - 2 - k) : highAt
+  const low = lowAt + r * (lowNext - lowAt)
+  const high = highAt - r * (highAt - highNext)
   let sum = 0
   for (const value of values) {
     sum += value < low ? low : value > high ? high : value
