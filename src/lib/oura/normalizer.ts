@@ -63,6 +63,9 @@ export interface OuraMetricInput {
   smoothedCardiovascularAge: OuraDailySummary[]
   vo2Max: OuraDailySummary[]
   workouts: OuraRecord[]
+  // True when the input includes a workout source (even an empty one), so
+  // days without a workout record mean zero workouts rather than unknown.
+  workoutsCovered?: boolean
 }
 
 const resilienceLevelScores = new Map([
@@ -412,6 +415,22 @@ export function mergeDailyMetrics(input: OuraMetricInput) {
       getString(mainSession, "updated_at", "UpdatedAt", "InsertedDate") ??
       row.sourceUpdatedAt
   })
+
+  if (input.workoutsCovered) {
+    // A workout source lists every workout, so any other day in this input
+    // had none. Without the zeros, workout averages would only compare
+    // workout days with workout days ("per workout day" rather than "per
+    // day"). Rows only exist for days some source in this input covers.
+    // Days that do have a workout keep null minutes or calories when the
+    // records lack them; those are unknown, not zero.
+    rowsByDate.forEach((row) => {
+      if (row.workoutCount == null) {
+        row.workoutCount = 0
+        row.workoutMinutes = 0
+        row.workoutCalories = 0
+      }
+    })
+  }
 
   return Array.from(rowsByDate.values()).sort((left, right) =>
     left.date.localeCompare(right.date)

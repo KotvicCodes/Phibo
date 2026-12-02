@@ -111,3 +111,58 @@ describe("sleep efficiency across sessions", () => {
     expect(row.sleepEfficiency).toBe(82.5)
   })
 })
+
+describe("workout days", () => {
+  const sleep = [
+    { day: "2026-03-01", score: 80 },
+    { day: "2026-03-02", score: 75 }
+  ]
+  const workouts = [
+    {
+      id: "w1",
+      day: "2026-03-02",
+      calories: 300,
+      start_datetime: "2026-03-02T07:00:00+00:00",
+      end_datetime: "2026-03-02T07:45:00+00:00"
+    }
+  ]
+
+  it("records zero workouts on covered days without one", () => {
+    const rows = mergeDailyMetrics({
+      ...emptyInput,
+      dailySleep: sleep,
+      workouts,
+      workoutsCovered: true
+    })
+    expect(
+      rows.map((row) => [
+        row.date,
+        row.workoutCount,
+        row.workoutMinutes,
+        row.workoutCalories
+      ])
+    ).toEqual([
+      ["2026-03-01", 0, 0, 0],
+      ["2026-03-02", 1, 45, 300]
+    ])
+  })
+
+  it("leaves workout fields unknown when no workout source was read", () => {
+    const [row] = mergeDailyMetrics({ ...emptyInput, dailySleep: sleep })
+    expect(row.workoutCount).toBeNull()
+    expect(row.workoutMinutes).toBeNull()
+    expect(row.workoutCalories).toBeNull()
+  })
+
+  it("keeps unknown minutes on a workout day whose record has no times", () => {
+    const rows = mergeDailyMetrics({
+      ...emptyInput,
+      dailySleep: sleep,
+      workouts: [{ id: "w2", day: "2026-03-01" }],
+      workoutsCovered: true
+    })
+    expect(rows[0].workoutCount).toBe(1)
+    expect(rows[0].workoutMinutes).toBeNull()
+    expect(rows[1].workoutCount).toBe(0)
+  })
+})

@@ -190,6 +190,30 @@ describe("stable source records", () => {
     })
   })
 
+  it("stores zero workouts on imported days without one only when a workout file was read", async () => {
+    await importOuraFiles([
+      jsonFile("workout.json", [workout]),
+      jsonFile("dailysleep.json", [
+        { day: "2026-01-01", score: 80 },
+        { day: "2026-01-02", score: 70 }
+      ])
+    ])
+    expect(await db.dailyMetrics.get("2026-01-02")).toMatchObject({
+      workoutCalories: 0,
+      workoutCount: 0,
+      workoutMinutes: 0
+    })
+
+    await importOuraFiles([
+      jsonFile("dailysleep.json", [{ day: "2026-01-03", score: 75 }])
+    ])
+    expect(await db.dailyMetrics.get("2026-01-03")).toMatchObject({
+      workoutCount: null
+    })
+    // A later import without workouts keeps the stored zeros.
+    expect((await db.dailyMetrics.get("2026-01-02"))?.workoutCount).toBe(0)
+  })
+
   it("keeps distinct same-day workouts and naps", () => {
     const [row] = mergeDailyMetrics({
       cardiovascularAge: [],
