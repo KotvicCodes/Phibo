@@ -113,6 +113,42 @@ describe("serially correlated errors (#12)", () => {
   })
 })
 
+describe("fixed-b p-values at every level (#49)", () => {
+  it("holds the 5% and 15% levels on persistent null histories", () => {
+    // AR(0.8) score and a tag that keeps its state with probability 0.8,
+    // independent by construction. Checks the steady-state p-value rate
+    // at both levels a badge uses, not only how often High appears.
+    const runs = 300
+    let below05 = 0
+    let below15 = 0
+    let fitted = 0
+    for (let run = 0; run < runs; run += 1) {
+      const rng = createSeededRng(run * 7 + 3)
+      const metrics: DailyMetricRow[] = []
+      const tags: TagEntryRow[] = []
+      let noise = gaussian(rng)
+      let on = rng() < 0.3
+      for (let index = 0; index < 365; index += 1) {
+        noise = 0.8 * noise + 0.6 * gaussian(rng)
+        if (rng() > 0.8) on = !on
+        const date = isoDate(index)
+        metrics.push(sleepDay(date, 75 + 7 * noise))
+        if (on || index === 0 || index === 364) tags.push(tagRow(date, "habit"))
+      }
+      const pValue = calculateTagEffects(metrics, tags, "sleepScore")?.effects.get(
+        "habit"
+      )?.steadyStatePValue
+      if (pValue == null) continue
+      fitted += 1
+      if (pValue < 0.05) below05 += 1
+      if (pValue < 0.15) below15 += 1
+    }
+    expect(fitted).toBeGreaterThan(250)
+    expect(below05 / fitted).toBeLessThan(0.08)
+    expect(below15 / fitted).toBeLessThan(0.21)
+  })
+})
+
 describe("steady-state contrast (#14) and its multiplicity (#15)", () => {
   it("tests the full same-day plus next-day contrast instead of dropping a component", () => {
     // True repeated-routine effect: +5 today, -5 tomorrow, so zero.

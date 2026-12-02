@@ -639,7 +639,10 @@ export function confidenceFromEffectSe(
   effect: number,
   standardError: number,
   taggedCount: number,
-  untaggedCount: number
+  untaggedCount: number,
+  // The two-sided p-value of effect / standardError. Model errors pass
+  // their fixed-b mapping (tagEffects' modelPValue).
+  pValueFromZ: (z: number) => number | null = normalPValueFromZ
 ): ConfidenceLevel {
   if (!Number.isFinite(effect) || !Number.isFinite(standardError)) return "low"
   if (standardError < 0) return "low"
@@ -647,12 +650,17 @@ export function confidenceFromEffectSe(
   // non-zero effect is maximally significant (infinite ratio), mirroring the
   // p-value path where p approaching zero reads high, not low. Only a zero
   // effect with zero error is genuinely uninformative.
-  const ratio =
-    standardError === 0
-      ? effect === 0
-        ? 0
-        : Number.POSITIVE_INFINITY
-      : Math.abs(effect) / standardError
-  const strength = ratio > 2 ? "high" : ratio > 1.3 ? "medium" : "none"
-  return confidenceFromCounts(strength, taggedCount, untaggedCount)
+  if (standardError === 0) {
+    return confidenceFromCounts(
+      effect === 0 ? "none" : "high",
+      taggedCount,
+      untaggedCount
+    )
+  }
+  // The same two-sided p cuts (0.05 and 0.15) every other badge uses.
+  return confidenceFromPValue(
+    pValueFromZ(effect / standardError),
+    taggedCount,
+    untaggedCount
+  )
 }

@@ -22,6 +22,7 @@
   import {
     calculateTagEffectsMemoized,
     combinedGuardedSameDayEffectWithSe,
+    modelPValue,
     peekTagEffects,
     weakestTagSupport,
     type TagEffectsModel
@@ -441,7 +442,8 @@
               guarded.effect,
               guarded.standardError,
               support.taggedCount,
-              support.untaggedCount
+              support.untaggedCount,
+              (z) => modelPValue(model, z)
             )
     }
   }
