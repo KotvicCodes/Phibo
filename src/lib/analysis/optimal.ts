@@ -56,6 +56,9 @@ interface OptimalTagContribution {
 // this module: everything the UI reads is rounded on the way out.
 interface RawWeightedContribution {
   rawWeightedDeltas: Record<ScoreCategory, number>
+  // The tag's offset when it is left out of the optimal day (absent), as
+  // opposed to rawWeightedDeltas when it is in it (present every day).
+  rawAbsentDeltas: Record<ScoreCategory, number>
 }
 
 interface OptimalDayResult {
@@ -210,6 +213,11 @@ export function calculateOptimalDay(
       const contributionConfidence = mapCategories(
         (): ConfidenceLevel | null => null
       )
+      // What leaving the tag out of the optimal day does to each category:
+      // the baseline already holds the tag at its usual frequency, so
+      // making it absent removes its effect on the days it is logged. Set
+      // by the model path below; other paths derive it from their delta.
+      const modelAbsentDeltas = mapCategories((): number | null => null)
       const deltas = mapCategories((key) => {
         if (!adjustedCategories.has(key)) return observedDeltas[key]
         const model = adjustedModels[key]
@@ -274,6 +282,12 @@ export function calculateOptimalDay(
               return observed
             }
             contributionConfidence[key] = level
+            // The same components weighted by how often they apply now.
+            const present = weightedSteadyStateEffect(model, tag, {
+              sameDay: 1 - sameDayShare,
+              nextDay: 1 - nextDayShare
+            })
+            modelAbsentDeltas[key] = present === null ? 0 : -present.effect
             return weighted.effect
           }
           // The model cannot attest the contribution it would add: treat
@@ -337,6 +351,25 @@ export function calculateOptimalDay(
         (key) =>
           (deltas[key] ?? 0) * (adjustedCategories.has(key) ? 1 : supportScore)
       )
+      // Observed and naive deltas are tagged minus overall, which for a tag
+      // on share p of the scored days is (1 - p) times its tagged minus
+      // untagged contrast; its absence costs p times that contrast, so
+      // -p / (1 - p) times the delta. The eligibility gate keeps 1 - p
+      // away from zero.
+      const rawAbsentDeltas = mapCategories((key) => {
+        const modelAbsent = modelAbsentDeltas[key]
+        if (modelAbsent !== null) return modelAbsent
+        const scored = metrics.filter((day) => day[key] != null)
+        const taggedScored = scored.filter((day) => taggedDates.has(day.date))
+        const untaggedShare =
+          scored.length === 0 ? 0 : 1 - taggedScored.length / scored.length
+        if (untaggedShare <= 0) return 0
+        return (
+          (-(1 - untaggedShare) / untaggedShare) *
+          (deltas[key] ?? 0) *
+          (adjustedCategories.has(key) ? 1 : supportScore)
+        )
+      })
       const weightedDeltas = mapCategories((key) =>
         roundToOne(rawWeightedDeltas[key])
       )
@@ -353,6 +386,12 @@ export function calculateOptimalDay(
         (total, key) => total + rawWeightedDeltas[key],
         0
       )
+      // Including the tag instead of leaving it out, before damping and
+      // saturation: its full effect on the days it applies.
+      const rawTargetToggle = targetCategories.reduce(
+        (total, key) => total + rawWeightedDeltas[key] - rawAbsentDeltas[key],
+        0
+      )
 
       return {
         tag,
@@ -365,6 +404,8 @@ export function calculateOptimalDay(
           return delta === null ? null : roundToOne(delta)
         }),
         rawWeightedDeltas,
+        rawAbsentDeltas,
+        rawTargetToggle,
         weightedDeltas,
         confidences,
         rawTargetContribution,
@@ -450,7 +491,12 @@ export function calculateOptimalDay(
       worstDayAverages,
       adjustedCategories
     )
-    const { daysWithoutTag, rawTargetContribution, ...contribution } = candidate
+    const {
+      daysWithoutTag,
+      rawTargetContribution,
+      rawTargetToggle,
+      ...contribution
+    } = candidate
 
     return {
       ...contribution,
@@ -483,7 +529,12 @@ export function calculateOptimalDay(
       clampScore(
         saturatedEstimate(
           baseline,
-          contributionSum(contributions, key, adjustedCategories.has(key)),
+          contributionSum(
+            eligibleTags,
+            selectedTags,
+            key,
+            adjustedCategories.has(key)
+          ),
           bestDayAverages[key] ?? baseline,
           worstDayAverages[key] ?? baseline
         )
@@ -524,7 +575,7 @@ export function calculateOptimalDay(
 function stripRawWeights<Contribution extends RawWeightedContribution>(
   candidate: Contribution
 ) {
-  const { rawWeightedDeltas, ...contribution } = candidate
+  const { rawWeightedDeltas, rawAbsentDeltas, ...contribution } = candidate
 
   return contribution
 }
@@ -575,6 +626,11 @@ function tailAverage(values: number[], tail: "bottom" | "top") {
   return slice.reduce((total, value) => total + value, 0) / count
 }
 
+// The optimal day has the selected tags on every day and every other
+// eligible tag on none, so selected tags add their present offset and the
+// rest their absent one (excluded tags included: excluding a tag means
+// leaving it out of the day, not keeping it at its usual rate).
+//
 // Naive deltas of selected tags overlap heavily on the same good days, so
 // summing them would double-count. Harmonic rank damping keeps the
 // strongest signal at full weight and gives correlated extras diminishing
@@ -583,12 +639,17 @@ function tailAverage(values: number[], tail: "bottom" | "top") {
 // contribution. Adjusted (ridge) deltas already hold co-occurring tags
 // constant, so they sum plainly; damping them would double-correct.
 function contributionSum(
-  contributions: Array<RawWeightedContribution>,
+  candidates: Array<{ tag: string } & RawWeightedContribution>,
+  selection: Set<string>,
   key: ScoreCategory,
   adjusted: boolean
 ) {
-  const values = contributions
-    .map((contribution) => contribution.rawWeightedDeltas[key])
+  const values = candidates
+    .map((candidate) =>
+      selection.has(candidate.tag)
+        ? candidate.rawWeightedDeltas[key]
+        : candidate.rawAbsentDeltas[key]
+    )
     .filter((value) => value !== 0)
 
   if (adjusted) {
@@ -607,8 +668,8 @@ function dampedSum(values: number[]) {
     .reduce((total, value, index) => total + value / (index + 1), 0)
 }
 
-// Greedy local search over the eligible tags: starting from every tag with
-// a positive raw contribution, repeatedly apply the single add or remove
+// Greedy local search over the eligible tags: starting from every tag whose
+// presence beats its absence before damping, repeatedly apply the single add or remove
 // that most improves the summed target estimate, until no single change
 // helps. This keeps the default set consistent with the nonlinear damped
 // and saturated estimate the cards actually show.
@@ -623,10 +684,6 @@ function selectionTargetScore(
   worstDayAverages: Record<ScoreCategory, number | null>,
   adjustedCategories: Set<ScoreCategory>
 ) {
-  const selected = candidates.filter((candidate) =>
-    selection.has(candidate.tag)
-  )
-
   return targetCategories.reduce((total, key) => {
     const baseline = baselines[key]
 
@@ -639,7 +696,12 @@ function selectionTargetScore(
       clampScore(
         saturatedEstimate(
           baseline,
-          contributionSum(selected, key, adjustedCategories.has(key)),
+          contributionSum(
+            candidates,
+            selection,
+            key,
+            adjustedCategories.has(key)
+          ),
           bestDayAverages[key] ?? baseline,
           worstDayAverages[key] ?? baseline
         )
@@ -650,7 +712,7 @@ function selectionTargetScore(
 
 function optimizeSelection(
   candidates: Array<
-    { tag: string; rawTargetContribution: number } & RawWeightedContribution
+    { tag: string; rawTargetToggle: number } & RawWeightedContribution
   >,
   targetCategories: ScoreCategory[],
   baselines: Record<ScoreCategory, number | null>,
@@ -671,7 +733,7 @@ function optimizeSelection(
 
   const selection = new Set(
     candidates
-      .filter((candidate) => candidate.rawTargetContribution > 0)
+      .filter((candidate) => candidate.rawTargetToggle > 0)
       .map((candidate) => candidate.tag)
   )
   let currentScore = scoreSelection(selection)

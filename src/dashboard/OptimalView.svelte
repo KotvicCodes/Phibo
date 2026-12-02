@@ -346,9 +346,11 @@
               count, so one-off outliers do not skew the estimate.
             </li>
             <li>
-              A tag you already log on most days adds little: the baseline
-              already includes it, so only the missing days leave room for
-              improvement.
+              The optimal day has its tags on every day and every other tag
+              on none. A tag you already log on most days adds little when
+              kept, because the baseline already includes it, but leaving it
+              out costs its effect on all the days you do log it. Likewise a
+              harmful tag that is left out wins back what it costs you now.
             </li>
             <li>
               Model impacts for the selected target (Night = sleep +
@@ -374,13 +376,15 @@
             </li>
             <li>
               Remove tags you cannot realistically use, or add other tags from
-              the list below. The cards then show how far your adjusted day
-              sits from the most optimal one.
+              the list below. A removed tag is treated as absent from the
+              day. The cards then show how far your adjusted day sits from
+              the most optimal one.
             </li>
             <li>
               Each tag's bar and number show what toggling it would do to the
               target estimate right now: for included tags the points lost by
-              removing them, for the others the effect of adding them. A tag
+              removing them from the day, for the others the effect of adding
+              them to it. A tag
               that looks good on its own can still show a negative number,
               when it mostly repeats what stronger tags already cover.
             </li>
