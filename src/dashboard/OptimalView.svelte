@@ -325,7 +325,11 @@
         <details class="optimal-method">
           <summary>How the estimate works</summary>
           <ul>
-            <li>Baseline is your average score across all imported days.</li>
+            <li>
+              Baseline is your average score across the days in the analysis.
+              When untagged days are excluded in Settings, they are left out
+              of the baseline too.
+            </li>
             <li>
               Best days is the average score of your top 10% of all imported
               days in that category, tagged or not, even when untagged days
@@ -362,8 +366,9 @@
             <li>
               Each tag's badge shows how sure the model is about its effect;
               faded rows mean low confidence, not no effect. Two tags that
-              always appear together cannot be told apart: the model splits
-              their shared effect between them, so each shows about half.
+              always appear together cannot be told apart, so neither one
+              adds anything to the estimate, and the Insights detail names
+              the tag it cannot be separated from.
             </li>
             <li>
               The model may refine a tag's effect but never reverse it:
@@ -394,7 +399,8 @@
         {#if modelsReady && hasLocalData && fallbackCategories.length > 0}
           <p class="optimal-mode-note">
             {fallbackCategoryLabels} estimates use observed averages until the
-            model has 60 days of history with at least 8 untagged nights.
+            model has 60 days with that score and at least one tag logged on
+            5 or more of them and absent on at least 8.
           </p>
         {/if}
 
