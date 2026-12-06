@@ -34,10 +34,8 @@
     type InsightComparisonMetric,
     type MetricComparison
   } from "./comparisons"
-  import {
-    buildScatterOption,
-    buildTimelineOption
-  } from "./exploreChartOptions"
+  import { buildTimelineModel } from "./exploreChartData"
+  import { buildScatterOption } from "./exploreChartOptions"
   import {
     exploreMetricCategories,
     formatAverage,
@@ -76,6 +74,7 @@
   import { exploreTagsSettingKey, getSavedTagList } from "./storedSettings"
   import { handleTypeToSearchKeydown } from "./typeToSearch"
   import EChart from "./EChart.svelte"
+  import TimelineChart from "./TimelineChart.svelte"
   import TagCalendar from "./TagCalendarView.svelte"
 
   type ChartMode = "impact" | "scatter" | "timeline"
@@ -345,11 +344,7 @@
     selectedYDefinition,
     selectedExploreDate
   )
-  $: timelineOption = buildTimelineOption(
-    exploreDays,
-    selectedYDefinition,
-    selectedExploreDate
-  )
+  $: timelineModel = buildTimelineModel(exploreDays, selectedYDefinition)
 
   // Same pattern as the Insights model scheduler: cached results apply
   // synchronously (no badge flash on remounts or tag re-selection), fresh
@@ -891,8 +886,9 @@
             {/each}
           </div>
         {:else}
-          <EChart
-            option={timelineOption}
+          <TimelineChart
+            model={timelineModel}
+            selectedDate={selectedExploreDate}
             on:selectDay={(event) => selectExploreDate(event.detail)}
             on:hover={(event) => (hoveredExploreDate = event.detail)}
           />
