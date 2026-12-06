@@ -725,6 +725,10 @@
     display: block;
     font-family: inherit;
     overflow: visible;
+    /* Vertical swipes still scroll the page; horizontal drags and pinches
+       reach the chart. Set on the svg itself because browsers do not apply
+       touch-action to shapes inside it. */
+    touch-action: pan-y;
     user-select: none;
     -webkit-user-select: none;
   }
@@ -740,9 +744,6 @@
     cursor: crosshair;
     outline: none;
     fill: transparent;
-    /* Vertical swipes still scroll the page; horizontal drags and pinches
-       reach the chart. */
-    touch-action: pan-y;
   }
 
   .plot-hit.zoomed {
@@ -755,13 +756,11 @@
 
   .slider-filler {
     cursor: move;
-    touch-action: none;
   }
 
   .slider-handle {
     cursor: ew-resize;
     outline: none;
-    touch-action: none;
   }
 
   .slider-handle:focus-visible .handle-bar {
