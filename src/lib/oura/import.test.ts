@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 
-import JSZip from "jszip"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { createZip } from "../../../scripts/zipWriter.mjs"
 import { db } from "../db"
 import {
   getSafeImportErrorMessage,
@@ -140,15 +140,16 @@ describe("invalid dates", () => {
 
 describe("archive metadata", () => {
   it("ignores macOS metadata entries instead of reporting them as unreadable", async () => {
-    const zip = new JSZip()
-    zip.file("export/dailysleep.csv", "day;score\n2026-01-01;80\n")
-    zip.file(
-      "__MACOSX/export/._dailysleep.csv",
-      new Uint8Array([0, 5, 22, 7, 0, 2, 0, 0, 77, 97, 99])
-    )
-    zip.file("export/._enhancedtag.json", new Uint8Array([0, 5, 22, 7]))
-    zip.file("export/.DS_Store", new Uint8Array([0, 0, 0, 1]))
-    const bytes = await zip.generateAsync({ type: "arraybuffer" })
+    const bytes = createZip([
+      { name: "export/", data: "", method: "store" },
+      { name: "export/dailysleep.csv", data: "day;score\n2026-01-01;80\n" },
+      {
+        name: "__MACOSX/export/._dailysleep.csv",
+        data: new Uint8Array([0, 5, 22, 7, 0, 2, 0, 0, 77, 97, 99])
+      },
+      { name: "export/._enhancedtag.json", data: new Uint8Array([0, 5, 22, 7]) },
+      { name: "export/.DS_Store", data: new Uint8Array([0, 0, 0, 1]) }
+    ])
 
     const result = await importOuraFiles([new File([bytes], "export.zip")])
 
@@ -156,6 +157,20 @@ describe("archive metadata", () => {
     expect(result.skippedFiles).toBe(0)
     expect(result.unsupportedFiles).toBe(0)
     expect(result.ignoredFiles).toBe(0)
+  })
+
+  it("reports a corrupt archive with the fixed message only", async () => {
+    const bytes = createZip([{ name: "dailysleep.csv", data: `day;score\n${marker};80\n` }])
+    // Damage the compressed body while keeping the archive structure intact.
+    const compressedStart = 30 + "dailysleep.csv".length
+    bytes.fill(0xff, compressedStart, compressedStart + 4)
+
+    const error = await importOuraFiles([new File([bytes], `${marker}.zip`)]).catch(
+      (caught) => caught
+    )
+
+    expect(error).toBeInstanceOf(OuraImportError)
+    expect(error.message).toBe("Could not read that Oura export ZIP file.")
   })
 })
 

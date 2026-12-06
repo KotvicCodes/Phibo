@@ -1,7 +1,8 @@
-import JSZip from "jszip"
 import Papa from "papaparse"
+
 import { db } from "../db"
 import { writeIncomingTagEntries } from "../tags/store"
+import { readZip } from "../zip/readZip"
 import { assertImportRunActive, ImportRunCancelledError } from "./importRun"
 import {
   hasInvalidRecordDay,
@@ -288,8 +289,7 @@ async function expandImportFiles(files: File[]) {
   for (const file of files) {
     if (file.name.toLowerCase().endsWith(".zip")) {
       try {
-        const archive = await JSZip.loadAsync(await file.arrayBuffer())
-        const entries = Object.values(archive.files).filter((entry) => !entry.dir)
+        const entries = readZip(await file.arrayBuffer()).filter((entry) => !entry.isDirectory)
 
         for (const entry of entries) {
           if (isArchiveMetadataEntry(entry.name)) {
@@ -306,7 +306,7 @@ async function expandImportFiles(files: File[]) {
           supported.push({
             kind,
             name: entry.name,
-            text: await entry.async("text")
+            text: await entry.text()
           })
         }
       } catch {

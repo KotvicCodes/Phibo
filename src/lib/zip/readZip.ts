@@ -1,0 +1,261 @@
+// Minimal ZIP reader built on the platform's DecompressionStream. It reads
+// the central directory, supports stored and DEFLATE entries and ZIP64
+// sizes and offsets, and refuses encrypted entries. Entries are inflated
+// lazily, one at a time, so only the files the caller asks for are
+// decompressed.
+
+const endOfCentralDirectorySignature = 0x06054b50
+const zip64EndLocatorSignature = 0x07064b50
+const zip64EndSignature = 0x06064b50
+const centralFileHeaderSignature = 0x02014b50
+const localFileHeaderSignature = 0x04034b50
+const zip64ExtraFieldId = 0x0001
+const encryptedFlag = 0x0001
+const methodStored = 0
+const methodDeflate = 8
+// EOCD record (22 bytes) plus the longest possible archive comment.
+const maxEndRecordSearch = 22 + 0xffff
+
+export class ZipFormatError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "ZipFormatError"
+  }
+}
+
+export interface ZipEntry {
+  name: string
+  isDirectory: boolean
+  bytes(): Promise<Uint8Array>
+  text(): Promise<string>
+}
+
+interface CentralRecord {
+  name: string
+  flags: number
+  method: number
+  compressedSize: number
+  uncompressedSize: number
+  localHeaderOffset: number
+}
+
+export function readZip(data: ArrayBuffer | Uint8Array): ZipEntry[] {
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data)
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const records = readCentralDirectory(bytes, view)
+
+  return records.map((record) => ({
+    name: record.name,
+    isDirectory: record.name.endsWith("/"),
+    bytes: () => extractEntry(bytes, view, record),
+    text: async () => new TextDecoder().decode(await extractEntry(bytes, view, record))
+  }))
+}
+
+function readCentralDirectory(bytes: Uint8Array, view: DataView) {
+  const endOffset = findEndOfCentralDirectory(view)
+  let entryCount = view.getUint16(endOffset + 10, true)
+  let directorySize = view.getUint32(endOffset + 12, true)
+  let directoryOffset = view.getUint32(endOffset + 16, true)
+
+  if (entryCount === 0xffff || directorySize === 0xffffffff || directoryOffset === 0xffffffff) {
+    const zip64 = readZip64End(view, endOffset)
+    entryCount = zip64.entryCount
+    directorySize = zip64.directorySize
+    directoryOffset = zip64.directoryOffset
+  }
+
+  if (directoryOffset + directorySize > endOffset) {
+    throw new ZipFormatError("Central directory is out of range")
+  }
+
+  const decoder = new TextDecoder()
+  const records: CentralRecord[] = []
+  let cursor = directoryOffset
+
+  for (let index = 0; index < entryCount; index += 1) {
+    requireRange(view, cursor, 46)
+
+    if (view.getUint32(cursor, true) !== centralFileHeaderSignature) {
+      throw new ZipFormatError("Invalid central directory entry")
+    }
+
+    const nameLength = view.getUint16(cursor + 28, true)
+    const extraLength = view.getUint16(cursor + 30, true)
+    const commentLength = view.getUint16(cursor + 32, true)
+    const nameStart = cursor + 46
+    const extraStart = nameStart + nameLength
+
+    requireRange(view, nameStart, nameLength + extraLength + commentLength)
+
+    const record: CentralRecord = {
+      name: decoder.decode(bytes.subarray(nameStart, extraStart)),
+      flags: view.getUint16(cursor + 8, true),
+      method: view.getUint16(cursor + 10, true),
+      compressedSize: view.getUint32(cursor + 20, true),
+      uncompressedSize: view.getUint32(cursor + 24, true),
+      localHeaderOffset: view.getUint32(cursor + 42, true)
+    }
+
+    applyZip64Extra(view, extraStart, extraLength, record)
+    records.push(record)
+    cursor = extraStart + extraLength + commentLength
+  }
+
+  return records
+}
+
+function findEndOfCentralDirectory(view: DataView) {
+  const lowest = Math.max(0, view.byteLength - maxEndRecordSearch)
+
+  for (let offset = view.byteLength - 22; offset >= lowest; offset -= 1) {
+    if (view.getUint32(offset, true) === endOfCentralDirectorySignature) {
+      return offset
+    }
+  }
+
+  throw new ZipFormatError("Not a ZIP archive")
+}
+
+function readZip64End(view: DataView, endOffset: number) {
+  const locatorOffset = endOffset - 20
+
+  if (locatorOffset < 0 || view.getUint32(locatorOffset, true) !== zip64EndLocatorSignature) {
+    throw new ZipFormatError("Missing ZIP64 end locator")
+  }
+
+  const recordOffset = readUint64(view, locatorOffset + 8)
+  requireRange(view, recordOffset, 56)
+
+  if (view.getUint32(recordOffset, true) !== zip64EndSignature) {
+    throw new ZipFormatError("Invalid ZIP64 end record")
+  }
+
+  return {
+    entryCount: readUint64(view, recordOffset + 32),
+    directorySize: readUint64(view, recordOffset + 40),
+    directoryOffset: readUint64(view, recordOffset + 48)
+  }
+}
+
+// ZIP64 extended information holds 8-byte values only for the fields whose
+// 4-byte slot is saturated, in this fixed order.
+function applyZip64Extra(view: DataView, start: number, length: number, record: CentralRecord) {
+  let cursor = start
+  const end = start + length
+
+  while (cursor + 4 <= end) {
+    const id = view.getUint16(cursor, true)
+    const size = view.getUint16(cursor + 2, true)
+    const fieldEnd = cursor + 4 + size
+
+    if (fieldEnd > end) {
+      throw new ZipFormatError("Invalid extra field")
+    }
+
+    if (id === zip64ExtraFieldId) {
+      let field = cursor + 4
+      const next = () => {
+        if (field + 8 > fieldEnd) {
+          throw new ZipFormatError("Invalid ZIP64 extra field")
+        }
+
+        const value = readUint64(view, field)
+        field += 8
+        return value
+      }
+
+      if (record.uncompressedSize === 0xffffffff) record.uncompressedSize = next()
+      if (record.compressedSize === 0xffffffff) record.compressedSize = next()
+      if (record.localHeaderOffset === 0xffffffff) record.localHeaderOffset = next()
+    }
+
+    cursor = fieldEnd
+  }
+}
+
+async function extractEntry(bytes: Uint8Array, view: DataView, record: CentralRecord) {
+  if (record.flags & encryptedFlag) {
+    throw new ZipFormatError("Encrypted entries are not supported")
+  }
+
+  const header = record.localHeaderOffset
+  requireRange(view, header, 30)
+
+  if (view.getUint32(header, true) !== localFileHeaderSignature) {
+    throw new ZipFormatError("Invalid local file header")
+  }
+
+  const dataStart = header + 30 + view.getUint16(header + 26, true) + view.getUint16(header + 28, true)
+  requireRange(view, dataStart, record.compressedSize)
+
+  const compressed = bytes.subarray(dataStart, dataStart + record.compressedSize)
+
+  if (record.method === methodStored) {
+    if (record.compressedSize !== record.uncompressedSize) {
+      throw new ZipFormatError("Stored entry size mismatch")
+    }
+
+    return compressed.slice()
+  }
+
+  if (record.method !== methodDeflate) {
+    throw new ZipFormatError("Unsupported compression method")
+  }
+
+  return inflateRaw(compressed, record.uncompressedSize)
+}
+
+// Inflates into a buffer of the declared size and stops as soon as the
+// stream would produce more, so a malformed or hostile entry cannot expand
+// past what the central directory promised.
+async function inflateRaw(compressed: Uint8Array, expectedSize: number) {
+  const output = new Uint8Array(expectedSize)
+  const stream = new Blob([compressed as Uint8Array<ArrayBuffer>])
+    .stream()
+    .pipeThrough(new DecompressionStream("deflate-raw"))
+  const reader = stream.getReader()
+  let written = 0
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+
+      if (done) {
+        break
+      }
+
+      if (written + value.length > expectedSize) {
+        throw new ZipFormatError("Entry is larger than declared")
+      }
+
+      output.set(value, written)
+      written += value.length
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => undefined)
+    throw error instanceof ZipFormatError ? error : new ZipFormatError("Corrupt compressed data")
+  }
+
+  if (written !== expectedSize) {
+    throw new ZipFormatError("Entry is smaller than declared")
+  }
+
+  return output
+}
+
+function readUint64(view: DataView, offset: number) {
+  const value = view.getBigUint64(offset, true)
+
+  if (value > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new ZipFormatError("ZIP64 value is out of range")
+  }
+
+  return Number(value)
+}
+
+function requireRange(view: DataView, offset: number, length: number) {
+  if (offset < 0 || length < 0 || offset + length > view.byteLength) {
+    throw new ZipFormatError("ZIP structure is out of range")
+  }
+}

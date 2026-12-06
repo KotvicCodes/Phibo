@@ -1,0 +1,178 @@
+import { readFile } from "node:fs/promises"
+import { describe, expect, it } from "vitest"
+import { createZip } from "../../../scripts/zipWriter.mjs"
+import { readZip, ZipFormatError } from "./readZip"
+
+const sample = "day;score\n2026-01-01;80\n".repeat(50)
+
+async function textOf(bytes: Uint8Array, name: string) {
+  const entry = readZip(bytes).find((candidate) => candidate.name === name)
+
+  if (!entry) {
+    throw new Error(`missing ${name}`)
+  }
+
+  return entry.text()
+}
+
+describe("readZip", () => {
+  it("reads deflated and stored entries, directories, and UTF-8 names", async () => {
+    const bytes = createZip(
+      [
+        { name: "export/", data: "", method: "store" },
+        { name: "export/dailysleep.csv", data: sample },
+        { name: "export/stored.json", data: "[1,2,3]", method: "store" },
+        { name: "export/spánek.csv", data: "příliš" },
+        { name: "export/empty.csv", data: "" }
+      ],
+      { comment: "an archive comment" }
+    )
+    const entries = readZip(bytes)
+
+    expect(entries.map((entry) => [entry.name, entry.isDirectory])).toEqual([
+      ["export/", true],
+      ["export/dailysleep.csv", false],
+      ["export/stored.json", false],
+      ["export/spánek.csv", false],
+      ["export/empty.csv", false]
+    ])
+    expect(await textOf(bytes, "export/dailysleep.csv")).toBe(sample)
+    expect(await textOf(bytes, "export/stored.json")).toBe("[1,2,3]")
+    expect(await textOf(bytes, "export/spánek.csv")).toBe("příliš")
+    expect(await textOf(bytes, "export/empty.csv")).toBe("")
+  })
+
+  it("accepts an ArrayBuffer view with a non-zero byte offset", async () => {
+    const archive = createZip([{ name: "a.csv", data: sample }])
+    const padded = new Uint8Array(archive.length + 7)
+    padded.set(archive, 7)
+
+    expect(await textOf(padded.subarray(7), "a.csv")).toBe(sample)
+  })
+
+  it("reads the committed demo archive", async () => {
+    const bytes = new Uint8Array(
+      await readFile(new URL("../../../docs/demo/phibo-synthetic-oura.zip", import.meta.url))
+    )
+    const entries = readZip(bytes)
+
+    expect(entries.map((entry) => entry.name)).toEqual([
+      "dailysleep.csv",
+      "dailyreadiness.csv",
+      "dailyactivity.csv",
+      "sleepmodel.csv",
+      "dailystress.csv",
+      "enhancedtag.csv"
+    ])
+    const tags = await entries[5].text()
+    expect(tags.split("\n")[0]).toContain("custom_tag_name")
+    expect(tags.length).toBe(41097)
+  })
+
+  it("reads ZIP64 sizes, offsets, and end records", async () => {
+    expect(await textOf(toZip64(createZip([{ name: "big.csv", data: sample }])), "big.csv")).toBe(
+      sample
+    )
+  })
+
+  it("rejects data that is not a ZIP archive", () => {
+    expect(() => readZip(new TextEncoder().encode("day,score\n2026-01-01,80\n"))).toThrow(
+      ZipFormatError
+    )
+    expect(() => readZip(new Uint8Array())).toThrow(ZipFormatError)
+  })
+
+  it("rejects a truncated archive", () => {
+    const bytes = createZip([{ name: "a.csv", data: sample }])
+    const endRecord = bytes.length - 22
+    const truncated = new Uint8Array(bytes.length - 40)
+    // Keep the end record but drop the tail of the central directory.
+    truncated.set(bytes.subarray(0, truncated.length - 22))
+    truncated.set(bytes.subarray(endRecord), truncated.length - 22)
+
+    expect(() => readZip(truncated)).toThrow(ZipFormatError)
+  })
+
+  it("rejects corrupt compressed data", async () => {
+    const bytes = createZip([{ name: "a.csv", data: sample }])
+    bytes.fill(0xff, 30 + 5, 30 + 9)
+
+    await expect(readZip(bytes)[0].text()).rejects.toBeInstanceOf(ZipFormatError)
+  })
+
+  it("stops inflating once an entry exceeds its declared size", async () => {
+    const bytes = createZip([{ name: "a.csv", data: sample }])
+    const central = centralOffset(bytes)
+    bytes.writeUInt32LE(10, central + 24)
+
+    await expect(readZip(bytes)[0].text()).rejects.toThrow("Entry is larger than declared")
+  })
+
+  it("rejects an entry that ends before its declared size", async () => {
+    const bytes = createZip([{ name: "a.csv", data: sample }])
+    const central = centralOffset(bytes)
+    bytes.writeUInt32LE(sample.length + 1, central + 24)
+
+    await expect(readZip(bytes)[0].text()).rejects.toThrow("Entry is smaller than declared")
+  })
+
+  it("refuses encrypted entries and unknown compression methods", async () => {
+    const encrypted = createZip([{ name: "a.csv", data: sample }])
+    encrypted.writeUInt16LE(1, centralOffset(encrypted) + 8)
+    await expect(readZip(encrypted)[0].text()).rejects.toThrow("Encrypted entries")
+
+    const bzip2 = createZip([{ name: "a.csv", data: sample }])
+    bzip2.writeUInt16LE(12, centralOffset(bzip2) + 10)
+    await expect(readZip(bzip2)[0].text()).rejects.toThrow("Unsupported compression method")
+  })
+})
+
+function centralOffset(bytes: Buffer) {
+  return bytes.readUInt32LE(bytes.length - 22 + 16)
+}
+
+// Rewrites a single-entry classic archive into ZIP64 form: saturated sizes
+// and offset in the central entry with a ZIP64 extra field, then a ZIP64
+// end record and locator ahead of a saturated classic end record.
+function toZip64(archive: Buffer) {
+  const centralStart = centralOffset(archive)
+  const local = archive.subarray(0, centralStart)
+  const central = Buffer.from(archive.subarray(centralStart, archive.length - 22))
+  const nameLength = central.readUInt16LE(28)
+  const compressedSize = central.readUInt32LE(20)
+  const uncompressedSize = central.readUInt32LE(24)
+  const extra = Buffer.alloc(4 + 24)
+
+  extra.writeUInt16LE(0x0001, 0)
+  extra.writeUInt16LE(24, 2)
+  extra.writeBigUInt64LE(BigInt(uncompressedSize), 4)
+  extra.writeBigUInt64LE(BigInt(compressedSize), 12)
+  extra.writeBigUInt64LE(0n, 20)
+  central.writeUInt32LE(0xffffffff, 20)
+  central.writeUInt32LE(0xffffffff, 24)
+  central.writeUInt32LE(0xffffffff, 42)
+  central.writeUInt16LE(extra.length, 30)
+
+  const directory = Buffer.concat([central.subarray(0, 46 + nameLength), extra])
+  const zip64End = Buffer.alloc(56)
+  zip64End.writeUInt32LE(0x06064b50, 0)
+  zip64End.writeBigUInt64LE(44n, 4)
+  zip64End.writeBigUInt64LE(1n, 24)
+  zip64End.writeBigUInt64LE(1n, 32)
+  zip64End.writeBigUInt64LE(BigInt(directory.length), 40)
+  zip64End.writeBigUInt64LE(BigInt(local.length), 48)
+
+  const locator = Buffer.alloc(20)
+  locator.writeUInt32LE(0x07064b50, 0)
+  locator.writeBigUInt64LE(BigInt(local.length + directory.length), 8)
+  locator.writeUInt32LE(1, 16)
+
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50, 0)
+  end.writeUInt16LE(0xffff, 8)
+  end.writeUInt16LE(0xffff, 10)
+  end.writeUInt32LE(0xffffffff, 12)
+  end.writeUInt32LE(0xffffffff, 16)
+
+  return Buffer.concat([local, directory, zip64End, locator, end])
+}
