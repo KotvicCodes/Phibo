@@ -6,12 +6,16 @@
 // onEscape decides what Escape means for the view: return "consumed" when
 // something else took it (like closing a popup), or "clear" after
 // resetting the search, which also blurs the box when it had focus.
+//
+// Keys a focused widget already handled (a chart's zoom keys, its Escape)
+// are left alone, so typing only jumps to the search when nothing else
+// wanted the key.
 export function handleTypeToSearchKeydown(
   event: KeyboardEvent,
   searchInput: HTMLInputElement | null,
   onEscape: () => "consumed" | "clear"
 ) {
-  if (!searchInput) {
+  if (!searchInput || event.defaultPrevented) {
     return
   }
 
