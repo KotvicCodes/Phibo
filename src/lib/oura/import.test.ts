@@ -52,9 +52,18 @@ describe("import error privacy", () => {
   })
 
   it("never persists or shows raw exception text from unexpected failures", async () => {
-    vi.spyOn(db.dailyMetrics, "bulkPut").mockRejectedValue(
-      new Error(`disk failure near ${marker}`)
-    )
+    // Fails only the metric write, so the error status can still be saved.
+    const put = IDBObjectStore.prototype.put
+    vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (
+      this: IDBObjectStore,
+      ...args: Parameters<IDBObjectStore["put"]>
+    ) {
+      if (this.name === "dailyMetrics") {
+        throw new Error(`disk failure near ${marker}`)
+      }
+
+      return put.apply(this, args)
+    })
 
     const error = await importOuraFiles([
       jsonFile("dailysleep.json", [{ day: "2026-01-01", score: 80 }])
@@ -63,6 +72,7 @@ describe("import error privacy", () => {
     expect(error.message).toContain(marker)
     expect(getSafeImportErrorMessage(error)).toBe(UNEXPECTED_IMPORT_ERROR_MESSAGE)
     expect(await persistedErrors()).toEqual([UNEXPECTED_IMPORT_ERROR_MESSAGE])
+    expect(await db.dailyMetrics.count()).toBe(0)
   })
 
   it("still reports partial success with counts only", async () => {

@@ -172,14 +172,14 @@ export async function restoreTagBackup(
   let skipped = 0
   let deleted = 0
 
-  await db.transaction("rw", db.tagEntries, db.deletedTagIds, async () => {
+  await db.transaction("rw", ["tagEntries", "deletedTagIds"], async (tx) => {
     // A day keeps one note, and the local one wins. Each touched day's
     // current note (and edit marker) is read before the backup changes
     // anything, so neither its deletions, which can remove a day's last
     // active entry, nor its tombstones, whose snapshots can carry an older
     // edited note, can bring back a note the user since changed or cleared.
     // Days with no local note state keep the backup's values.
-    const localDayStates = await getDayNoteStates([
+    const localDayStates = await getDayNoteStates(tx, [
       ...backup.tagEntries.map((entry) => entry.date),
       ...backup.deletedTagIds.flatMap((tombstone) =>
         tombstone.entry ? [tombstone.entry.date] : []
@@ -196,7 +196,7 @@ export async function restoreTagBackup(
     // pre-rename backup cannot revert renamed snapshots and drag the old
     // label back into crossed-out chips and the label lists.
     const localTombstoneIds = new Set(
-      await db.deletedTagIds.toCollection().primaryKeys()
+      await tx.deletedTagIds.primaryKeys()
     )
     const tombstonesToAdd = backup.deletedTagIds
       .filter((tombstone) => !localTombstoneIds.has(tombstone.id))
@@ -207,7 +207,7 @@ export async function restoreTagBackup(
       )
 
     if (tombstonesToAdd.length > 0) {
-      await db.deletedTagIds.bulkPut(tombstonesToAdd)
+      await tx.deletedTagIds.bulkPut(tombstonesToAdd)
     }
 
     const incomingDeletedIds = new Set(
@@ -215,19 +215,19 @@ export async function restoreTagBackup(
     )
 
     if (incomingDeletedIds.size > 0) {
-      const localIds = await db.tagEntries.toCollection().primaryKeys()
+      const localIds = await tx.tagEntries.primaryKeys()
       const idsToDelete = localIds.filter((id) => incomingDeletedIds.has(id))
 
       if (idsToDelete.length > 0) {
-        await db.tagEntries.bulkDelete(idsToDelete)
+        await tx.tagEntries.bulkDelete(idsToDelete)
         deleted = idsToDelete.length
       }
     }
 
     const allDeletedIds = new Set(
-      await db.deletedTagIds.toCollection().primaryKeys()
+      await tx.deletedTagIds.primaryKeys()
     )
-    const existingIds = new Set(await db.tagEntries.toCollection().primaryKeys())
+    const existingIds = new Set(await tx.tagEntries.primaryKeys())
     const entriesToAdd = backup.tagEntries.filter(
       (entry) => !allDeletedIds.has(entry.id) && !existingIds.has(entry.id)
     )
@@ -238,7 +238,7 @@ export async function restoreTagBackup(
     added = entriesToAdd.length
 
     if (entriesToAdd.length > 0) {
-      await db.tagEntries.bulkPut(entriesToAdd.map(withLocalDayNote))
+      await tx.tagEntries.bulkPut(entriesToAdd.map(withLocalDayNote))
     }
   })
 

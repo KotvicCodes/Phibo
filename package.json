@@ -16,7 +16,6 @@
     "audit:css": "node scripts/audit-shared-css.mjs"
   },
   "dependencies": {
-    "dexie": "^4.4.7",
     "echarts": "^6.1.0",
     "jszip": "^3.10.2",
     "papaparse": "^5.7.1",

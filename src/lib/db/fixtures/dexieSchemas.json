@@ -1,0 +1,141 @@
+{
+  "note": "Native IndexedDB schema Dexie 4.4.7 created for phibo_db at each declared version (db.version(n) opens native version n*10). Recorded with real Dexie on fake-indexeddb before Dexie was removed; upgrading v1 and v2 through Dexie produced exactly the v3 schema.",
+  "v1": {
+    "version": 10,
+    "stores": {
+      "metrics": {
+        "keyPath": null,
+        "autoIncrement": false,
+        "indexes": {}
+      },
+      "sessions": {
+        "keyPath": null,
+        "autoIncrement": false,
+        "indexes": {}
+      }
+    }
+  },
+  "v2": {
+    "version": 20,
+    "stores": {
+      "authTokens": {
+        "keyPath": "id",
+        "autoIncrement": false,
+        "indexes": {}
+      },
+      "dailyMetrics": {
+        "keyPath": "date",
+        "autoIncrement": false,
+        "indexes": {}
+      },
+      "importRuns": {
+        "keyPath": "id",
+        "autoIncrement": false,
+        "indexes": {
+          "finishedAt": {
+            "keyPath": "finishedAt",
+            "unique": false,
+            "multiEntry": false
+          },
+          "startedAt": {
+            "keyPath": "startedAt",
+            "unique": false,
+            "multiEntry": false
+          },
+          "status": {
+            "keyPath": "status",
+            "unique": false,
+            "multiEntry": false
+          }
+        }
+      },
+      "tagEntries": {
+        "keyPath": "id",
+        "autoIncrement": false,
+        "indexes": {
+          "date": {
+            "keyPath": "date",
+            "unique": false,
+            "multiEntry": false
+          },
+          "tag": {
+            "keyPath": "tag",
+            "unique": false,
+            "multiEntry": false
+          }
+        }
+      }
+    }
+  },
+  "v3": {
+    "version": 30,
+    "stores": {
+      "authTokens": {
+        "keyPath": "id",
+        "autoIncrement": false,
+        "indexes": {}
+      },
+      "dailyMetrics": {
+        "keyPath": "date",
+        "autoIncrement": false,
+        "indexes": {}
+      },
+      "deletedTagIds": {
+        "keyPath": "id",
+        "autoIncrement": false,
+        "indexes": {}
+      },
+      "importRuns": {
+        "keyPath": "id",
+        "autoIncrement": false,
+        "indexes": {
+          "finishedAt": {
+            "keyPath": "finishedAt",
+            "unique": false,
+            "multiEntry": false
+          },
+          "startedAt": {
+            "keyPath": "startedAt",
+            "unique": false,
+            "multiEntry": false
+          },
+          "status": {
+            "keyPath": "status",
+            "unique": false,
+            "multiEntry": false
+          }
+        }
+      },
+      "tagEntries": {
+        "keyPath": "id",
+        "autoIncrement": false,
+        "indexes": {
+          "date": {
+            "keyPath": "date",
+            "unique": false,
+            "multiEntry": false
+          },
+          "tag": {
+            "keyPath": "tag",
+            "unique": false,
+            "multiEntry": false
+          }
+        }
+      }
+    }
+  },
+  "upgradedTagEntriesFromV2": [
+    {
+      "id": "a",
+      "date": "2026-01-01",
+      "tag": "x",
+      "source": "oura"
+    },
+    {
+      "id": "b",
+      "date": "2026-01-02",
+      "tag": "y",
+      "source": "user"
+    }
+  ]
+}
