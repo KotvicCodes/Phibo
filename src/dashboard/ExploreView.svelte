@@ -34,8 +34,7 @@
     type InsightComparisonMetric,
     type MetricComparison
   } from "./comparisons"
-  import { buildTimelineModel } from "./exploreChartData"
-  import { buildScatterOption } from "./exploreChartOptions"
+  import { buildScatterModel, buildTimelineModel } from "./exploreChartData"
   import {
     exploreMetricCategories,
     formatAverage,
@@ -73,7 +72,7 @@
   } from "./tagLabels"
   import { exploreTagsSettingKey, getSavedTagList } from "./storedSettings"
   import { handleTypeToSearchKeydown } from "./typeToSearch"
-  import EChart from "./EChart.svelte"
+  import ScatterChart from "./ScatterChart.svelte"
   import TimelineChart from "./TimelineChart.svelte"
   import TagCalendar from "./TagCalendarView.svelte"
 
@@ -338,11 +337,10 @@
       : []
   $: selectedXDefinition = getExploreMetric(selectedXMetric)
   $: selectedYDefinition = getExploreMetric(selectedYMetric)
-  $: scatterOption = buildScatterOption(
+  $: scatterModel = buildScatterModel(
     exploreDays,
     selectedXDefinition,
-    selectedYDefinition,
-    selectedExploreDate
+    selectedYDefinition
   )
   $: timelineModel = buildTimelineModel(exploreDays, selectedYDefinition)
 
@@ -799,8 +797,9 @@
         </div>
 
         {#if exploreChartMode === "scatter"}
-          <EChart
-            option={scatterOption}
+          <ScatterChart
+            model={scatterModel}
+            selectedDate={selectedExploreDate}
             on:selectDay={(event) => selectExploreDate(event.detail)}
             on:hover={(event) => (hoveredExploreDate = event.detail)}
           />
