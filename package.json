@@ -27,6 +27,7 @@
     "@types/node": "^24.19.4",
     "@types/papaparse": "^5.5.2",
     "fake-indexeddb": "^6.2.8",
+    "happy-dom": "^21.0.4",
     "svelte-preprocess": "^6.0.5",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2"
