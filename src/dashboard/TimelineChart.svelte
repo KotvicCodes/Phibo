@@ -106,12 +106,15 @@
   )
 
   $: xs = model.points.map((point) => point.x)
-  // One day of margin keeps markers at the window edge from popping.
-  $: visible = sortedRange(xs, view.start - dayMs, view.end + dayMs)
+  // Markers draw unclipped so days on the window edge stay whole, so only
+  // days inside the window get one.
+  $: visible = sortedRange(xs, view.start, view.end)
   $: visiblePoints = model.points.slice(visible.from, visible.to)
   $: showMarkers = visiblePoints.length * minMarkerSpacing <= plotWidth
   $: taggedPoints = visiblePoints.filter((point) => point.matches)
   $: selectedPoint = model.points.find((point) => point.date === selectedDate) ?? null
+  $: selectedInView =
+    selectedPoint !== null && selectedPoint.x >= view.start && selectedPoint.x <= view.end
   $: inspectedPoint = inspected >= 0 ? model.points[inspected] ?? null : null
 
   $: rawPath = segmentsPath(model.segments, xScale, yScale)
@@ -526,6 +529,9 @@
           stroke-linejoin="round"
           stroke-linecap="round"
         />
+      </g>
+
+      <g aria-hidden="true">
         {#if showMarkers}
           {#each visiblePoints as point}
             <circle
@@ -558,7 +564,7 @@
             stroke-width="2"
           />
         {/if}
-        {#if selectedPoint}
+        {#if selectedPoint && selectedInView}
           <circle
             cx={xScale(selectedPoint.x)}
             cy={yScale(selectedPoint.y)}
