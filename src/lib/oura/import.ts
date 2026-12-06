@@ -1,5 +1,5 @@
 import JSZip from "jszip"
-import Papa from "papaparse"
+import { parseCsvRecords } from "../csv/parseCsv"
 import { db } from "../db"
 import { writeIncomingTagEntries } from "../tags/store"
 import { assertImportRunActive, ImportRunCancelledError } from "./importRun"
@@ -43,11 +43,6 @@ interface OuraImportResult {
   skippedFiles: number
   tagEntries: ReturnType<typeof mapTagEntries>
   unsupportedFiles: number
-}
-
-interface CsvParseError {
-  code?: string
-  type?: string
 }
 
 // Import errors carry a fixed code and a message built only from constant
@@ -510,19 +505,17 @@ function parseImportRows(file: ImportFileRecord) {
 function parseCsvRows(file: ImportFileRecord) {
   const csvText = prepareCsvText(file.text)
   const delimiter = detectCsvDelimiter(csvText)
-  const result = Papa.parse<Record<string, unknown>>(csvText, {
-    delimiter,
-    header: true,
-    skipEmptyLines: "greedy",
-    transformHeader: (header) => header.trim().replace(/^\uFEFF/, "")
-  })
-  const fatalErrors = result.errors.filter(isFatalCsvError)
 
-  if (fatalErrors.length > 0) {
+  // A header without any delimiter cannot describe a dated metric row.
+  if (!delimiter) {
     throw new Error("Unreadable CSV file")
   }
 
-  return result.data.map(removePapaExtraFields).filter(isImportRow)
+  // Malformed quoting throws; rows with too few or too many fields are kept.
+  return parseCsvRecords(csvText, {
+    delimiter,
+    transformHeader: (header) => header.trim().replace(/^\uFEFF/, "")
+  }).filter(isImportRow)
 }
 
 function detectCsvDelimiter(text: string) {
@@ -547,20 +540,6 @@ function prepareCsvText(text: string) {
   const normalizedText = text.replace(/^\uFEFF/, "")
 
   return normalizedText.replace(/^sep=.\r?\n/i, "")
-}
-
-function isFatalCsvError(error: CsvParseError) {
-  return !(
-    error.type === "FieldMismatch" ||
-    error.code === "TooFewFields" ||
-    error.code === "TooManyFields"
-  )
-}
-
-function removePapaExtraFields(row: Record<string, unknown>) {
-  const { __parsed_extra: _extraFields, ...cleanRow } = row
-
-  return cleanRow
 }
 
 function parseJsonRows(file: ImportFileRecord) {
