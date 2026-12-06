@@ -75,6 +75,41 @@ describe("readZip", () => {
     )
   })
 
+  it("keeps the last entry when a name repeats", async () => {
+    const bytes = createZip([
+      { name: "dailysleep.csv", data: "day;score\n2026-01-01;80\n" },
+      { name: "other/dailysleep.csv", data: "kept" },
+      { name: "dailysleep.csv", data: "day;score\n2026-01-02;81\n" }
+    ])
+    const entries = readZip(bytes)
+
+    expect(entries.map((entry) => entry.name)).toEqual(["dailysleep.csv", "other/dailysleep.csv"])
+    expect(await entries[0].text()).toBe("day;score\n2026-01-02;81\n")
+  })
+
+  it("reads an archive with data prepended to it", async () => {
+    const archive = createZip([
+      { name: "a.csv", data: sample },
+      { name: "b.csv", data: "b", method: "store" }
+    ])
+    const prefixed = Buffer.concat([Buffer.from("#!/bin/sh\nexit 0\n"), archive])
+
+    expect(await textOf(prefixed, "a.csv")).toBe(sample)
+    expect(await textOf(prefixed, "b.csv")).toBe("b")
+  })
+
+  it("ignores an end record signature inside the archive comment", async () => {
+    const fakeEndRecord = "PK\u0005\u0006" + "\u0000".repeat(18)
+    const bytes = createZip([{ name: "a.csv", data: sample }], { comment: fakeEndRecord })
+
+    expect(readZip(bytes).map((entry) => entry.name)).toEqual(["a.csv"])
+    expect(await textOf(bytes, "a.csv")).toBe(sample)
+  })
+
+  it("reads an empty archive", () => {
+    expect(readZip(createZip([]))).toEqual([])
+  })
+
   it("rejects data that is not a ZIP archive", () => {
     expect(() => readZip(new TextEncoder().encode("day,score\n2026-01-01,80\n"))).toThrow(
       ZipFormatError

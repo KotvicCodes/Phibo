@@ -42,9 +42,14 @@ interface CentralRecord {
 export function readZip(data: ArrayBuffer | Uint8Array): ZipEntry[] {
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data)
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  const records = readCentralDirectory(bytes, view)
+  // When a name repeats, the last entry wins, as in other ZIP tools.
+  const byName = new Map<string, CentralRecord>()
 
-  return records.map((record) => ({
+  for (const record of readCentralDirectory(bytes, view)) {
+    byName.set(record.name, record)
+  }
+
+  return [...byName.values()].map((record) => ({
     name: record.name,
     isDirectory: record.name.endsWith("/"),
     bytes: () => extractEntry(bytes, view, record),
@@ -52,26 +57,62 @@ export function readZip(data: ArrayBuffer | Uint8Array): ZipEntry[] {
   }))
 }
 
+// The end record is found by scanning backwards for its signature, but the
+// archive comment can contain the same bytes. Try each candidate from the
+// end and take the first that yields a valid, non-empty directory, falling
+// back to a valid empty one.
 function readCentralDirectory(bytes: Uint8Array, view: DataView) {
-  const endOffset = findEndOfCentralDirectory(view)
+  let empty: CentralRecord[] | null = null
+  let lastError: unknown = new ZipFormatError("Not a ZIP archive")
+
+  for (const endOffset of endRecordCandidates(view)) {
+    try {
+      const records = readDirectoryAt(bytes, view, endOffset)
+
+      if (records.length > 0) {
+        return records
+      }
+
+      empty ??= records
+    } catch (error) {
+      lastError = error
+    }
+  }
+
+  if (empty) {
+    return empty
+  }
+
+  throw lastError
+}
+
+function readDirectoryAt(bytes: Uint8Array, view: DataView, endOffset: number) {
   let entryCount = view.getUint16(endOffset + 10, true)
   let directorySize = view.getUint32(endOffset + 12, true)
   let directoryOffset = view.getUint32(endOffset + 16, true)
+
+  // Offsets in the archive are relative to its own start. Data prepended
+  // to the archive (a self-extracting stub, for example) shifts every
+  // offset by the same amount, which the classic end record reveals.
+  let prefix: number
 
   if (entryCount === 0xffff || directorySize === 0xffffffff || directoryOffset === 0xffffffff) {
     const zip64 = readZip64End(view, endOffset)
     entryCount = zip64.entryCount
     directorySize = zip64.directorySize
     directoryOffset = zip64.directoryOffset
+    prefix = 0
+  } else {
+    prefix = endOffset - (directoryOffset + directorySize)
   }
 
-  if (directoryOffset + directorySize > endOffset) {
+  if (prefix < 0 || directoryOffset + directorySize + prefix > endOffset) {
     throw new ZipFormatError("Central directory is out of range")
   }
 
   const decoder = new TextDecoder()
   const records: CentralRecord[] = []
-  let cursor = directoryOffset
+  let cursor = directoryOffset + prefix
 
   for (let index = 0; index < entryCount; index += 1) {
     requireRange(view, cursor, 46)
@@ -98,6 +139,7 @@ function readCentralDirectory(bytes: Uint8Array, view: DataView) {
     }
 
     applyZip64Extra(view, extraStart, extraLength, record)
+    record.localHeaderOffset += prefix
     records.push(record)
     cursor = extraStart + extraLength + commentLength
   }
@@ -105,16 +147,14 @@ function readCentralDirectory(bytes: Uint8Array, view: DataView) {
   return records
 }
 
-function findEndOfCentralDirectory(view: DataView) {
+function* endRecordCandidates(view: DataView) {
   const lowest = Math.max(0, view.byteLength - maxEndRecordSearch)
 
   for (let offset = view.byteLength - 22; offset >= lowest; offset -= 1) {
     if (view.getUint32(offset, true) === endOfCentralDirectorySignature) {
-      return offset
+      yield offset
     }
   }
-
-  throw new ZipFormatError("Not a ZIP archive")
 }
 
 function readZip64End(view: DataView, endOffset: number) {
