@@ -129,8 +129,12 @@ export function memo<A extends readonly unknown[], R>(
       lastArgs.length !== args.length ||
       lastArgs.some((value, index) => !Object.is(value, args[index]))
     ) {
+      // Commit only after compute succeeds, so a throw leaves no cached
+      // result paired with arguments it was not computed from.
+      const result = compute(...args)
+
       lastArgs = args
-      lastResult = compute(...args)
+      lastResult = result
     }
 
     return lastResult

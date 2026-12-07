@@ -289,6 +289,22 @@ describe("component lifecycle", () => {
     expect(container.childNodes).toHaveLength(0)
   })
 
+  it("memo retries a computation that threw instead of serving a stale result", () => {
+    const compute = vi.fn((value: string) => {
+      if (value === "b" && compute.mock.calls.length === 2) {
+        throw new Error("failed")
+      }
+
+      return value.toUpperCase()
+    })
+    const cached = memo(compute)
+
+    expect(cached("a")).toBe("A")
+    expect(() => cached("b")).toThrow("failed")
+    expect(cached("b")).toBe("B")
+    expect(compute).toHaveBeenCalledTimes(3)
+  })
+
   it("memo recomputes only when an argument changes identity", () => {
     const compute = vi.fn((list: number[], factor: number) =>
       list.map((value) => value * factor)
