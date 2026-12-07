@@ -1,0 +1,228 @@
+/* Optimal view. Class prefix: optimal */
+
+.optimal-method {
+  border: 1px solid #d8d8cc;
+  border-radius: 8px;
+  margin: 0.7rem 0 1rem;
+}
+
+.optimal-method summary {
+  color: #4f5f53;
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 800;
+  list-style: none;
+  padding: 0.55rem 0.9rem;
+}
+
+.optimal-method summary::marker {
+  content: "";
+}
+
+.optimal-method summary::-webkit-details-marker {
+  display: none;
+}
+
+.optimal-method summary::after {
+  color: #6f786f;
+  content: "+";
+  float: right;
+  font-weight: 900;
+}
+
+.optimal-method[open] summary::after {
+  content: "–";
+}
+
+.optimal-method ul {
+  color: #5d685e;
+  display: grid;
+  font-size: 0.85rem;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0 0.9rem 0.75rem 2rem;
+}
+
+.optimal-tag-list {
+  border: 1px solid #d8d8cc;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.optimal-tag-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(120px, 1fr) 58px 1.7rem;
+  gap: 0.9rem;
+  align-items: center;
+  padding: 0.55rem 0.9rem;
+}
+
+.optimal-tag-row + .optimal-tag-row {
+  border-top: 1px solid #e6e2d6;
+}
+
+.optimal-tag-row:hover {
+  background: rgba(255, 252, 246, 0.62);
+}
+
+.optimal-tag-name {
+  min-width: 0;
+}
+
+.optimal-tag-name strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.optimal-tag-name span {
+  color: #6f786f;
+  display: block;
+  font-size: 0.74rem;
+  font-weight: 600;
+  margin-top: 0.15rem;
+}
+
+.optimal-tag-title {
+  align-items: center;
+  display: flex;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.optimal-tag-title strong {
+  min-width: 0;
+}
+
+/* Undo the tag-name span rules for the badge. */
+.optimal-tag-title .confidence-badge {
+  color: #4f5f53;
+  display: inline-block;
+  flex: none;
+  font-size: 0.68rem;
+  font-weight: 800;
+  margin-top: 0;
+  white-space: nowrap;
+}
+
+.optimal-tag-row.low-confidence:not(:hover) {
+  opacity: 0.62;
+}
+
+.optimal-mode-note {
+  color: #6f786f;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  margin-bottom: 0.55rem;
+}
+
+.optimal-tag-value {
+  font-size: 1.05rem;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.optimal-tag-value.excellent {
+  color: #1e2c64;
+}
+
+.optimal-tag-value.positive {
+  color: #4f8a63;
+}
+
+.optimal-tag-value.neutral {
+  color: #17201b;
+}
+
+.optimal-tag-value.warning {
+  color: #a8423e;
+}
+
+.optimal-tag-value.negative {
+  color: #a8423e;
+}
+
+.optimal-tag-action {
+  appearance: none;
+  align-items: center;
+  background: transparent;
+  border: 1px solid #cbd3c3;
+  border-radius: 999px;
+  box-sizing: border-box;
+  color: #4f5f53;
+  cursor: pointer;
+  display: flex;
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 900;
+  height: 1.7rem;
+  justify-content: center;
+  line-height: 1;
+  padding: 0;
+  width: 1.7rem;
+}
+
+.optimal-tag-action:hover {
+  background: #fffcf6;
+  border-color: #8b957f;
+}
+
+.optimal-list-heading {
+  align-items: center;
+  display: flex;
+  gap: 0.8rem;
+  justify-content: space-between;
+  margin-bottom: 0.55rem;
+}
+
+.optimal-list-heading h3 {
+  font-size: 0.95rem;
+  margin: 0;
+}
+
+.optimal-reset {
+  appearance: none;
+  background: transparent;
+  border: 1px solid #cbd3c3;
+  border-radius: 999px;
+  color: #4f5f53;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 800;
+  padding: 0.3rem 0.8rem;
+}
+
+.optimal-reset:hover {
+  background: rgba(255, 252, 246, 0.62);
+  border-color: #8b957f;
+}
+
+.optimal-others {
+  margin: 0.9rem 0 0;
+}
+
+.optimal-others .optimal-tag-list {
+  border: none;
+  border-radius: 0;
+  border-top: 1px solid #e6e2d6;
+}
+
+.metric-card .optimal-vs {
+  color: #4f8a63;
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 800;
+  margin-top: 0.35rem;
+}
+
+.metric-card .optimal-vs.down {
+  color: #a8423e;
+}
+
+@media (max-width: 560px) {
+  .optimal-tag-row {
+    grid-template-columns: minmax(0, 1fr) 52px 1.7rem;
+  }
+}
