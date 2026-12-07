@@ -238,6 +238,11 @@ export function createInsightsView(
         return
       }
       effectsReady = false
+      // The previous data's fits must not pair with the new observed
+      // numbers while the new fits compute; without models, discoveries
+      // fall back to observed values, as they do at mount.
+sleepEffects = null
+readinessEffects = null
       deferToIdle(() => {
         if (token !== effectsToken) return
         sleepEffects = calculateTagEffectsMemoized(
