@@ -219,8 +219,7 @@ export function createExploreView(
 ): Component<ExploreViewProps> {
   let props = initialProps
 
-  // Saved selections are restored before the first render, where the
-  // Svelte version restored them on mount.
+  // Saved selections are restored before the first render.
   let exploreChartMode: ChartMode = getSavedExploreChartMode()
   let tagSearch = ""
   let selectedExploreTags: string[] = getSavedTagList(exploreTagsSettingKey)
@@ -267,8 +266,8 @@ export function createExploreView(
   let scoreModelsReady = false
   let scoreModelsToken = 0
 
-  // Mirrors a Svelte two-way binding: the local copy updates at once and
-  // the dashboard hears about it.
+  // Works like a two-way binding: the local copy updates at once and the
+  // dashboard hears about it.
   function set(patch: Partial<ExploreViewState>) {
     props = { ...props, ...patch }
     props.onChange(patch)

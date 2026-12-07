@@ -38,7 +38,7 @@ describe("h and createRoot", () => {
     expect(() => setup(() => h("a", { href: "https://example.com" }))).not.toThrow()
   })
 
-  it("renders boolean, aria, class, and style attributes like Svelte", () => {
+  it("renders boolean, aria, class, and style attributes", () => {
     let pressed = true
     const { container, root } = setup(() =>
       h("button", {

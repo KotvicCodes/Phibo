@@ -121,8 +121,8 @@ export function createTagsView(
   let selectedDayComment = ""
   let tagPickerCreateLabel: string | null = null
 
-  // Mirrors a Svelte two-way binding: the local copy updates at once and
-  // the dashboard hears about it.
+  // Works like a two-way binding: the local copy updates at once and the
+  // dashboard hears about it.
   function set(patch: Partial<TagsViewState>) {
     props = { ...props, ...patch }
     props.onChange(patch)

@@ -238,8 +238,8 @@ export function createTimelineChart(
     )
   }
 
-  // The scales catch up with the new view on the next render, like the
-  // reactive scales of the Svelte version did.
+  // The scales catch up with the new view on the next render, so a handler
+  // that inspects right after a view change still uses the previous scale.
   function setView(next: ZoomWindow) {
     view = next
 

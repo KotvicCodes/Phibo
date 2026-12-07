@@ -106,8 +106,8 @@ export function createSettingsView(
   let duplicateTagIds: string[] = []
   let allKnownTags: string[] = []
 
-  // Mirrors a Svelte two-way binding: the local copy updates at once and
-  // the dashboard hears about it.
+  // Works like a two-way binding: the local copy updates at once and the
+  // dashboard hears about it.
   function set(patch: Partial<SettingsViewState>) {
     props = { ...props, ...patch }
     props.onChange(patch)

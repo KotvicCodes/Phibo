@@ -129,8 +129,11 @@ Before shipping code changes, run:
 
 ```sh
 npx tsc --noEmit --skipLibCheck
+npm run audit:css
 npm run build
 ```
+
+`npm run audit:css` flags unused classes in `shared.css` and any component stylesheet rule that lacks its component's class prefix.
 
 Run the test suite (the analysis math is heavily covered):
 
@@ -148,13 +151,15 @@ pkill -f "plasmo dev"
 ## Project Structure
 
 ```text
-src/dashboard/DashboardPage.svelte   Dashboard shell (nav, data loading, import, sync)
-src/dashboard/*View.svelte           Per-view components (Insights, Explore, Optimal, Tags, Settings)
+src/ui/                              In-house view layer: h(), keyed DOM patching, component pattern
+src/dashboard/dashboardPage.ts       Dashboard shell (nav, data loading, import, sync)
+src/dashboard/*View.ts               Per-view components (Insights, Explore, Optimal, Tags, Settings)
+src/dashboard/charts/                Explore timeline and scatter charts (SVG)
 src/lib/analysis/                    Observed contrasts, ridge model, confidence, Optimal
 src/lib/oura/                        Oura import, sync, and normalization
 src/lib/db/                          Dexie database schema and types
-src/popup/                           Extension popup
-src/tabs/dashboard.svelte            Dashboard tab entry point
+src/popup/                           Extension popup (index.tsx is plain TS, no JSX)
+src/tabs/dashboard.ts                Dashboard tab entry point
 assets/                              Extension icons and mark
 ```
 
@@ -163,6 +168,8 @@ assets/                              Extension icons and mark
 - Treat Oura data as sensitive. Do not log raw metric values, tag comments, tokens, or personal dates casually.
 - Prefer the file-import flow over API-key sync.
 - Keep the dashboard dense, practical, and analysis-first.
+- The UI is plain TypeScript, DOM, and CSS with no framework. Each component is a function returning `{ update(props), render(), destroy() }`; `render()` describes the DOM with `h()` from `src/ui/dom.ts`, and every listener, observer, and timer a component adds is released in `destroy()`. Text reaches the DOM only as text nodes, so never use `innerHTML` or similar with any value.
+- Each component's styles live in a `.css` file next to it, and every class in that file starts with the prefix named in its header comment, so no rule styles another component. Shared classes live in `src/dashboard/shared.css`.
 - The analysis is the differentiating feature: when you change the math, add or update tests in `src/lib/analysis/` and confirm they fail against the old behavior first.
 - For user-visible extension changes, bump the version in both `package.json` and `package-lock.json`.
 ```

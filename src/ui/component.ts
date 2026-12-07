@@ -18,7 +18,7 @@ import {
 // outside a DOM event handler (an awaited promise, a timer, a window
 // listener) it calls invalidate(); DOM event handlers re-render on their own.
 // Derived values are recomputed in render() through memo(), so they only
-// change when their inputs change, like Svelte's $: statements.
+// change when their inputs change.
 export interface Component<P> {
   update(props: P): void
   render(): Child
@@ -116,8 +116,7 @@ export function mountComponent<P>(
 }
 
 // Caches the last result and recomputes only when an argument changes
-// identity, the same rule Svelte uses to rerun a $: statement. Also used
-// for side effects that must run once per input change.
+// identity. Also used for side effects that must run once per input change.
 export function memo<A extends readonly unknown[], R>(
   compute: (...args: A) => R
 ): (...args: A) => R {

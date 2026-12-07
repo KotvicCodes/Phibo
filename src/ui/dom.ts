@@ -18,7 +18,7 @@ export type ClassValue =
   | ClassValue[]
   | Record<string, boolean | null | undefined>
 
-// A Svelte-style action: runs once the element is in the document, gets
+// An action: runs once the element is in the document, gets
 // the new parameter on updates, and cleans up when the element is removed.
 export interface ActionResult<P> {
   update?(parameter: P): void
@@ -77,9 +77,8 @@ export type Child = VNode | string | number | boolean | null | undefined | Child
 
 const svgNamespace = "http://www.w3.org/2000/svg"
 
-// Attributes where presence means true, like Svelte's boolean attribute
-// list. Every other attribute renders false as the string "false", which
-// is what aria-* attributes need.
+// Attributes where presence means true. Every other attribute renders false
+// as the string "false", which is what aria-* attributes need.
 const booleanAttributes = new Set([
   "allowfullscreen",
   "autofocus",
@@ -118,7 +117,7 @@ export function h(tag: string, props?: Props | null, ...children: Child[]): VEle
 // Every argument position of h() is a slot, like a position in a template.
 // A conditional child that renders nothing keeps its slot, so siblings after
 // it are not mistaken for each other when it appears or disappears. Lists
-// match items by key when given, else by index, like Svelte's {#each}.
+// match items by key when given, else by index.
 function normalizeChild(
   child: Child,
   slot: string,

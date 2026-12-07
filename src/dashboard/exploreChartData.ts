@@ -376,7 +376,7 @@ export interface ChartTooltipContent {
   tags: string[]
 }
 
-// Tooltip text for one day. Svelte renders it as text, so tag names from
+// Tooltip text for one day. The chart renders it as text, so tag names from
 // import files never become markup.
 export function tooltipContent(
   point: ChartPoint,

@@ -1,6 +1,6 @@
 // Pure chart geometry for the in-house Explore charts: linear scales, axis
 // ticks, zoom windows, and point lookup. No DOM access, so every rule here
-// is unit-testable and the Svelte components only render and route input.
+// is unit-testable and the chart components only render and route input.
 
 export interface LinearScale {
   (value: number): number
