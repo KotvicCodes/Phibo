@@ -38,6 +38,29 @@ describe("h and createRoot", () => {
     expect(() => setup(() => h("a", { href: "https://example.com" }))).not.toThrow()
   })
 
+  it("rejects script URLs hidden by tabs, newlines, carriage returns, or case", () => {
+    for (const href of [
+      "java\tscript:alert(1)",
+      "java\nscript:alert(1)",
+      "java\rscript:alert(1)",
+      "\n\tJaVa\r\nScRiPt:alert(1)",
+      "\u0000 javascript:alert(1)",
+      "VBScript:msgbox(1)",
+      "vb\nscript:msgbox(1)"
+    ]) {
+      expect(() => setup(() => h("a", { href })), JSON.stringify(href)).toThrow()
+    }
+
+    expect(() => setup(() => h("img", { src: "java\nscript:alert(1)" }))).toThrow()
+  })
+
+  it("rejects data URLs where they would navigate but allows them as images", () => {
+    expect(() => setup(() => h("a", { href: "data:text/html,<script>alert(1)</script>" }))).toThrow()
+    expect(() => setup(() => h("a", { href: "da\nta:text/html,x" }))).toThrow()
+    expect(() => setup(() => h("form", { action: "DATA:text/html,x" }))).toThrow()
+    expect(() => setup(() => h("img", { src: "data:image/png;base64,AAAA" }))).not.toThrow()
+  })
+
   it("renders boolean, aria, class, and style attributes", () => {
     let pressed = true
     const { container, root } = setup(() =>

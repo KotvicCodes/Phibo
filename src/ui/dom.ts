@@ -96,7 +96,22 @@ const booleanAttributes = new Set([
 
 const forbiddenProps = new Set(["innerhtml", "outerhtml", "srcdoc"])
 const urlAttributes = new Set(["href", "src", "action", "formaction", "xlink:href"])
-const scriptUrlPattern = /^[\s\u0000-\u001f]*(javascript|vbscript):/i
+// Attributes that navigate, where a data: URL could carry a document.
+const navigationAttributes = new Set(["href", "action", "formaction", "xlink:href"])
+// Browsers drop ASCII tabs and newlines anywhere in a URL, and leading
+// control characters and spaces, before they read the scheme, so the checks
+// run on the URL the browser will actually see.
+const scriptUrlPattern = /^[\u0000-\u0020]*(javascript|vbscript):/i
+const dataUrlPattern = /^[\u0000-\u0020]*data:/i
+
+function isUnsafeUrl(name: string, value: string) {
+  const url = value.replace(/[\t\n\r]/g, "")
+
+  return (
+    scriptUrlPattern.test(url) ||
+    (navigationAttributes.has(name) && dataUrlPattern.test(url))
+  )
+}
 
 export function h(tag: string, props?: Props | null, ...children: Child[]): VElement {
   const normalized: VNode[] = []
@@ -192,7 +207,7 @@ function assertSafeProp(name: string, value: unknown) {
   if (
     urlAttributes.has(lower) &&
     typeof value === "string" &&
-    scriptUrlPattern.test(value)
+    isUnsafeUrl(lower, value)
   ) {
     throw new Error(`Unsafe URL in ${name}`)
   }
