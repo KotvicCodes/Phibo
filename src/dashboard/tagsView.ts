@@ -65,6 +65,28 @@ export interface TagsViewProps extends TagsViewState {
 const stripDaySlot = 38
 const stripWindowBuffer = 15
 
+type TagDay = ReturnType<typeof buildTagDays>[number]
+
+// Display strings for a daily log row, cached per day object. The day list
+// is memoized, so a re-render that only scrolls the strip or changes the
+// selection or filter reuses them; changed tag data brings new day objects
+// and fresh strings.
+const logRowTexts = new WeakMap<TagDay, { date: string; tags: string }>()
+
+function logRowText(day: TagDay) {
+  let text = logRowTexts.get(day)
+
+  if (!text) {
+    text = {
+      date: formatDate(day.date),
+      tags: formatTagList(day.activeGroups.map((group) => group.label))
+    }
+    logRowTexts.set(day, text)
+  }
+
+  return text
+}
+
 function withSnapshotNote(
   rows: DeletedTagIdRow[],
   date: string,
@@ -842,7 +864,7 @@ export function createTagsView(
                           h(
                             "div",
                             { class: "log-date" },
-                            h("strong", null, formatDate(day.date)),
+                            h("strong", null, logRowText(day).date),
                             " ",
                             h("small", null, day.date)
                           ),
@@ -867,7 +889,7 @@ export function createTagsView(
                           h(
                             "div",
                             { class: "log-date" },
-                            h("strong", null, formatDate(day.date)),
+                            h("strong", null, logRowText(day).date),
                             " ",
                             h("small", null, day.date)
                           ),
@@ -875,9 +897,7 @@ export function createTagsView(
                           h(
                             "span",
                             null,
-                            formatTagList(
-                              day.activeGroups.map((group) => group.label)
-                            )
+                            logRowText(day).tags
                           )
                         )
                   })
