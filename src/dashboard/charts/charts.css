@@ -1,0 +1,120 @@
+/* Explore charts. Class prefix: chart */
+
+.chart-box {
+  border-top: 1px solid #d8d8cc;
+  padding-block: 0.65rem;
+  position: relative;
+  width: 100%;
+}
+
+.chart-svg {
+  display: block;
+  font-family: inherit;
+  overflow: visible;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Vertical swipes still scroll the page; horizontal drags and pinches
+   reach the timeline. Set on the svg itself because browsers do not apply
+   touch-action to shapes inside it. */
+.chart-svg.chart-timeline-svg {
+  touch-action: pan-y;
+}
+
+.chart-frame text {
+  fill: #6f786f;
+  font-size: 12px;
+}
+
+.chart-frame .chart-axis-name {
+  font-weight: 700;
+}
+
+.chart-focus-ring {
+  fill: none;
+  pointer-events: none;
+  stroke: #9ca69a;
+  stroke-width: 2;
+}
+
+.chart-trend-label {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.chart-scatter-hit {
+  fill: transparent;
+  outline: none;
+}
+
+.chart-scatter-hit.pointing {
+  cursor: pointer;
+}
+
+.chart-timeline-hit {
+  cursor: crosshair;
+  outline: none;
+  fill: transparent;
+}
+
+.chart-timeline-hit.zoomed {
+  cursor: grab;
+}
+
+.chart-timeline-hit.panning {
+  cursor: grabbing;
+}
+
+.chart-slider-filler {
+  cursor: move;
+}
+
+.chart-slider-handle {
+  cursor: ew-resize;
+  outline: none;
+}
+
+.chart-slider-handle:focus-visible .chart-handle-bar {
+  stroke: #17201b;
+  stroke-width: 1.5;
+}
+
+.chart-slider-label {
+  fill: #6f786f;
+  font-size: 12px;
+  paint-order: stroke;
+  pointer-events: none;
+  stroke: #fbf7ef;
+  stroke-linejoin: round;
+  stroke-width: 4px;
+}
+
+.chart-tooltip {
+  background: #ffffff;
+  border: 1px solid #ffffff;
+  border-radius: 4px;
+  box-shadow: 1px 2px 10px rgba(0, 0, 0, 0.2);
+  box-sizing: border-box;
+  color: #666666;
+  font-size: 14px;
+  left: 0;
+  line-height: 1.5;
+  max-width: min(300px, 100%);
+  padding: 10px;
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  white-space: nowrap;
+  z-index: 2;
+}
+
+.chart-tooltip-tags {
+  line-height: 1.45;
+  max-width: 260px;
+  white-space: normal;
+}
+
+.chart-tooltip-tags span {
+  white-space: nowrap;
+}

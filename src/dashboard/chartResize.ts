@@ -1,4 +1,4 @@
-// Svelte action reporting an element's content width whenever it changes,
+// View action reporting an element's content width whenever it changes,
 // so charts redraw at the new size instead of stretching.
 export function observeWidth(node: HTMLElement, onWidth: (width: number) => void) {
   let callback = onWidth
