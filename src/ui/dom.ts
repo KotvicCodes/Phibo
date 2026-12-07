@@ -204,10 +204,13 @@ function assertSafeProp(name: string, value: unknown) {
     throw new Error(`Unsupported property: ${name}`)
   }
 
+  // Checks the exact string setAttribute will write, so a non-string value
+  // (an array, an object with toString) cannot slip a script URL past it.
   if (
     urlAttributes.has(lower) &&
-    typeof value === "string" &&
-    isUnsafeUrl(lower, value)
+    value !== null &&
+    value !== undefined &&
+    isUnsafeUrl(lower, `${value}`)
   ) {
     throw new Error(`Unsafe URL in ${name}`)
   }

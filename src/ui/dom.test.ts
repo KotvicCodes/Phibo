@@ -61,6 +61,14 @@ describe("h and createRoot", () => {
     expect(() => setup(() => h("img", { src: "data:image/png;base64,AAAA" }))).not.toThrow()
   })
 
+  it("checks the string a non-string url value turns into", () => {
+    expect(() => setup(() => h("a", { href: ["javascript:alert(1)"] }))).toThrow()
+    expect(() =>
+      setup(() => h("a", { href: { toString: () => "java\nscript:alert(1)" } }))
+    ).toThrow()
+    expect(() => setup(() => h("a", { href: undefined }))).not.toThrow()
+  })
+
   it("renders boolean, aria, class, and style attributes", () => {
     let pressed = true
     const { container, root } = setup(() =>
