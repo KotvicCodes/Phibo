@@ -105,6 +105,9 @@ export interface ExploreViewProps extends ExploreViewState {
   // receives, so the model memo is shared across the two views.
   dailyMetrics: DailyMetricRow[]
   availableTags: string[]
+  // False until the dashboard has read the stored tags, so an empty list
+  // before then does not prune the restored selection.
+  tagsLoaded: boolean
   tagNightCounts: Map<string, number>
   showTagCounts: boolean
   tagSortMode: TagSortMode
@@ -821,12 +824,14 @@ export function createExploreView(
       hoveredExploreDate
     } = props
 
-    // Skip the prune while availableTags is still empty: before the
-    // dashboard's async data load finishes it would wipe the restored
-    // selection and the save below would store the emptied list. Saved
-    // labels are matched case-insensitively onto the current spelling, so
-    // a selection survives a case-only change of the display label.
-    if (availableTags.length > 0) {
+    // Skip the prune until the tags have loaded: before the dashboard's
+    // async data load finishes it would wipe the restored selection and the
+    // save below would store the emptied list. Once loaded, an empty list
+    // prunes too, so a selection whose tags were all deleted cannot linger
+    // as a filter the picker no longer offers. Saved labels are matched
+    // case-insensitively onto the current spelling, so a selection survives
+    // a case-only change of the display label.
+    if (availableTags.length > 0 || props.tagsLoaded) {
       const validExploreTags = matchSavedTagLabels(
         selectedExploreTags,
         availableTags

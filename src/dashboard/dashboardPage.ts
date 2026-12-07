@@ -133,6 +133,9 @@ export function createDashboardPage(
   // stored values.
   let exploreSettingsRestored = false
   let dedupeUndoRestored = false
+  // Set once the stored tags have been read, so a view can tell an empty
+  // tag list from one that has not loaded yet.
+  let tagsLoaded = false
 
   let importModal: Component<ImportModalProps> | null = null
   let currentView: ActiveView | null = null
@@ -292,6 +295,7 @@ export function createDashboardPage(
 
     savedOuraToken = savedToken ?? null
     tagEntries = savedTags
+    tagsLoaded = true
     deletedTagRows = savedDeletedRows
     lastDedupeIds = getSavedDedupeIds(savedDeletedRows)
     dedupeUndoRestored = true
@@ -662,6 +666,7 @@ export function createDashboardPage(
     ])
 
     tagEntries = savedTags
+    tagsLoaded = true
     deletedTagRows = savedDeletedRows
     // Always replace the metrics, even with an empty list: after a wipe in
     // another tab, keeping the old rows would show deleted data.
@@ -721,6 +726,7 @@ export function createDashboardPage(
         analysisEntries: effectiveTagEntries,
         dailyMetrics,
         availableTags,
+        tagsLoaded,
         tagNightCounts,
         showTagCounts,
         tagSortMode,
