@@ -30,7 +30,6 @@
   let width = 0
   let svg: SVGSVGElement
   let inspected = -1
-  let anchor: { x: number; y: number } | null = null
   let keyboardInspect = false
   let plotFocused = false
 
@@ -54,8 +53,14 @@
     .map((_, index) => index)
     .sort((a, b) => placed[a].px - placed[b].px || placed[b].py - placed[a].py)
   $: selectedIndex = model.points.findIndex((point) => point.date === selectedDate)
+  // Points belong to the model, so an inspected index from an older model
+  // would point at the wrong day. Assigning inspected here (not inside a
+  // helper) lets Svelte order this before everything derived from it.
+  $: inspected = inspectionAfterModelChange(model)
   $: inspectedPlaced = inspected >= 0 ? placed[inspected] ?? null : null
-  $: model, clearInspection()
+  // The tooltip sits at the inspected point's current position, so it
+  // follows the point through a resize.
+  $: anchor = inspectedPlaced ? { x: inspectedPlaced.px, y: inspectedPlaced.py } : null
 
   $: xTicks = valueTicks(model.xBounds).map((value) => ({
     px: xScale(value),
@@ -68,23 +73,28 @@
   $: summary = scatterSummary(model)
   $: clipId = `scatter-clip-${Math.round(Math.random() * 1e9)}`
 
+  function inspectionAfterModelChange(_next: ScatterModel) {
+    if (inspected !== -1) {
+      dispatch("hover", "")
+    }
+
+    return -1
+  }
+
   function clearInspection() {
     if (inspected !== -1) {
       inspected = -1
-      anchor = null
       dispatch("hover", "")
     }
   }
 
-  function inspect(index: number, at: { x: number; y: number } | null) {
+  function inspect(index: number) {
     const target = placed[index]
 
     if (!target) {
       clearInspection()
       return
     }
-
-    anchor = at ?? { x: target.px, y: target.py }
 
     if (index !== inspected) {
       inspected = index
@@ -106,11 +116,11 @@
   function handlePointerMove(event: PointerEvent) {
     if (event.pointerType === "touch") return
 
-    const { x, y, index } = pointAt(event)
+    const { index } = pointAt(event)
     keyboardInspect = false
 
     if (index >= 0) {
-      inspect(index, { x, y })
+      inspect(index)
     } else {
       clearInspection()
     }
@@ -119,11 +129,11 @@
   function handlePointerUp(event: PointerEvent) {
     if (event.pointerType === "mouse" && event.button !== 0) return
 
-    const { x, y, index } = pointAt(event)
+    const { index } = pointAt(event)
     keyboardInspect = false
 
     if (index >= 0) {
-      inspect(index, { x, y })
+      inspect(index)
       dispatch("selectDay", placed[index].point.date)
     } else if (event.pointerType === "touch") {
       clearInspection()
@@ -160,7 +170,7 @@
     }
 
     keyboardInspect = true
-    inspect(keyboardOrder[next], null)
+    inspect(keyboardOrder[next])
   }
 
   function handleKeydown(event: KeyboardEvent) {
