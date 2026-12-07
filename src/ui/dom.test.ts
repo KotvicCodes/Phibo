@@ -97,6 +97,42 @@ describe("h and createRoot", () => {
     expect(container.querySelectorAll("li")).toHaveLength(3)
   })
 
+  it("stops mounting once a mount callback destroys the root", () => {
+    const mounted: string[] = []
+    const container = document.createElement("div")
+    document.body.appendChild(container)
+    const root = createRoot(container, () => [
+      h("p", { ref: (node) => node && root.destroy() }),
+      h("p", { use: [action(() => void mounted.push("late"))] })
+    ])
+
+    root.flush(true)
+
+    expect(mounted).toEqual([])
+    expect(container.childNodes).toHaveLength(0)
+  })
+
+  it("runs an action's cleanup when its own initializer destroyed the root", () => {
+    const events: string[] = []
+    const container = document.createElement("div")
+    document.body.appendChild(container)
+    const root = createRoot(container, () =>
+      h("p", {
+        use: [
+          action(() => {
+            events.push("init")
+            root.destroy()
+            return { destroy: () => events.push("destroy") }
+          })
+        ]
+      })
+    )
+
+    root.flush(true)
+
+    expect(events).toEqual(["init", "destroy"])
+  })
+
   it("renders boolean, aria, class, and style attributes", () => {
     let pressed = true
     const { container, root } = setup(() =>

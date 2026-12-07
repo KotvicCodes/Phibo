@@ -378,10 +378,20 @@ function queueMount(node: Element, props: Props, ctx: PatchContext) {
       const state = getState(node, ctx)
 
       for (const binding of props.use) {
-        state.actions.push({
-          binding,
-          result: binding.action(node as HTMLElement, binding.parameter as never)
-        })
+        const result = binding.action(
+          node as HTMLElement,
+          binding.parameter as never
+        )
+
+        // The action itself can tear the node down (for example by
+        // destroying the root). Its cleanup was not registered yet, so run
+        // it now and mount nothing more on the released node.
+        if (elementStates.get(node) !== state) {
+          result?.destroy?.()
+          return
+        }
+
+        state.actions.push({ binding, result })
       }
     }
 

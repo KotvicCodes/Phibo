@@ -69,6 +69,12 @@ export function createRoot(container: Element, render: () => Child): Root {
       const pending = ctx.pending.splice(0)
 
       for (const run of pending) {
+        // A mount callback can destroy the root; the rest would then mount
+        // on detached nodes whose cleanup never runs.
+        if (destroyed) {
+          break
+        }
+
         run()
       }
     },
@@ -78,6 +84,7 @@ export function createRoot(container: Element, render: () => Child): Root {
       }
 
       destroyed = true
+      ctx.pending.length = 0
       releaseChildren(container, current)
       current = []
     }
