@@ -1,0 +1,387 @@
+/* Settings view. Class prefix: settings */
+
+.settings-row {
+  align-items: center;
+  border-block: 1px solid #d8d8cc;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1rem;
+  padding-block: 0.9rem;
+}
+
+.settings-row.tag-timing-setting {
+  align-items: start;
+}
+
+.settings-row strong {
+  display: block;
+  font-size: 1rem;
+}
+
+.settings-row p,
+.settings-summary p {
+  color: #6f786f;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  margin-top: 0.25rem;
+}
+
+.settings-row input {
+  accent-color: #1d2a22;
+  height: 1.25rem;
+  width: 1.25rem;
+}
+
+.settings-options {
+  display: grid;
+  gap: 0.55rem;
+  min-width: min(22rem, 100%);
+}
+
+.settings-option {
+  align-items: flex-start;
+  border: 1px solid #d8d8cc;
+  border-radius: 8px;
+  cursor: pointer;
+  display: grid;
+  gap: 0.55rem;
+  grid-template-columns: auto minmax(0, 1fr);
+  padding: 0.7rem;
+}
+
+.settings-option span {
+  display: grid;
+  gap: 0.18rem;
+  min-width: 0;
+}
+
+.settings-option small {
+  color: #6f786f;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.settings-summary {
+  display: grid;
+  gap: 0.15rem;
+  padding-top: 0.9rem;
+}
+
+.settings-row.delete-data-setting {
+  align-items: start;
+  border-top: 1px solid #d8d8cc;
+  margin-top: 0.4rem;
+}
+
+.settings-row.dedupe-setting {
+  align-items: start;
+  border-top: 0;
+}
+
+.settings-confirm-modal {
+  background: #fbf7ef;
+  border-radius: 12px;
+  box-shadow: 0 18px 48px rgba(23, 32, 27, 0.28);
+  display: grid;
+  gap: 0.7rem;
+  max-width: 460px;
+  padding: 1rem;
+  width: 100%;
+}
+
+.settings-confirm-modal h2 {
+  font-size: 1.15rem;
+}
+
+.settings-confirm-modal p {
+  color: #6f786f;
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+
+.settings-confirm-modal-actions {
+  display: grid;
+  gap: 0.5rem;
+  justify-items: center;
+  margin-top: 0.2rem;
+}
+
+.settings-confirm-button {
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 800;
+  max-width: 20rem;
+  min-height: 44px;
+  padding: 0.6rem 1rem;
+  width: 100%;
+}
+
+.settings-confirm-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+/* Green pushes the safe path; the no-backup option wears the danger red so
+   it reads as the risky choice. */
+.settings-confirm-button.primary {
+  background: #4f8a63;
+  border-color: #4f8a63;
+  color: #f8f3ea;
+}
+
+.settings-confirm-button.danger {
+  background: transparent;
+  border-color: #d2b5a5;
+  color: #8a3f2f;
+  font-size: 0.82rem;
+  font-weight: 700;
+  min-height: 38px;
+}
+
+.settings-confirm-button.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: #6f786f;
+  font-size: 0.82rem;
+  min-height: 34px;
+}
+
+.settings-delete-data-message {
+  color: #8a3f2f;
+  font-weight: 700;
+}
+
+.settings-delete-data-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.settings-delete-data-button,
+.settings-delete-data-cancel {
+  appearance: none;
+  border: 1px solid #d2b5a5;
+  border-radius: 8px;
+  background: #fbf7ef;
+  color: #8a3f2f;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 800;
+  min-height: 42px;
+  padding: 0.58rem 0.72rem;
+  white-space: nowrap;
+}
+
+.settings-delete-data-button.armed {
+  background: #8a3f2f;
+  border-color: #8a3f2f;
+  color: #f8f3ea;
+}
+
+.settings-delete-data-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.settings-delete-data-cancel {
+  border-color: #c5cbbd;
+  color: #17201b;
+}
+
+.settings-row.tag-backup-setting {
+  align-items: start;
+}
+
+.settings-row.rename-tag-setting {
+  align-items: start;
+  border-top: 0;
+}
+
+.settings-rename-modal {
+  background: #fbf7ef;
+  border-radius: 12px;
+  box-shadow: 0 18px 48px rgba(23, 32, 27, 0.28);
+  display: grid;
+  gap: 0.7rem;
+  max-height: min(80vh, 40rem);
+  max-width: 520px;
+  padding: 1rem;
+  width: 100%;
+}
+
+.settings-rename-modal-head {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+}
+
+.settings-rename-modal-head h2 {
+  font-size: 1.15rem;
+}
+
+.settings-rename-modal-close {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: #6f786f;
+  cursor: pointer;
+  font-size: 1.4rem;
+  line-height: 1;
+  padding: 0.1rem 0.4rem;
+}
+
+.settings-rename-modal-hint {
+  color: #6f786f;
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+
+/* Scrolls on its own so a large tag set never pushes the rename input off
+   the modal. */
+.settings-rename-modal-tags {
+  max-height: 40vh;
+  overflow-y: auto;
+  padding: 0.1rem;
+}
+
+.settings-rename-modal-form {
+  display: grid;
+  gap: 0.55rem;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.settings-rename-modal-form input {
+  background: #fbf7ef;
+  border: 1px solid #cdcfc2;
+  border-radius: 8px;
+  font: inherit;
+  min-width: 0;
+  padding: 0.5rem 0.65rem;
+}
+
+.settings-rename-modal-form button {
+  appearance: none;
+  background: #1d2a22;
+  border: 1px solid #1d2a22;
+  border-radius: 8px;
+  color: #f8f3ea;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 800;
+  padding: 0.5rem 0.9rem;
+  white-space: nowrap;
+}
+
+.settings-rename-modal-form button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.settings-tag-backup-message {
+  color: #17201b;
+  font-weight: 700;
+}
+
+.settings-tag-backup-message.is-error {
+  color: #8a3f2f;
+}
+
+.settings-tag-backup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.settings-tag-backup-button {
+  appearance: none;
+  background: #fbf7ef;
+  border: 1px solid #c5cbbd;
+  border-radius: 8px;
+  color: #17201b;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 800;
+  min-height: 42px;
+  padding: 0.58rem 0.72rem;
+  white-space: nowrap;
+}
+
+.settings-tag-backup-button:disabled,
+.settings-tag-backup-button.disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.settings-tag-backup-button input {
+  display: none;
+}
+
+.settings-summary span {
+  color: #6f786f;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.settings-metric-preferences {
+  display: grid;
+  gap: 0.8rem;
+  margin-top: 0.7rem;
+}
+
+.settings-metric-preference-group h4 {
+  color: #6f786f;
+  font-size: 0.72rem;
+  font-weight: 800;
+  margin: 0 0 0.35rem;
+  text-transform: uppercase;
+}
+
+.settings-metric-preference-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.settings-metric-preference-chips button {
+  appearance: none;
+  background: #f7f1e8;
+  border: 1px solid #d8d8cc;
+  border-radius: 999px;
+  color: #1f2520;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.28rem 0.62rem;
+}
+
+.settings-metric-preference-chips button.favorite {
+  background: #1e2c64;
+  border-color: #1e2c64;
+  color: #fbf7ef;
+}
+
+.settings-metric-preference-chips button.hidden-metric {
+  background: transparent;
+  color: #9ca69a;
+  text-decoration: line-through;
+}
+
+@media (max-width: 560px) {
+  .settings-row,
+  .settings-row.tag-timing-setting {
+    grid-template-columns: 1fr;
+  }
+}
