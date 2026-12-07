@@ -9,8 +9,7 @@ import type {
 } from "../lib/db/types"
 import {
   buildTagBackup,
-  parseTagBackup,
-  restoreTagBackup,
+  restoreTagBackupFile,
   TagBackupError
 } from "../lib/tags/backup"
 import {
@@ -115,16 +114,17 @@ export function createSettingsView(
   }
 
   const refreshStoredRowState = memo(
-    (_metrics: DailyMetricRow[], _entries: TagEntryRow[]) => {
+    (_metrics: DailyMetricRow[], _entries: TagEntryRow[], _deleted: DeletedTagIdRow[]) => {
       void (async () => {
         try {
-          const [metricCount, tagCount, runCount] = await Promise.all([
+          const [metricCount, tagCount, runCount, deletedCount] = await Promise.all([
             db.dailyMetrics.count(),
             db.tagEntries.count(),
-            db.importRuns.count()
+            db.importRuns.count(),
+            db.deletedTagIds.count()
           ])
-          hasStoredRows = metricCount + tagCount + runCount > 0
-          hasStoredTags = tagCount > 0
+          hasStoredRows = metricCount + tagCount + runCount + deletedCount > 0
+          hasStoredTags = tagCount + deletedCount > 0
           invalidate()
         } catch {
           // Counting is only a fallback; the loaded arrays still decide.
@@ -180,7 +180,7 @@ export function createSettingsView(
     invalidate()
   }
 
-  async function restoreTagBackupFile(event: Event) {
+  async function handleTagBackupFile(event: Event) {
     const input = event.currentTarget
 
     if (!(input instanceof HTMLInputElement)) {
@@ -200,8 +200,7 @@ export function createSettingsView(
     invalidate()
 
     try {
-      const { backup, invalidRows } = parseTagBackup(await file.text())
-      const result = await restoreTagBackup(backup)
+      const { invalidRows, ...result } = await restoreTagBackupFile(file)
 
       await reloadTagEntries()
 
@@ -253,6 +252,8 @@ export function createSettingsView(
   // Clicking a chip toggles it off if it is already the target, otherwise
   // picks it and pre-fills the input with its current label.
   function selectRenameChip(tag: string) {
+    if (isRenamingTag) return
+
     if (renameTargetTag === tag) {
       renameTargetTag = ""
       renameInput = ""
@@ -268,7 +269,7 @@ export function createSettingsView(
   async function applyTagRename(event: SubmitEvent) {
     event.preventDefault()
 
-    if (!renameTargetTag) {
+    if (!renameTargetTag || isRenamingTag) {
       return
     }
 
@@ -309,17 +310,18 @@ export function createSettingsView(
     )
 
     if (takenBy) {
-      renameMessage = `Another tag is already named ${formatTagLabel(takenBy)}.`
+      renameMessage = "Another tag already uses that name."
       renameError = true
       return
     }
 
+    const sourceLabel = renameTargetTag
     isRenamingTag = true
 
     try {
-      const { renamedCount } = await renameTag(renameTargetTag, label)
+      const { renamedCount } = await renameTag(sourceLabel, label)
 
-      props.onTagRenamed(renameTargetTag, label)
+      props.onTagRenamed(sourceLabel, label)
       await reloadTagEntries()
       renameMessage = `Renamed ${renamedCount} entries to ${formatTagLabel(label)}.`
       renameError = false
@@ -362,6 +364,8 @@ export function createSettingsView(
   })
 
   async function confirmRemoveDuplicates(withBackup: boolean) {
+    if (isDeduping) return
+    const confirmedDuplicateIds = [...duplicateTagIds]
     isDeduping = true
 
     try {
@@ -378,7 +382,7 @@ export function createSettingsView(
         }
       }
 
-      const result = await deleteTagEntries(duplicateTagIds)
+      const result = await deleteTagEntries(confirmedDuplicateIds)
       const removedIds = new Set(result.deletedIds)
 
       set({
@@ -697,6 +701,7 @@ export function createSettingsView(
                     key: tag,
                     type: "button",
                     class: { active: renameTargetTag === tag },
+                    disabled: isRenamingTag,
                     on: { click: () => selectRenameChip(tag) }
                   },
                   formatTagLabel(tag)
@@ -728,6 +733,7 @@ export function createSettingsView(
             h("input", {
               type: "text",
               "aria-label": "New tag name",
+              disabled: isRenamingTag,
               placeholder: "New name",
               value: renameInput,
               on: {
@@ -748,9 +754,11 @@ export function createSettingsView(
   }
 
   function render(): Child {
-    refreshStoredRowState(props.dailyMetrics, props.tagEntries)
+    refreshStoredRowState(props.dailyMetrics, props.tagEntries, props.deletedTagRows)
 
-    const hasLocalData = props.dailyMetrics.length > 0 || hasStoredRows
+    const hasLocalData =
+      props.dailyMetrics.length > 0 || props.tagEntries.length > 0 ||
+      props.deletedTagRows.length > 0 || hasStoredRows
     const hasExportableTags =
       props.tagEntries.length > 0 ||
       props.deletedTagRows.length > 0 ||
@@ -910,7 +918,7 @@ export function createSettingsView(
                 type: "file",
                 accept: ".json,application/json",
                 disabled: isRestoringTagBackup,
-                on: { change: restoreTagBackupFile }
+                on: { change: handleTagBackupFile }
               })
             )
           )

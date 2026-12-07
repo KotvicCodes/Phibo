@@ -1,5 +1,6 @@
 import { db } from "../db"
 import { isCalendarDate } from "../calendarDate"
+import { assertImportRunActive, ImportRunCancelledError } from "../oura/importRun"
 import { getDayNoteStates, withDayNote } from "./store"
 import type { DeletedTagIdRow, TagEntryRow } from "../db/types"
 
@@ -166,13 +167,15 @@ function parseDeletedTagIdRow(row: unknown): DeletedTagIdRow | null {
 }
 
 export async function restoreTagBackup(
-  backup: PhiboTagBackup
+  backup: PhiboTagBackup,
+  importRunId?: string
 ): Promise<Omit<TagRestoreResult, "invalidRows">> {
   let added = 0
   let skipped = 0
   let deleted = 0
 
-  await db.transaction("rw", db.tagEntries, db.deletedTagIds, async () => {
+  await db.transaction("rw", db.tagEntries, db.deletedTagIds, db.importRuns, async () => {
+    if (importRunId) await assertImportRunActive(importRunId)
     // A day keeps one note, and the local one wins. Each touched day's
     // current note (and edit marker) is read before the backup changes
     // anything, so neither its deletions, which can remove a day's last
@@ -243,4 +246,30 @@ export async function restoreTagBackup(
   })
 
   return { added, skipped, deleted }
+}
+
+// Register before reading the file, and check the run in the write
+// transaction. A wipe clears it atomically with the tags, including when
+// another tab wipes or the Settings component was replaced meanwhile.
+export async function restoreTagBackupFile(file: Pick<File, "text">) {
+  const id = crypto.randomUUID()
+  const now = new Date().toISOString()
+  await db.importRuns.add({
+    id, startedAt: now, finishedAt: null, status: "running",
+    startDate: now.slice(0, 10), endDate: now.slice(0, 10),
+    recordsSynced: 0, errorMessage: null
+  })
+  try {
+    const { backup, invalidRows } = parseTagBackup(await file.text())
+    return { ...await restoreTagBackup(backup, id), invalidRows }
+  } catch (error) {
+    if (error instanceof ImportRunCancelledError) {
+      throw new TagBackupError("Restore stopped because local data was deleted.")
+    }
+    throw error
+  } finally {
+    // Do not recreate history after a wipe. The temporary row is only a
+    // cancellation guard, not an Oura import history entry.
+    await db.importRuns.delete(id)
+  }
 }
