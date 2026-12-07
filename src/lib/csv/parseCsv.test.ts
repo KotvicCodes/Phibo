@@ -104,6 +104,15 @@ describe("parseCsvRecords", () => {
     ])
   })
 
+  it("keeps a __proto__ header as an own key without touching the prototype", () => {
+    const [record] = parseCsvRecords("__proto__,score\nvalue,80\n", { delimiter: "," })
+
+    expect(Object.getPrototypeOf(record)).toBe(Object.prototype)
+    expect(Object.keys(record)).toEqual(["__proto__", "score"])
+    expect(Object.getOwnPropertyDescriptor(record, "__proto__")?.value).toBe("value")
+    expect(record.score).toBe("80")
+  })
+
   it("returns no records for a file with only a header or only blank lines", () => {
     expect(parseCsvRecords("day,score\n", { delimiter: "," })).toEqual([])
     expect(parseCsvRecords("\n \n", { delimiter: "," })).toEqual([])

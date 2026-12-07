@@ -156,7 +156,14 @@ export function parseCsvRecords(text: string, options: CsvRecordOptions) {
 
     for (const [index, key] of columns) {
       if (index < row.length) {
-        record[key] = row[index]
+        // defineProperty keeps a header such as "__proto__" an own key
+        // instead of invoking the inherited setter.
+        Object.defineProperty(record, key, {
+          configurable: true,
+          enumerable: true,
+          value: row[index],
+          writable: true
+        })
       }
     }
 
