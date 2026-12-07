@@ -11,7 +11,8 @@
 import { readdirSync, readFileSync } from "fs"
 import { join } from "path"
 
-const sharedCssPath = "src/dashboard/shared.css"
+// Built with join so it matches the paths findFiles returns on every OS.
+const sharedCssPath = join("src", "dashboard", "shared.css")
 
 function findFiles(dir, extension) {
   const files = []
