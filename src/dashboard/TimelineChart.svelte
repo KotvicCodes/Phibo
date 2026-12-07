@@ -12,6 +12,7 @@
     linearScale,
     nearestSortedIndex,
     panWindow,
+    dragWindowEdge,
     resizeWindowEdge,
     segmentsAreaPath,
     segmentsPath,
@@ -414,12 +415,12 @@
     }
 
     const { x } = localPoint(event)
+    const delta = sliderScale.invert(x) - sliderScale.invert(drag.originX)
 
     if (drag.kind === "move") {
-      const delta = sliderScale.invert(x) - sliderScale.invert(drag.originX)
       setView(panWindow(drag.origin, domain, delta, minSpan))
     } else {
-      setView(resizeWindowEdge(view, domain, drag.kind, sliderScale.invert(x), minSpan))
+      setView(dragWindowEdge(drag.origin, domain, drag.kind, delta, minSpan))
     }
   }
 

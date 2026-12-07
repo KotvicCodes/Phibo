@@ -5,6 +5,7 @@ import {
   nearestPointIndex,
   nearestSortedIndex,
   panWindow,
+  dragWindowEdge,
   resizeWindowEdge,
   segmentsAreaPath,
   segmentsPath,
@@ -263,5 +264,31 @@ describe("segment paths", () => {
     )
 
     expect(path).toBe("M0.0,10L0.0,1.0L2.0,3.0L2.0,10Z")
+  })
+})
+
+describe("dragWindowEdge", () => {
+  const domain = { start: 0, end: 1925 * dayMs }
+  const narrow = { start: 700 * dayMs, end: 707 * dayMs }
+
+  it("moves the grabbed edge by the pointer delta, not to the pointer", () => {
+    // A press beside a narrow window's start handle, then a one-day move left.
+    expect(dragWindowEdge(narrow, domain, "start", -dayMs, 7 * dayMs)).toEqual({
+      start: 699 * dayMs,
+      end: 707 * dayMs
+    })
+    expect(dragWindowEdge(narrow, domain, "end", 3 * dayMs, 7 * dayMs)).toEqual({
+      start: 700 * dayMs,
+      end: 710 * dayMs
+    })
+  })
+
+  it("leaves a window at the minimum span unchanged on an inward drag", () => {
+    expect(dragWindowEdge(narrow, domain, "start", dayMs, 7 * dayMs)).toEqual(narrow)
+    expect(dragWindowEdge(narrow, domain, "end", -dayMs, 7 * dayMs)).toEqual(narrow)
+  })
+
+  it("keeps a zero delta from moving the edge", () => {
+    expect(dragWindowEdge(narrow, domain, "start", 0, 7 * dayMs)).toEqual(narrow)
   })
 })

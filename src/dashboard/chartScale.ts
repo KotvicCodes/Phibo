@@ -287,6 +287,20 @@ export function resizeWindowEdge(
   return clampWindow({ start: window.start, end }, domain, minSpan)
 }
 
+// Drags one slider handle by the pointer's movement since the press, so the
+// edge keeps the offset at which it was grabbed. A handle's hit target can
+// sit beside its edge (see sliderHitRegions), so using the pointer's
+// absolute position would make the edge jump to it on the first move.
+export function dragWindowEdge(
+  origin: ZoomWindow,
+  domain: ZoomWindow,
+  edge: "start" | "end",
+  delta: number,
+  minSpan: number
+): ZoomWindow {
+  return resizeWindowEdge(origin, domain, edge, origin[edge] + delta, minSpan)
+}
+
 export interface SliderHitRegions {
   start: readonly [number, number]
   move: readonly [number, number]
