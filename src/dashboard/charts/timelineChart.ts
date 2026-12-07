@@ -10,6 +10,7 @@ import {
   resizeWindowEdge,
   segmentsAreaPath,
   segmentsPath,
+  sliderHitRegions,
   sortedRange,
   timeTicks,
   valueTicks,
@@ -26,8 +27,10 @@ import {
   type TimelineModel
 } from "../exploreChartData"
 import { formatAxisValue } from "../exploreCharts"
+import { createTouchZoom } from "../touchZoom"
 import { chartFrame } from "./chartFrame"
 import { createChartTooltip } from "./chartTooltip"
+import { timelineTooltipAnchor } from "./inspection"
 import "./charts.css"
 
 // Metric over time with the 30-day average, tagged and selected days, an
@@ -86,14 +89,15 @@ export function createTimelineChart(
   let view: ZoomWindow = { start: 0, end: 0 }
   let domainKey = ""
   let inspected = -1
-  let anchor: { x: number; y: number } | null = null
+  // Pointer inspections remember only the pointer's height; the tooltip's
+  // horizontal position always follows the inspected day, so it stays right
+  // after a pan, zoom, or resize.
+  let pointerY: number | null = null
   let keyboardInspect = false
   let sliderActive = false
   let plotFocused = false
   let drag: Drag | null = null
-  const touches = new Map<number, number>()
-  let pinch: { distance: number; origin: ZoomWindow; center: number } | null =
-    null
+  const touchZoom = createTouchZoom()
   const clipId = `timeline-clip-${Math.round(Math.random() * 1e9)}`
   const tooltipView = createChartTooltip(invalidate)
 
@@ -182,10 +186,15 @@ export function createTimelineChart(
     if (key !== domainKey) {
       domainKey = key
       view = { ...next }
+      // A gesture still in progress holds the old window; letting its next
+      // move apply would undo this reset.
+      drag = null
+      touchZoom.cancel()
     }
   })
   // Points belong to the model, so an inspected index from an older model
-  // would point at the wrong day.
+  // would point at the wrong day. This runs at the start of each render,
+  // before anything derived from the inspection.
   const clearOnModelChange = memo((_model: TimelineModel) => clearInspection())
 
   function inspectedPoint() {
@@ -195,12 +204,12 @@ export function createTimelineChart(
   function clearInspection() {
     if (inspected !== -1) {
       inspected = -1
-      anchor = null
+      pointerY = null
       props.onHover("")
     }
   }
 
-  function inspect(index: number, at: { x: number; y: number } | null) {
+  function inspect(index: number, atY: number | null) {
     const point = props.model.points[index]
 
     if (!point) {
@@ -208,7 +217,7 @@ export function createTimelineChart(
       return
     }
 
-    anchor = at ?? { x: xScale(point.x), y: yScale(point.y) }
+    pointerY = atY
 
     if (index !== inspected) {
       inspected = index
@@ -221,12 +230,20 @@ export function createTimelineChart(
     return { x: event.clientX - rect.left, y: event.clientY - rect.top }
   }
 
+  // Pixel to time against the current window. Handlers call this right
+  // after changing the window, before the next render updates xScale.
+  function timeAt(x: number) {
+    return linearScale([view.start, view.end], [plot.left, plot.right]).invert(
+      x
+    )
+  }
+
   function inspectAt(x: number, y: number) {
-    const index = nearestSortedIndex(xs, xScale.invert(x))
+    const index = nearestSortedIndex(xs, timeAt(x))
     const point = props.model.points[index]
 
     if (point && point.x >= view.start && point.x <= view.end) {
-      inspect(index, { x, y })
+      inspect(index, y)
     } else {
       clearInspection()
     }
@@ -238,8 +255,8 @@ export function createTimelineChart(
     )
   }
 
-  // The scales catch up with the new view on the next render, so a handler
-  // that inspects right after a view change still uses the previous scale.
+  // The scales catch up with the new view on the next render; handlers that
+  // inspect right after a view change convert through timeAt instead.
   function setView(next: ZoomWindow) {
     view = next
 
@@ -259,17 +276,10 @@ export function createTimelineChart(
     ;(event.currentTarget as Element).setPointerCapture(event.pointerId)
     keyboardInspect = false
 
-    if (event.pointerType === "touch") {
-      touches.set(event.pointerId, x)
-    }
-
-    if (touches.size === 2) {
-      const [a, b] = [...touches.values()]
-      pinch = {
-        distance: Math.max(Math.abs(a - b), 1),
-        origin: view,
-        center: xScale.invert((a + b) / 2)
-      }
+    if (
+      event.pointerType === "touch" &&
+      touchZoom.down(event.pointerId, x, view, timeAt)
+    ) {
       drag = null
       return
     }
@@ -287,20 +297,17 @@ export function createTimelineChart(
   function handlePlotPointerMove(event: PointerEvent) {
     const { x, y } = localPoint(event)
 
-    if (pinch && touches.has(event.pointerId)) {
-      touches.set(event.pointerId, x)
-      const [a, b] = [...touches.values()]
-      const distance = Math.max(Math.abs(a - b), 1)
-      setView(
-        zoomWindow(
-          pinch.origin,
-          domain,
-          pinch.center,
-          pinch.distance / distance,
-          minSpan
-        )
-      )
-      return
+    if (event.pointerType === "touch") {
+      const pinched = touchZoom.move(event.pointerId, x, domain, minSpan)
+
+      if (pinched) {
+        setView(pinched)
+        return
+      }
+
+      if (touchZoom.pinching) {
+        return
+      }
     }
 
     if (drag?.kind === "pan" && drag.pointerId === event.pointerId) {
@@ -318,20 +325,18 @@ export function createTimelineChart(
       }
     }
 
-    if (event.pointerType !== "touch" || !pinch) {
-      if (inPlot(x, y) || drag) {
-        inspectAt(Math.min(Math.max(x, plot.left), plot.right), y)
-      } else {
-        clearInspection()
-      }
+    if (inPlot(x, y) || drag) {
+      inspectAt(Math.min(Math.max(x, plot.left), plot.right), y)
+    } else {
+      clearInspection()
     }
   }
 
   function endPlotPointer(event: PointerEvent, cancelled: boolean) {
-    touches.delete(event.pointerId)
-
-    if (pinch) {
-      if (touches.size < 2) pinch = null
+    if (
+      event.pointerType === "touch" &&
+      touchZoom.up(event.pointerId, view, timeAt)
+    ) {
       drag = null
       return
     }
@@ -421,10 +426,6 @@ export function createTimelineChart(
     const point = inspectedPoint()
     const center = point?.x ?? (view.start + view.end) / 2
     setView(zoomWindow(view, domain, center, factor, minSpan))
-
-    if (point) {
-      anchor = { x: xScale(point.x), y: yScale(point.y) }
-    }
   }
 
   function selectInspected() {
@@ -535,6 +536,7 @@ export function createTimelineChart(
   function sliderHandle(
     edge: "start" | "end",
     px: number,
+    hitStart: number,
     sliderTop: number
   ) {
     const value = edge === "start" ? view.start : view.end
@@ -560,7 +562,7 @@ export function createTimelineChart(
         }
       },
       h("rect", {
-        x: px - 8,
+        x: hitStart,
         y: sliderTop - 4,
         width: "16",
         height: sliderHeight + 8,
@@ -615,10 +617,15 @@ export function createTimelineChart(
       selectedPoint.x <= view.end
     const current = inspectedPoint()
 
-    // Keyboard anchors follow the point when the view moves underneath it.
-    if (keyboardInspect && current) {
-      anchor = { x: xScale(current.x), y: yScale(current.y) }
-    }
+    // The tooltip sits at the inspected day's current position: beside the
+    // pointer's height for mouse and touch, at the point itself for keys.
+    const anchor = timelineTooltipAnchor(
+      current,
+      xScale,
+      yScale,
+      keyboardInspect,
+      pointerY
+    )
 
     const paths = getPaths(model, xScale, yScale)
     const shadow = getShadow(model, sliderScale, sliderY, sliderTop)
@@ -643,6 +650,7 @@ export function createTimelineChart(
       : null
     const handleStart = sliderScale(view.start)
     const handleEnd = sliderScale(view.end)
+    const sliderRegions = sliderHitRegions(handleStart, handleEnd, 8, 10)
     const startLabel = formatChartTime(view.start)
     const endLabel = formatChartTime(view.end)
     // Handle labels sit outside the window when they fit in the chart, and
@@ -834,14 +842,27 @@ export function createTimelineChart(
               y: sliderTop,
               width: Math.max(handleEnd - handleStart, 1),
               height: sliderHeight,
-              fill: "rgba(156, 166, 154, 0.2)",
+              fill: "rgba(156, 166, 154, 0.2)"
+            }),
+            h("rect", {
+              class: "chart-slider-move",
+              x: sliderRegions.move[0],
+              y: sliderTop,
+              width: sliderRegions.move[1] - sliderRegions.move[0],
+              height: sliderHeight,
+              fill: "transparent",
               on: {
                 pointerdown: (event) => handleSliderPointerDown(event, "move")
               }
             }),
             [
-              sliderHandle("start", handleStart, sliderTop),
-              sliderHandle("end", handleEnd, sliderTop)
+              sliderHandle(
+                "start",
+                handleStart,
+                sliderRegions.start[0],
+                sliderTop
+              ),
+              sliderHandle("end", handleEnd, sliderRegions.end[0], sliderTop)
             ],
             (sliderActive || (drag !== null && drag.kind !== "pan")) && [
               h(

@@ -67,12 +67,22 @@
 }
 
 .chart-slider-filler {
+  pointer-events: none;
+}
+
+.chart-slider-move {
   cursor: move;
 }
 
 .chart-slider-handle {
   cursor: ew-resize;
   outline: none;
+}
+
+/* The bars only show where the edges are; the hit rects beside them take
+   the pointer, so a narrow window's move target stays reachable. */
+.chart-handle-bar {
+  pointer-events: none;
 }
 
 .chart-slider-handle:focus-visible .chart-handle-bar {
