@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest"
 import { linearScale } from "../chartScale"
 import type { ChartPoint } from "../exploreChartData"
-import { scatterTooltipAnchor, timelineTooltipAnchor } from "./inspection"
+import {
+  nearestVisibleIndex,
+  scatterTooltipAnchor,
+  timelineTooltipAnchor
+} from "./inspection"
 
 const point: ChartPoint = { date: "2025-01-02", x: 10, y: 50, matches: true, tags: [] }
 
@@ -29,5 +33,22 @@ describe("scatterTooltipAnchor", () => {
   it("uses the point's current pixel position", () => {
     expect(scatterTooltipAnchor({ px: 12, py: 34 })).toEqual({ x: 12, y: 34 })
     expect(scatterTooltipAnchor(null)).toBeNull()
+  })
+})
+
+describe("nearestVisibleIndex", () => {
+  const days = [10, 12, 15]
+
+  it("picks the nearest day inside the window, not a hidden closer one", () => {
+    expect(nearestVisibleIndex(days, { start: 10.8, end: 17.8 }, 10.8)).toBe(1)
+  })
+
+  it("finds the nearest day as before when it is visible", () => {
+    expect(nearestVisibleIndex(days, { start: 9, end: 16 }, 14)).toBe(2)
+    expect(nearestVisibleIndex(days, { start: 9, end: 16 }, 9)).toBe(0)
+  })
+
+  it("returns -1 when the window holds no day", () => {
+    expect(nearestVisibleIndex(days, { start: 12.5, end: 14.5 }, 13)).toBe(-1)
   })
 })

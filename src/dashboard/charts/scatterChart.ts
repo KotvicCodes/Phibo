@@ -45,6 +45,10 @@ export function createScatterChart(
   let svg: SVGSVGElement | null = null
   let inspected = -1
   let keyboardInspect = false
+  // The pointer that pressed on the plot. A release only selects a day when
+  // the same pointer started its press there, not after a drag that began
+  // elsewhere on the page.
+  let pressedPointer: number | null = null
   let plotFocused = false
   const clipId = `scatter-clip-${Math.round(Math.random() * 1e9)}`
   const tooltipView = createChartTooltip(invalidate)
@@ -148,8 +152,19 @@ export function createScatterChart(
     }
   }
 
+  function handlePointerDown(event: PointerEvent) {
+    if (event.pointerType === "mouse" && event.button !== 0) return
+
+    pressedPointer = event.pointerId
+  }
+
   function handlePointerUp(event: PointerEvent) {
     if (event.pointerType === "mouse" && event.button !== 0) return
+
+    const pressedHere = pressedPointer === event.pointerId
+    pressedPointer = null
+
+    if (!pressedHere) return
 
     const { index } = pointAt(event)
     keyboardInspect = false
@@ -163,6 +178,8 @@ export function createScatterChart(
   }
 
   function handlePointerLeave(event: PointerEvent) {
+    // A press that leaves the plot no longer counts as a tap on it.
+    pressedPointer = null
     if (event.pointerType !== "touch") clearInspection()
   }
 
@@ -395,7 +412,9 @@ export function createScatterChart(
               : "No day inspected",
             on: {
               pointermove: handlePointerMove,
+              pointerdown: handlePointerDown,
               pointerup: handlePointerUp,
+              pointercancel: () => (pressedPointer = null),
               pointerleave: handlePointerLeave,
               keydown: handleKeydown,
               focus: (event) =>

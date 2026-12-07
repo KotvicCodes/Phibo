@@ -67,4 +67,24 @@ describe("timeline chart", () => {
 
     chart.destroy()
   })
+  it("inspects the nearest visible day at a zoom edge", async () => {
+    const host = document.createElement("div")
+    Object.defineProperty(host, "clientWidth", { value: 640 })
+    document.body.appendChild(host)
+    const full = model([60, 70, 80, 75, 65, 72, 81, 77, 69])
+    const sparse = { ...full, points: [full.points[0], full.points[2], full.points[5], full.points[8]] }
+    const onHover = vi.fn()
+    const chart = mountComponent(host,
+      (props: TimelineChartProps, invalidate) => createTimelineChart(props, invalidate, host),
+      { model: sparse, selectedDate: "", onHover, onSelectDay: vi.fn() })
+    const plot = host.querySelector("rect[role=slider]") as SVGRectElement
+    plot.dispatchEvent(new KeyboardEvent("keydown", { key: "+", bubbles: true }))
+    await Promise.resolve()
+    plot.dispatchEvent(new PointerEvent("pointermove", {
+      clientX: 64, clientY: 100, pointerId: 1, pointerType: "mouse", bubbles: true
+    }))
+    expect(onHover).toHaveBeenLastCalledWith("2025-01-03")
+    chart.destroy()
+  })
+
 })

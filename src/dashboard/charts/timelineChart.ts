@@ -6,7 +6,6 @@ import {
   dragWindowEdge,
   isFullWindow,
   linearScale,
-  nearestSortedIndex,
   panWindow,
   resizeWindowEdge,
   segmentsAreaPath,
@@ -31,7 +30,7 @@ import { formatAxisValue } from "../exploreCharts"
 import { createTouchZoom } from "../touchZoom"
 import { chartFrame } from "./chartFrame"
 import { createChartTooltip } from "./chartTooltip"
-import { timelineTooltipAnchor } from "./inspection"
+import { nearestVisibleIndex, timelineTooltipAnchor } from "./inspection"
 import "./charts.css"
 
 // Metric over time with the 30-day average, tagged and selected days, an
@@ -240,10 +239,9 @@ export function createTimelineChart(
   }
 
   function inspectAt(x: number, y: number) {
-    const index = nearestSortedIndex(xs, timeAt(x))
-    const point = props.model.points[index]
+    const index = nearestVisibleIndex(xs, view, timeAt(x))
 
-    if (point && point.x >= view.start && point.x <= view.end) {
+    if (index >= 0) {
       inspect(index, y)
     } else {
       clearInspection()

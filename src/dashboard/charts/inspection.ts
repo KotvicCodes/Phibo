@@ -1,4 +1,8 @@
-import type { LinearScale } from "../chartScale"
+import {
+  nearestSortedIndex,
+  sortedRange,
+  type LinearScale
+} from "../chartScale"
 import type { ChartPoint } from "../exploreChartData"
 
 export interface TooltipAnchor {
@@ -32,4 +36,22 @@ export function scatterTooltipAnchor(
   placed: { px: number; py: number } | null
 ): TooltipAnchor | null {
   return placed ? { x: placed.px, y: placed.py } : null
+}
+
+// Index of the sample nearest to time among those inside the window, or -1
+// when the window holds none. Searching only the visible samples keeps a
+// pointer near the window's edge on the closest visible day instead of a
+// hidden one just outside it.
+export function nearestVisibleIndex(
+  xs: readonly number[],
+  window: { start: number; end: number },
+  time: number
+) {
+  const { from, to } = sortedRange(xs, window.start, window.end)
+
+  if (from >= to) {
+    return -1
+  }
+
+  return Math.min(Math.max(nearestSortedIndex(xs, time), from), to - 1)
 }
