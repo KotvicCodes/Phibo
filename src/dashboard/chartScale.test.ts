@@ -8,6 +8,7 @@ import {
   resizeWindowEdge,
   segmentsAreaPath,
   segmentsPath,
+  sliderHitRegions,
   sortedRange,
   timeTicks,
   valueTicks,
@@ -158,6 +159,40 @@ describe("zoom windows", () => {
 
     expect(zoomWindow(short, short, dayMs, 0.5, 7 * dayMs)).toEqual(short)
     expect(resizeWindowEdge(short, short, "start", 2 * dayMs, 7 * dayMs)).toEqual(short)
+  })
+})
+
+describe("slider hit regions", () => {
+  const width = ([from, to]: readonly [number, number]) => to - from
+
+  it("centers the handles on the edges of a wide window", () => {
+    expect(sliderHitRegions(100, 300, 8, 8)).toEqual({
+      start: [92, 108],
+      move: [108, 292],
+      end: [292, 308]
+    })
+  })
+
+  it("keeps a move target between the handles of a very narrow window", () => {
+    const regions = sliderHitRegions(200, 202, 8, 8)
+
+    expect(width(regions.move)).toBe(8)
+    expect(regions.move[0]).toBeLessThanOrEqual(200)
+    expect(regions.move[1]).toBeGreaterThanOrEqual(202)
+    expect(regions.start[1]).toBe(regions.move[0])
+    expect(regions.end[0]).toBe(regions.move[1])
+    expect(width(regions.start)).toBe(16)
+    expect(width(regions.end)).toBe(16)
+  })
+
+  it("never lets the regions overlap as the window narrows", () => {
+    for (const span of [0, 1, 5, 12, 23, 24, 25, 60]) {
+      const regions = sliderHitRegions(100, 100 + span, 8, 8)
+
+      expect(regions.start[1]).toBeLessThanOrEqual(regions.move[0])
+      expect(regions.move[1]).toBeLessThanOrEqual(regions.end[0])
+      expect(width(regions.move)).toBeGreaterThanOrEqual(8)
+    }
   })
 })
 

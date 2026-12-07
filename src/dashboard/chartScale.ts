@@ -287,6 +287,42 @@ export function resizeWindowEdge(
   return clampWindow({ start: window.start, end }, domain, minSpan)
 }
 
+export interface SliderHitRegions {
+  start: readonly [number, number]
+  move: readonly [number, number]
+  end: readonly [number, number]
+}
+
+// Pixel ranges a pointer can grab on the zoom slider: each handle, and the
+// window between them for moving it. A wide window gets handles centered on
+// its edges. A window too narrow for that (a week of five years is about
+// 2px) keeps a move target in its middle with the handles just outside it,
+// so all three stay reachable instead of the handles covering the window.
+export function sliderHitRegions(
+  start: number,
+  end: number,
+  handleHalfWidth: number,
+  minMoveWidth: number
+): SliderHitRegions {
+  if (end - start >= 2 * handleHalfWidth + minMoveWidth) {
+    return {
+      start: [start - handleHalfWidth, start + handleHalfWidth],
+      move: [start + handleHalfWidth, end - handleHalfWidth],
+      end: [end - handleHalfWidth, end + handleHalfWidth]
+    }
+  }
+
+  const center = (start + end) / 2
+  const moveStart = Math.min(start, center - minMoveWidth / 2)
+  const moveEnd = Math.max(end, center + minMoveWidth / 2)
+
+  return {
+    start: [moveStart - 2 * handleHalfWidth, moveStart],
+    move: [moveStart, moveEnd],
+    end: [moveEnd, moveEnd + 2 * handleHalfWidth]
+  }
+}
+
 export function isFullWindow(window: ZoomWindow, domain: ZoomWindow) {
   return window.start <= domain.start && window.end >= domain.end
 }

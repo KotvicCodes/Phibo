@@ -15,6 +15,7 @@
     resizeWindowEdge,
     segmentsAreaPath,
     segmentsPath,
+    sliderHitRegions,
     sortedRange,
     timeTicks,
     valueTicks,
@@ -31,6 +32,7 @@
     type TimelineModel
   } from "./exploreChartData"
   import { formatAxisValue } from "./exploreCharts"
+  import { createTouchZoom } from "./touchZoom"
 
   export let model: TimelineModel
   export let selectedDate = ""
@@ -53,7 +55,10 @@
   let view: ZoomWindow = { start: 0, end: 0 }
   let domainKey = ""
   let inspected = -1
-  let anchor: { x: number; y: number } | null = null
+  // Pointer inspections remember only the pointer's height; the tooltip's
+  // horizontal position always follows the inspected day, so it stays
+  // right after a pan, zoom, or resize.
+  let pointerY: number | null = null
   let keyboardInspect = false
   let sliderActive = false
   let plotFocused = false
@@ -62,8 +67,7 @@
     | { kind: "pan"; pointerId: number; originX: number; origin: ZoomWindow; moved: boolean }
     | { kind: "start" | "end" | "move"; pointerId: number; originX: number; origin: ZoomWindow }
   let drag: Drag | null = null
-  const touches = new Map<number, number>()
-  let pinch: { distance: number; origin: ZoomWindow; center: number } | null = null
+  const touchZoom = createTouchZoom()
 
   // A single day (or none) still needs a visible span to draw into.
   $: domain =
@@ -77,8 +81,18 @@
   // with a different date span starts fully zoomed out.
   $: syncDomain(domain)
   // Points belong to the model, so an inspected index from an older model
-  // would point at the wrong day.
-  $: model, clearInspection()
+  // would point at the wrong day. Assigning inspected here (not inside a
+  // helper) lets Svelte order this before everything derived from it.
+  $: inspected = inspectionAfterModelChange(model)
+
+  function inspectionAfterModelChange(_next: TimelineModel) {
+    if (inspected !== -1) {
+      pointerY = null
+      dispatch("hover", "")
+    }
+
+    return -1
+  }
 
   function syncDomain(next: ZoomWindow) {
     const key = `${next.start}:${next.end}`
@@ -86,6 +100,10 @@
     if (key !== domainKey) {
       domainKey = key
       view = { ...next }
+      // A gesture still in progress holds the old window; letting its next
+      // move apply would undo this reset.
+      drag = null
+      touchZoom.cancel()
     }
   }
 
@@ -148,12 +166,12 @@
   function clearInspection() {
     if (inspected !== -1) {
       inspected = -1
-      anchor = null
+      pointerY = null
       dispatch("hover", "")
     }
   }
 
-  function inspect(index: number, at: { x: number; y: number } | null) {
+  function inspect(index: number, atY: number | null) {
     const point = model.points[index]
 
     if (!point) {
@@ -161,7 +179,7 @@
       return
     }
 
-    anchor = at ?? { x: xScale(point.x), y: yScale(point.y) }
+    pointerY = atY
 
     if (index !== inspected) {
       inspected = index
@@ -174,12 +192,18 @@
     return { x: event.clientX - rect.left, y: event.clientY - rect.top }
   }
 
+  // Pixel to time against the current window. Handlers call this right
+  // after changing the window, before the reactive xScale catches up.
+  function timeAt(x: number) {
+    return linearScale([view.start, view.end], [plot.left, plot.right]).invert(x)
+  }
+
   function inspectAt(x: number, y: number) {
-    const index = nearestSortedIndex(xs, xScale.invert(x))
+    const index = nearestSortedIndex(xs, timeAt(x))
     const point = model.points[index]
 
     if (point && point.x >= view.start && point.x <= view.end) {
-      inspect(index, { x, y })
+      inspect(index, y)
     } else {
       clearInspection()
     }
@@ -206,17 +230,7 @@
     ;(event.currentTarget as Element).setPointerCapture(event.pointerId)
     keyboardInspect = false
 
-    if (event.pointerType === "touch") {
-      touches.set(event.pointerId, x)
-    }
-
-    if (touches.size === 2) {
-      const [a, b] = [...touches.values()]
-      pinch = {
-        distance: Math.max(Math.abs(a - b), 1),
-        origin: view,
-        center: xScale.invert((a + b) / 2)
-      }
+    if (event.pointerType === "touch" && touchZoom.down(event.pointerId, x, view, timeAt)) {
       drag = null
       return
     }
@@ -228,12 +242,17 @@
   function handlePlotPointerMove(event: PointerEvent) {
     const { x, y } = localPoint(event)
 
-    if (pinch && touches.has(event.pointerId)) {
-      touches.set(event.pointerId, x)
-      const [a, b] = [...touches.values()]
-      const distance = Math.max(Math.abs(a - b), 1)
-      setView(zoomWindow(pinch.origin, domain, pinch.center, pinch.distance / distance, minSpan))
-      return
+    if (event.pointerType === "touch") {
+      const pinched = touchZoom.move(event.pointerId, x, domain, minSpan)
+
+      if (pinched) {
+        setView(pinched)
+        return
+      }
+
+      if (touchZoom.pinching) {
+        return
+      }
     }
 
     if (drag?.kind === "pan" && drag.pointerId === event.pointerId) {
@@ -249,20 +268,15 @@
       }
     }
 
-    if (event.pointerType !== "touch" || !pinch) {
-      if (inPlot(x, y) || drag) {
-        inspectAt(Math.min(Math.max(x, plot.left), plot.right), y)
-      } else {
-        clearInspection()
-      }
+    if (inPlot(x, y) || drag) {
+      inspectAt(Math.min(Math.max(x, plot.left), plot.right), y)
+    } else {
+      clearInspection()
     }
   }
 
   function endPlotPointer(event: PointerEvent, cancelled: boolean) {
-    touches.delete(event.pointerId)
-
-    if (pinch) {
-      if (touches.size < 2) pinch = null
+    if (event.pointerType === "touch" && touchZoom.up(event.pointerId, view, timeAt)) {
       drag = null
       return
     }
@@ -349,10 +363,6 @@
   function zoomBy(factor: number) {
     const center = inspectedPoint?.x ?? (view.start + view.end) / 2
     setView(zoomWindow(view, domain, center, factor, minSpan))
-
-    if (inspectedPoint) {
-      anchor = { x: xScale(inspectedPoint.x), y: yScale(inspectedPoint.y) }
-    }
   }
 
   function handleKeydown(event: KeyboardEvent) {
@@ -378,10 +388,14 @@
     }
   }
 
-  // Keyboard anchors follow the point when the view moves underneath it.
-  $: if (keyboardInspect && inspectedPoint) {
-    anchor = { x: xScale(inspectedPoint.x), y: yScale(inspectedPoint.y) }
-  }
+  // The tooltip sits at the inspected day's current position: beside the
+  // pointer's height for mouse and touch, at the point itself for keys.
+  $: anchor = inspectedPoint
+    ? {
+        x: xScale(inspectedPoint.x),
+        y: keyboardInspect || pointerY === null ? yScale(inspectedPoint.y) : pointerY
+      }
+    : null
 
   function handleSliderPointerDown(event: PointerEvent, kind: "start" | "end" | "move") {
     if (event.pointerType === "mouse" && event.button !== 0) {
@@ -460,6 +474,7 @@
     : null
   $: handleStart = sliderScale(view.start)
   $: handleEnd = sliderScale(view.end)
+  $: sliderRegions = sliderHitRegions(handleStart, handleEnd, 8, 10)
   $: startLabel = formatChartTime(view.start)
   $: endLabel = formatChartTime(view.end)
   // Handle labels sit outside the window when they fit in the chart, and
@@ -652,6 +667,14 @@
           width={Math.max(handleEnd - handleStart, 1)}
           height={sliderHeight}
           fill="rgba(156, 166, 154, 0.2)"
+        />
+        <rect
+          class="slider-move"
+          x={sliderRegions.move[0]}
+          y={sliderTop}
+          width={sliderRegions.move[1] - sliderRegions.move[0]}
+          height={sliderHeight}
+          fill="transparent"
           on:pointerdown={(event) => handleSliderPointerDown(event, "move")}
         />
         {#each [{ edge: "start", px: handleStart }, { edge: "end", px: handleEnd }] as handle (handle.edge)}
@@ -672,7 +695,7 @@
             on:blur={() => (sliderActive = false)}
           >
             <rect
-              x={handle.px - 8}
+              x={sliderRegions[handle.edge === "start" ? "start" : "end"][0]}
               y={sliderTop - 4}
               width="16"
               height={sliderHeight + 8}
@@ -761,12 +784,22 @@
   }
 
   .slider-filler {
+    pointer-events: none;
+  }
+
+  .slider-move {
     cursor: move;
   }
 
   .slider-handle {
     cursor: ew-resize;
     outline: none;
+  }
+
+  /* The bars only show where the edges are; the hit rects beside them
+     take the pointer, so a narrow window's move target stays reachable. */
+  .handle-bar {
+    pointer-events: none;
   }
 
   .slider-handle:focus-visible .handle-bar {
