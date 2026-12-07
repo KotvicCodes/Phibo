@@ -26,10 +26,6 @@
   box-shadow: inset 4px 0 0 #1e2c64;
 }
 
-.tags-log-row.selected .log-date strong {
-  color: #1e2c64;
-}
-
 .tags-chip-list {
   align-content: center;
   display: flex;
