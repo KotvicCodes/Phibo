@@ -3,6 +3,7 @@ import { h, type Child } from "../../ui/dom"
 import { observeWidth } from "../chartResize"
 import {
   clampWindow,
+  dragWindowEdge,
   isFullWindow,
   linearScale,
   nearestSortedIndex,
@@ -485,13 +486,14 @@ export function createTimelineChart(
 
     const { x } = localPoint(event)
 
+    // Both drags apply the pointer's travel to the window as it was when the
+    // drag started, so a handle grabbed off-center keeps its offset.
+    const delta = sliderScale.invert(x) - sliderScale.invert(drag.originX)
+
     if (drag.kind === "move") {
-      const delta = sliderScale.invert(x) - sliderScale.invert(drag.originX)
       setView(panWindow(drag.origin, domain, delta, minSpan))
     } else {
-      setView(
-        resizeWindowEdge(view, domain, drag.kind, sliderScale.invert(x), minSpan)
-      )
+      setView(dragWindowEdge(drag.origin, domain, drag.kind, delta, minSpan))
     }
   }
 
