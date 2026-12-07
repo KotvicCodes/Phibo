@@ -28,6 +28,7 @@ import {
   formatTagLabel,
   formatTagList,
   tagSortModes,
+  sortTagsForDisplay,
   type TagSortMode
 } from "./tagLabels"
 import { handleTypeToSearchKeydown } from "./typeToSearch"
@@ -178,6 +179,9 @@ export function createTagsView(
           )
         : allKnownTags
   )
+  const getFilterTags = memo((known: string[], selected: string[]) =>
+    sortTagsForDisplay([...new Set([...known, ...selected])])
+  )
   const getVisibleTagFilterTags = memo(filterTagsByQuery)
   const getFilteredTagDays = memo(
     (tagDays: ReturnType<typeof buildTagDays>, filterTags: string[]) =>
@@ -290,35 +294,28 @@ export function createTagsView(
     }
   }
 
+  const pendingPickerWrites = new Set<string>()
+
   async function toggleTagInPicker(tag: string) {
+    const date = props.tagsViewDate
     const key = tag.toLocaleLowerCase()
-    const activeGroup = selectedTagDay?.activeGroups.find(
-      (group) => group.key === key
-    )
-
-    if (activeGroup) {
-      await deleteTagGroup(activeGroup)
-      return
-    }
-
-    const deletedGroup = selectedTagDay?.deletedGroups.find(
-      (group) => group.key === key
-    )
-
-    if (deletedGroup) {
-      await restoreDeletedTagGroup(deletedGroup)
-      return
-    }
+    const pendingKey = JSON.stringify([date, key])
+    if (pendingPickerWrites.has(pendingKey)) return
+    pendingPickerWrites.add(pendingKey)
 
     try {
-      // The day note lives on every tag row of the day (Oura's format has
-      // no separate note store), so a late tag carries the existing note.
-      const entry = await addUserTagEntry({
-        date: props.tagsViewDate,
-        tag,
-        comment: selectedDayComment || null
-      })
-
+      const activeGroup = selectedTagDay?.activeGroups.find((group) => group.key === key)
+      if (activeGroup) {
+        await deleteTagGroup(activeGroup)
+        return
+      }
+      const deletedGroup = selectedTagDay?.deletedGroups.find((group) => group.key === key)
+      if (deletedGroup) {
+        await restoreDeletedTagGroup(deletedGroup)
+        return
+      }
+      // The store adopts the day's current note inside the insert transaction.
+      const entry = await addUserTagEntry({ date, tag, comment: selectedDayComment || null })
       tagsMessage = ""
       set({
         tagEntries: [...props.tagEntries, entry].sort((left, right) =>
@@ -327,6 +324,8 @@ export function createTagsView(
       })
     } catch {
       tagsMessage = "Could not save that tag. Try again."
+    } finally {
+      pendingPickerWrites.delete(pendingKey)
       invalidate()
     }
   }
@@ -399,7 +398,7 @@ export function createTagsView(
     }
   }
 
-  async function saveDayComment(event: Event) {
+  async function saveDayComment(event: Event, date: string) {
     const input = event.currentTarget
 
     if (!(input instanceof HTMLInputElement)) {
@@ -410,8 +409,6 @@ export function createTagsView(
     // The change event fires on blur, often from clicking another day, so
     // the selection can move while the write is pending. Capture the day
     // the editor belonged to and use it for both the write and the update.
-    const date = props.tagsViewDate
-
     try {
       await updateDayComment(date, comment)
       tagsMessage = ""
@@ -540,10 +537,11 @@ export function createTagsView(
 
     // The filter offers every known label, including fully deleted ones,
     // since day matching already counts crossed-out tags.
+    const filterTags = getFilterTags(allKnownTags, props.tagsFilterTags)
     const visibleTagFilterTags = getVisibleTagFilterTags(
       getSortedTagFilterTags(
         props.tagSortMode,
-        allKnownTags,
+        filterTags,
         props.tagNightCounts
       ),
       props.tagsFilterSearch
@@ -715,6 +713,7 @@ export function createTagsView(
                 h(
                   "details",
                   {
+                    key: selectedDay,
                     class: "tags-comment-editor",
                     open: Boolean(selectedDayComment)
                   },
@@ -728,7 +727,7 @@ export function createTagsView(
                       "aria-label": "Day note",
                       placeholder: "Add a note for this day",
                       value: selectedDayComment,
-                      on: { change: saveDayComment }
+                      on: { change: (event) => saveDayComment(event, selectedDay) }
                     })
                   )
                 )
@@ -763,7 +762,7 @@ export function createTagsView(
               )
             ),
             " ",
-            props.availableTags.length > 0 &&
+            filterTags.length > 0 &&
               h("input", {
                 class: "tag-search",
                 type: "search",
@@ -806,7 +805,7 @@ export function createTagsView(
                 : h(
                     "p",
                     { class: "empty-state" },
-                    props.availableTags.length === 0
+                    filterTags.length === 0
                       ? "Import Oura data or add tags to filter days."
                       : "No tags match your search."
                   )

@@ -165,7 +165,7 @@ export async function addUserTagEntry(input: {
   tag: string
   comment: string | null
 }) {
-  const entry: TagEntryRow = {
+  let entry: TagEntryRow = {
     id: `user-${crypto.randomUUID()}`,
     date: input.date,
     tag: input.tag,
@@ -175,7 +175,11 @@ export async function addUserTagEntry(input: {
     syncedAt: new Date().toISOString()
   }
 
-  await db.tagEntries.put(entry)
+  await db.transaction("rw", db.tagEntries, db.deletedTagIds, async () => {
+    const state = (await getDayNoteStates([input.date])).get(input.date)
+    if (state) entry = withDayNote(entry, state)
+    await db.tagEntries.put(entry)
+  })
 
   return entry
 }

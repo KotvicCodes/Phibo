@@ -620,3 +620,19 @@ describe("day notes against backups and fully deleted days", () => {
     expect((await db.tagEntries.get(userEntry.id))?.comment).toBe("my own note")
   })
 })
+
+describe("new tags adopt the committed day note", () => {
+  it.each(["updated note", null])("adopts a pending note save, including clearing it: %s", async (note) => {
+    await db.tagEntries.put({
+      id: "existing", date: "2026-01-01", tag: "Existing", comment: "old note",
+      source: "user", sourceUpdatedAt: null, syncedAt: "2026-01-01"
+    })
+    const saving = updateDayComment("2026-01-01", note)
+    const adding = addUserTagEntry({ date: "2026-01-01", tag: "New", comment: "old note" })
+    const [, added] = await Promise.all([saving, adding])
+    expect(added.comment).toBe(note)
+    expect(added.localEdits?.comment).toBe(true)
+    await deleteTagEntries(["existing"])
+    expect((await db.tagEntries.get(added.id))?.comment).toBe(note)
+  })
+})
