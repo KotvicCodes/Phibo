@@ -108,6 +108,46 @@ describe("h and createRoot", () => {
     expect(Array.from(container.querySelectorAll("li"))).toEqual([a])
   })
 
+  it("keeps focus on a keyed item that moves in a reorder", () => {
+    let items = ["a", "b", "c", "d"]
+    const { container, root } = setup(() =>
+      h(
+        "ul",
+        null,
+        items.map((item) =>
+          h("li", { key: item }, h("button", { "data-item": item }, item))
+        )
+      )
+    )
+    const list = container.querySelector("ul")!
+    const focused = container.querySelector<HTMLButtonElement>('[data-item="b"]')!
+    const moved = vi.spyOn(list, "insertBefore")
+
+    focused.focus()
+    items = ["d", "c", "b", "a"]
+    root.flush(true)
+
+    expect(Array.from(list.children).map((node) => node.textContent)).toEqual([
+      "d",
+      "c",
+      "b",
+      "a"
+    ])
+    expect(moved.mock.calls.some(([node]) => node === focused.parentNode)).toBe(false)
+    expect(document.activeElement).toBe(focused)
+
+    items = ["b", "e", "d"]
+    root.flush(true)
+
+    expect(Array.from(list.children).map((node) => node.textContent)).toEqual([
+      "b",
+      "e",
+      "d"
+    ])
+    expect(document.activeElement).toBe(focused)
+    moved.mockRestore()
+  })
+
   it("keeps the slots of siblings stable around conditional children", () => {
     let show = false
     const { container, root } = setup(() =>

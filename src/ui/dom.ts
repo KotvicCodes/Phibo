@@ -577,15 +577,47 @@ export function patchChildren(
     removeNode(parent, oldChild)
   }
 
-  let cursor = parent.firstChild
+  placeInOrder(
+    parent,
+    newChildren.map((child) => child.node as Node)
+  )
+}
 
-  for (const newChild of newChildren) {
-    const node = newChild.node as Node
+// Puts the nodes in order, moving as few as possible. Moving a node detaches
+// it for a moment, which makes the browser drop focus, so the node holding
+// focus (or containing it) never moves: the others are placed around it.
+function placeInOrder(parent: Node, nodes: Node[]) {
+  const active = parent.ownerDocument?.activeElement ?? null
+  const pinned = active
+    ? nodes.findIndex((node) => node === active || node.contains(active))
+    : -1
 
-    if (node === cursor) {
-      cursor = cursor.nextSibling
-    } else {
-      parent.insertBefore(node, cursor)
+  if (pinned === -1) {
+    let cursor = parent.firstChild
+
+    for (const node of nodes) {
+      if (node === cursor) {
+        cursor = cursor.nextSibling
+      } else {
+        parent.insertBefore(node, cursor)
+      }
+    }
+    return
+  }
+
+  for (let index = pinned - 1; index >= 0; index -= 1) {
+    const next = nodes[index + 1]
+
+    if (nodes[index].nextSibling !== next) {
+      parent.insertBefore(nodes[index], next)
+    }
+  }
+
+  for (let index = pinned + 1; index < nodes.length; index += 1) {
+    const previous = nodes[index - 1]
+
+    if (previous.nextSibling !== nodes[index]) {
+      parent.insertBefore(nodes[index], previous.nextSibling)
     }
   }
 }
