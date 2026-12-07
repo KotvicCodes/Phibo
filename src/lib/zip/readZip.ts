@@ -109,7 +109,7 @@ function readDirectoryAt(bytes: Uint8Array, view: DataView, endOffset: number) {
     entryCount = zip64.entryCount
     directorySize = zip64.directorySize
     directoryOffset = zip64.directoryOffset
-    prefix = 0
+    prefix = zip64.prefix
   } else {
     prefix = endOffset - (directoryOffset + directorySize)
   }
@@ -188,18 +188,42 @@ function readZip64End(view: DataView, endOffset: number) {
     throw new ZipFormatError("Missing ZIP64 end locator")
   }
 
-  const recordOffset = readUint64(view, locatorOffset + 8)
-  requireRange(view, recordOffset, 56)
-
-  if (view.getUint32(recordOffset, true) !== zip64EndSignature) {
-    throw new ZipFormatError("Invalid ZIP64 end record")
-  }
+  const declaredOffset = readUint64(view, locatorOffset + 8)
+  const recordOffset = findZip64EndOffset(view, locatorOffset, declaredOffset)
 
   return {
     entryCount: readUint64(view, recordOffset + 32),
     directorySize: readUint64(view, recordOffset + 40),
-    directoryOffset: readUint64(view, recordOffset + 48)
+    directoryOffset: readUint64(view, recordOffset + 48),
+    prefix: recordOffset - declaredOffset
   }
+}
+
+function findZip64EndOffset(view: DataView, locatorOffset: number, declaredOffset: number) {
+  // The locator's offset is also relative to the archive start. Locate
+  // the physical record to recover the displacement of a prefixed ZIP64
+  // archive. Validate its length against the locator to skip stray
+  // signatures in the variable-length extension.
+  const endsAtLocator = (offset: number) => {
+    if (offset > locatorOffset - 56 || view.getUint32(offset, true) !== zip64EndSignature) {
+      return false
+    }
+
+    const size = view.getBigUint64(offset + 4, true)
+    return size >= 44n && BigInt(offset) + 12n + size === BigInt(locatorOffset)
+  }
+
+  if (endsAtLocator(declaredOffset)) {
+    return declaredOffset
+  }
+
+  for (let offset = locatorOffset - 56; offset > declaredOffset; offset -= 1) {
+    if (endsAtLocator(offset)) {
+      return offset
+    }
+  }
+
+  throw new ZipFormatError("Invalid ZIP64 end record")
 }
 
 // ZIP64 extended information holds 8-byte values only for the fields whose

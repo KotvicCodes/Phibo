@@ -132,6 +132,18 @@ describe("readZip", () => {
     expect(await textOf(bytes, "big.csv")).toBe(sample)
   })
 
+  it.each([
+    { saturate: true, extensionLength: 0 },
+    { saturate: false, extensionLength: 0 },
+    { saturate: true, extensionLength: 80 },
+    { saturate: false, extensionLength: 80 }
+  ])("reads prefixed ZIP64 archives with %j", async (options) => {
+    const archive = toZip64(createZip([{ name: "big.csv", data: sample }]), options)
+    const prefixed = Buffer.concat([Buffer.from("#!/bin/sh\nexit 0\n"), archive])
+
+    expect(await textOf(prefixed, "big.csv")).toBe(sample)
+  })
+
   it("reads an empty archive", () => {
     expect(readZip(createZip([]))).toEqual([])
   })
@@ -195,7 +207,7 @@ function centralOffset(bytes: Buffer) {
 // Rewrites a single-entry classic archive into ZIP64 form: saturated sizes
 // and offset in the central entry with a ZIP64 extra field, then a ZIP64
 // end record and locator ahead of a saturated classic end record.
-function toZip64(archive: Buffer, { saturate = true } = {}) {
+function toZip64(archive: Buffer, { saturate = true, extensionLength = 0 } = {}) {
   const centralStart = centralOffset(archive)
   const local = archive.subarray(0, centralStart)
   const central = Buffer.from(archive.subarray(centralStart, archive.length - 22))
@@ -215,9 +227,9 @@ function toZip64(archive: Buffer, { saturate = true } = {}) {
   central.writeUInt16LE(extra.length, 30)
 
   const directory = Buffer.concat([central.subarray(0, 46 + nameLength), extra])
-  const zip64End = Buffer.alloc(56)
+  const zip64End = Buffer.alloc(56 + extensionLength)
   zip64End.writeUInt32LE(0x06064b50, 0)
-  zip64End.writeBigUInt64LE(44n, 4)
+  zip64End.writeBigUInt64LE(BigInt(44 + extensionLength), 4)
   zip64End.writeBigUInt64LE(1n, 24)
   zip64End.writeBigUInt64LE(1n, 32)
   zip64End.writeBigUInt64LE(BigInt(directory.length), 40)
