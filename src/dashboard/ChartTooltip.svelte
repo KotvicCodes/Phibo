@@ -1,6 +1,7 @@
 <script lang="ts">
   // Day details for the inspected chart point. Positioned next to the
   // anchor and kept inside the chart box, flipping sides near an edge.
+  import { afterUpdate } from "svelte"
   import type { ChartTooltipContent } from "./exploreChartData"
 
   export let content: ChartTooltipContent
@@ -12,9 +13,19 @@
   let tooltip: HTMLDivElement
   let size = { width: 0, height: 0 }
 
-  $: if (tooltip && content) {
-    size = { width: tooltip.offsetWidth, height: tooltip.offsetHeight }
-  }
+  // Measure once the new content is in the DOM; reading it in a reactive
+  // statement would get the previous day's size. Only a real change is
+  // assigned, so this cannot keep re-rendering itself.
+  afterUpdate(() => {
+    if (!tooltip) return
+
+    const width = tooltip.offsetWidth
+    const height = tooltip.offsetHeight
+
+    if (width !== size.width || height !== size.height) {
+      size = { width, height }
+    }
+  })
   $: left =
     anchor.x + offset + size.width <= bounds.width
       ? anchor.x + offset

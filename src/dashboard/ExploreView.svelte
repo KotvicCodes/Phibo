@@ -525,6 +525,14 @@
     selectedExploreDate = day.date
   }
 
+  // The chart that set a hover highlight may be gone after the switch (a
+  // tapped day keeps its tooltip and highlight until the next tap), so the
+  // matching-nights log would keep a stale highlighted row.
+  function selectExploreChartMode(mode: ChartMode) {
+    exploreChartMode = mode
+    hoveredExploreDate = ""
+  }
+
   function selectExploreDate(date: string) {
     selectedExploreDate = date
     // Bring the matching night into view in the log below the chart. Days
@@ -620,7 +628,7 @@
                 <button
                   type="button"
                   class:active={exploreChartMode === mode}
-                  on:click={() => (exploreChartMode = mode)}
+                  on:click={() => selectExploreChartMode(mode)}
                 >
                   {mode}
                 </button>
