@@ -154,6 +154,7 @@ function detailTags(day: ExploreDay | undefined) {
 }
 
 interface AdjustedScoreEntry {
+  pending?: boolean
   value: number | null
   conflicted: boolean
   confidence: ConfidenceLevel | null
@@ -183,13 +184,17 @@ function buildAdjustedScoreEntry(
     null
   const level = confidence?.get(metric)?.level
   const significant = level === "medium" || level === "high"
-  const conflicted =
-    significant &&
+  const opposing =
     observed !== null &&
     Math.abs(guarded.effect) >= scoreConflictMinEffect &&
     Math.sign(observed) !== 0 &&
     Math.sign(guarded.effect) !== Math.sign(observed)
-  if (conflicted) {
+  // A cached fit can arrive before the observed confidence pass. Do not
+  // briefly show a contradiction that the pending pass may reject.
+  if (opposing && confidence === null) {
+    return { value: null, conflicted: false, confidence: null, pending: true }
+  }
+  if (opposing && significant) {
     return { value: null, conflicted: true, confidence: null }
   }
   // The badge prices the number actually shown: the whole sum, including
@@ -682,7 +687,7 @@ export function createExploreView(
               h(
                 "strong",
                 null,
-                adjustedScoreEffects === null
+                adjustedScoreEffects === null || adjusted?.pending
                   ? "..."
                   : formatNullableDelta(adjusted?.value ?? null)
               )
