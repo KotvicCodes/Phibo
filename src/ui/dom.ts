@@ -8,6 +8,8 @@
 // javascript: URLs are rejected. Tag names, notes, dates, and other user
 // data can therefore never be interpreted as HTML or script.
 
+// A list item's identity among its siblings. Numbers and strings are
+// distinct keys: 1 and "1" are two different items.
 export type Key = string | number
 
 export type ClassValue =
@@ -157,7 +159,7 @@ function normalizeChild(
 
   child.slot =
     child.kind === "element" && child.key !== undefined
-      ? `${listSlot ?? slot}:${child.key}`
+      ? `${listSlot ?? slot}:${typeof child.key === "number" ? "n" : "s"}${child.key}`
       : slot
   output.push(child)
 }
@@ -560,8 +562,17 @@ export function patchChildren(
   }
 
   const oldBySlot = new Map<string, VNode>()
+  // Repeated keys give siblings the same slot; only one can be reused, so
+  // the others are removed instead of being left behind untracked.
+  const unmatched: VNode[] = []
 
   for (const child of oldChildren) {
+    const previous = oldBySlot.get(child.slot)
+
+    if (previous) {
+      unmatched.push(previous)
+    }
+
     oldBySlot.set(child.slot, child)
   }
 
@@ -576,7 +587,7 @@ export function patchChildren(
     }
   }
 
-  for (const oldChild of oldBySlot.values()) {
+  for (const oldChild of [...unmatched, ...oldBySlot.values()]) {
     removeNode(parent, oldChild)
   }
 

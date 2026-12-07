@@ -69,6 +69,34 @@ describe("h and createRoot", () => {
     expect(() => setup(() => h("a", { href: undefined }))).not.toThrow()
   })
 
+  it("treats number and string keys as different items", () => {
+    let keys: (string | number)[] = [1, "1"]
+    const { container, root } = setup(() =>
+      h("ul", null, keys.map((key) => h("li", { key }, `${typeof key}`)))
+    )
+
+    keys = [1, "1", 2]
+    root.flush(true)
+
+    expect(Array.from(container.querySelectorAll("li")).map((li) => li.textContent)).toEqual([
+      "number",
+      "string",
+      "number"
+    ])
+  })
+
+  it("removes every old node when siblings repeat a key", () => {
+    let keys = ["a", "a"]
+    const { container, root } = setup(() =>
+      h("ul", null, keys.map((key, index) => h("li", { key }, `${index}`)))
+    )
+
+    keys = ["a", "b", "c"]
+    root.flush(true)
+
+    expect(container.querySelectorAll("li")).toHaveLength(3)
+  })
+
   it("renders boolean, aria, class, and style attributes", () => {
     let pressed = true
     const { container, root } = setup(() =>
