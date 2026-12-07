@@ -483,7 +483,7 @@ export function createTagsView(
           {
             key: group.key,
             type: "button",
-            class: "tags-chip crossed",
+            class: "tags-chip tags-crossed",
             title: group.title,
             on: { click: () => restoreDeletedTagGroup(group) }
           },
@@ -499,7 +499,7 @@ export function createTagsView(
   function addTagsChip() {
     return h(
       "button",
-      { type: "button", class: "tags-chip add", on: { click: openTagPicker } },
+      { type: "button", class: "tags-chip tags-add", on: { click: openTagPicker } },
       "+ Add tags"
     )
   }
@@ -654,7 +654,7 @@ export function createTagsView(
                     h("span", {
                       class: [
                         `tags-strip-bar ${day.tone}`,
-                        { empty: day.tagCount === 0 }
+                        { "tags-strip-empty": day.tagCount === 0 }
                       ],
                       style:
                         day.tagCount === 0 ? "" : `height: ${day.barHeight}%`
@@ -667,8 +667,8 @@ export function createTagsView(
                       class: [
                         "tags-strip-label",
                         {
-                          year: day.labelKind === "year",
-                          "day-hint": day.labelKind === "day"
+                          "tags-year": day.labelKind === "year",
+                          "tags-day-hint": day.labelKind === "day"
                         }
                       ]
                     },
@@ -834,7 +834,8 @@ export function createTagsView(
                     class: [
                       "log-table tags-log-table",
                       {
-                        "no-matches": isFiltering && filteredTagDays.length === 0
+                        "tags-no-matches":
+                          isFiltering && filteredTagDays.length === 0
                       }
                     ]
                   },
@@ -857,7 +858,7 @@ export function createTagsView(
                             key: day.date,
                             class: [
                               "log-row tags-log-row selected",
-                              { "filtered-out": filteredOut }
+                              { "tags-filtered-out": filteredOut }
                             ],
                             "data-date": day.date
                           },
@@ -882,7 +883,7 @@ export function createTagsView(
                           {
                             key: day.date,
                             type: "button",
-                            class: ["log-row", { "filtered-out": filteredOut }],
+                            class: ["log-row", { "tags-filtered-out": filteredOut }],
                             "data-date": day.date,
                             on: { click: () => selectTagsDay(day.date) }
                           },
@@ -973,7 +974,7 @@ export function createTagsView(
                     type: "button",
                     class: {
                       active: tagPickerActiveKeys.has(key),
-                      crossed: tagPickerDeletedKeys.has(key)
+                      "tags-crossed": tagPickerDeletedKeys.has(key)
                     },
                     on: { click: () => toggleTagInPicker(tag) }
                   },
@@ -986,7 +987,7 @@ export function createTagsView(
                     "button",
                     {
                       type: "button",
-                      class: "create",
+                      class: "tags-create",
                       on: { click: createTagFromPicker }
                     },
                     `Add "${formatTagLabel(tagPickerCreateLabel)}"`

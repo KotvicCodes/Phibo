@@ -133,7 +133,7 @@ npm run audit:css
 npm run build
 ```
 
-`npm run audit:css` flags unused classes in `shared.css` and any component stylesheet rule that lacks its component's class prefix.
+`npm run audit:css` flags unused classes in `shared.css`, and any class in a component stylesheet that neither starts with its component's prefix nor comes from `shared.css`.
 
 Run the test suite (the analysis math is heavily covered):
 
@@ -169,7 +169,7 @@ assets/                              Extension icons and mark
 - Prefer the file-import flow over API-key sync.
 - Keep the dashboard dense, practical, and analysis-first.
 - The UI is plain TypeScript, DOM, and CSS with no framework. Each component is a function returning `{ update(props), render(), destroy() }`; `render()` describes the DOM with `h()` from `src/ui/dom.ts`, and every listener, observer, and timer a component adds is released in `destroy()`. Text reaches the DOM only as text nodes, so never use `innerHTML` or similar with any value.
-- Each component's styles live in a `.css` file next to it, and every class in that file starts with the prefix named in its header comment, so no rule styles another component. Shared classes live in `src/dashboard/shared.css`.
+- Each component's styles live in a `.css` file next to it. Every class in that file either starts with the prefix named in its header comment or comes from `src/dashboard/shared.css`, and every rule includes at least one prefixed class, so no rule styles another component. State modifiers are prefixed too (for example `.tags-chip.tags-crossed`).
 - The analysis is the differentiating feature: when you change the math, add or update tests in `src/lib/analysis/` and confirm they fail against the old behavior first.
 - For user-visible extension changes, bump the version in both `package.json` and `package-lock.json`.
 ```

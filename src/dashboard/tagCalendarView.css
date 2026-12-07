@@ -136,7 +136,7 @@
   width: 100%;
 }
 
-.tag-calendar-day.empty {
+.tag-calendar-day.tag-calendar-empty {
   background: transparent;
 }
 

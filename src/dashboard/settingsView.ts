@@ -516,7 +516,10 @@ export function createSettingsView(
                 "button",
                 {
                   type: "button",
-                  class: { favorite: isFavorite, "hidden-metric": isHidden },
+                  class: {
+                    "settings-favorite": isFavorite,
+                    "settings-hidden-metric": isHidden
+                  },
                   "aria-label": `${metric.label}: ${state}`,
                   title: `${metric.label}: ${state}`,
                   on: {
@@ -596,7 +599,7 @@ export function createSettingsView(
             "button",
             {
               type: "button",
-              class: "settings-confirm-button primary",
+              class: "settings-confirm-button settings-primary",
               disabled: isDeduping,
               on: { click: () => confirmRemoveDuplicates(true) }
             },
@@ -607,7 +610,7 @@ export function createSettingsView(
             "button",
             {
               type: "button",
-              class: "settings-confirm-button danger",
+              class: "settings-confirm-button settings-danger",
               disabled: isDeduping,
               on: { click: () => confirmRemoveDuplicates(false) }
             },
@@ -618,7 +621,7 @@ export function createSettingsView(
             "button",
             {
               type: "button",
-              class: "settings-confirm-button ghost",
+              class: "settings-confirm-button settings-ghost",
               disabled: isDeduping,
               on: { click: closeDedupeConfirm }
             },
@@ -708,7 +711,7 @@ export function createSettingsView(
             {
               class: [
                 "settings-tag-backup-message",
-                { "is-error": renameError }
+                { "settings-is-error": renameError }
               ],
               role: "status"
             },
@@ -814,7 +817,7 @@ export function createSettingsView(
         " ",
         h(
           "div",
-          { class: "settings-row metric-preferences-setting" },
+          { class: "settings-row settings-metric-preferences-setting" },
           settingText(
             "Explore metrics",
             h(
@@ -829,7 +832,7 @@ export function createSettingsView(
         " ",
         h(
           "div",
-          { class: "settings-row tag-timing-setting" },
+          { class: "settings-row settings-tag-timing-setting" },
           settingText(
             "Tag timing",
             h(
@@ -862,7 +865,7 @@ export function createSettingsView(
         " ",
         h(
           "div",
-          { class: "settings-row tag-backup-setting" },
+          { class: "settings-row settings-tag-backup-setting" },
           settingText(
             "Tag backup",
             h(
@@ -898,7 +901,7 @@ export function createSettingsView(
               {
                 class: [
                   "settings-tag-backup-button",
-                  { disabled: isRestoringTagBackup }
+                  { "settings-disabled": isRestoringTagBackup }
                 ]
               },
               isRestoringTagBackup ? "Restoring" : "Restore tags",
@@ -915,7 +918,7 @@ export function createSettingsView(
         " ",
         h(
           "div",
-          { class: "settings-row rename-tag-setting" },
+          { class: "settings-row settings-rename-tag-setting" },
           settingText(
             "Rename tags",
             h(
@@ -943,7 +946,7 @@ export function createSettingsView(
         " ",
         h(
           "div",
-          { class: "settings-row dedupe-setting" },
+          { class: "settings-row settings-dedupe-setting" },
           settingText(
             "Remove duplicate tags",
             h(
@@ -1014,7 +1017,7 @@ export function createSettingsView(
         " ",
         h(
           "div",
-          { class: "settings-row delete-data-setting" },
+          { class: "settings-row settings-delete-data-setting" },
           settingText(
             "Delete local data",
             h(
@@ -1040,7 +1043,7 @@ export function createSettingsView(
                 type: "button",
                 class: [
                   "settings-delete-data-button",
-                  { armed: deleteDataArmed }
+                  { "settings-armed": deleteDataArmed }
                 ],
                 disabled:
                   isDeletingData ||

@@ -378,7 +378,7 @@ export function createScatterChart(
           h("rect", {
             class: [
               "chart-scatter-hit",
-              { pointing: inspected >= 0 && !keyboardInspect }
+              { "chart-pointing": inspected >= 0 && !keyboardInspect }
             ],
             x: plot.left,
             y: plot.top,

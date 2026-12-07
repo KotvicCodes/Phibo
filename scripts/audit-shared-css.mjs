@@ -4,10 +4,10 @@
 // 1. Every class in src/dashboard/shared.css must be used by some
 //    component, since shared.css is global and dead rules would otherwise
 //    accumulate silently.
-// 2. Every component stylesheet must only use classes some component
-//    renders, and every selector in it must include a class with the file's
-//    prefix (declared in its header comment as "Class prefix: name"), so no
-//    rule can style another component's markup.
+// 2. Every class in a component stylesheet must start with the file's
+//    prefix (declared in its header comment as "Class prefix: name") or be
+//    one of the shared classes from shared.css, so no rule can style another
+//    component's markup. Every class must also be rendered by a component.
 import { readdirSync, readFileSync } from "fs"
 import { join } from "path"
 
@@ -50,7 +50,14 @@ const componentSource = [
   .map((file) => readFileSync(file, "utf8"))
   .join("\n")
 
-for (const selectors of selectorLists(readFileSync(sharedCssPath, "utf8"))) {
+const sharedSelectors = selectorLists(readFileSync(sharedCssPath, "utf8"))
+const sharedClasses = new Set(
+  sharedSelectors.flatMap((selectors) =>
+    [...selectors.matchAll(classPattern)].map((match) => match[1])
+  )
+)
+
+for (const selectors of sharedSelectors) {
   for (const match of selectors.matchAll(classPattern)) {
     if (!componentSource.includes(match[1])) {
       problems.push(`${sharedCssPath}: .${match[1]} is not used by any component`)
@@ -78,12 +85,21 @@ for (const cssPath of findFiles("src", ".css")) {
       }
 
       const classes = [...selector.matchAll(classPattern)].map((match) => match[1])
+      const isOwn = (name) => name === prefix || name.startsWith(`${prefix}-`)
 
-      if (!classes.some((name) => name === prefix || name.startsWith(`${prefix}-`))) {
+      // A selector made only of shared classes would restyle them
+      // everywhere, so each rule needs at least one class of its own.
+      if (!classes.some(isOwn)) {
         problems.push(`${cssPath}: "${selector}" has no .${prefix} class`)
       }
 
       for (const name of classes) {
+        if (!isOwn(name) && !sharedClasses.has(name)) {
+          problems.push(
+            `${cssPath}: .${name} in "${selector}" is neither a .${prefix} class nor a shared.css class`
+          )
+        }
+
         if (!componentSource.includes(name)) {
           problems.push(`${cssPath}: .${name} is not used by any component`)
         }

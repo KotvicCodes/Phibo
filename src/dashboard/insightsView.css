@@ -66,11 +66,11 @@
   transform: translateY(-1px);
 }
 
-.insights-correlation-card.rewarding {
+.insights-correlation-card.insights-rewarding {
   border-left: 4px solid #4f8a63;
 }
 
-.insights-correlation-card.concerning {
+.insights-correlation-card.insights-concerning {
   border-left: 4px solid #a96745;
 }
 
@@ -104,11 +104,11 @@
 
 /* The model-side badge sits next to the observed one, so it needs a
    difference the eye catches before the label is read. */
-.insights-correlation-title .confidence-badge.model {
+.insights-correlation-title .confidence-badge.insights-model {
   border-style: dashed;
 }
 
-.insights-correlation-card.low-confidence:not(.selected):not(:hover) {
+.insights-correlation-card.insights-low-confidence:not(.selected):not(:hover) {
   opacity: 0.62;
 }
 
@@ -202,11 +202,11 @@
   text-transform: uppercase;
 }
 
-.insights-discovery-badge.new {
+.insights-discovery-badge.insights-new {
   background: #e9efe2;
 }
 
-.insights-discovery-badge.neglected {
+.insights-discovery-badge.insights-neglected {
   background: #f3eadf;
 }
 

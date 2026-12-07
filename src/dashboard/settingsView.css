@@ -9,7 +9,7 @@
   padding-block: 0.9rem;
 }
 
-.settings-row.tag-timing-setting {
+.settings-row.settings-tag-timing-setting {
   align-items: start;
 }
 
@@ -68,13 +68,13 @@
   padding-top: 0.9rem;
 }
 
-.settings-row.delete-data-setting {
+.settings-row.settings-delete-data-setting {
   align-items: start;
   border-top: 1px solid #d8d8cc;
   margin-top: 0.4rem;
 }
 
-.settings-row.dedupe-setting {
+.settings-row.settings-dedupe-setting {
   align-items: start;
   border-top: 0;
 }
@@ -128,13 +128,13 @@
 
 /* Green pushes the safe path; the no-backup option wears the danger red so
    it reads as the risky choice. */
-.settings-confirm-button.primary {
+.settings-confirm-button.settings-primary {
   background: #4f8a63;
   border-color: #4f8a63;
   color: #f8f3ea;
 }
 
-.settings-confirm-button.danger {
+.settings-confirm-button.settings-danger {
   background: transparent;
   border-color: #d2b5a5;
   color: #8a3f2f;
@@ -143,7 +143,7 @@
   min-height: 38px;
 }
 
-.settings-confirm-button.ghost {
+.settings-confirm-button.settings-ghost {
   background: transparent;
   border-color: transparent;
   color: #6f786f;
@@ -178,7 +178,7 @@
   white-space: nowrap;
 }
 
-.settings-delete-data-button.armed {
+.settings-delete-data-button.settings-armed {
   background: #8a3f2f;
   border-color: #8a3f2f;
   color: #f8f3ea;
@@ -194,11 +194,11 @@
   color: #17201b;
 }
 
-.settings-row.tag-backup-setting {
+.settings-row.settings-tag-backup-setting {
   align-items: start;
 }
 
-.settings-row.rename-tag-setting {
+.settings-row.settings-rename-tag-setting {
   align-items: start;
   border-top: 0;
 }
@@ -289,7 +289,7 @@
   font-weight: 700;
 }
 
-.settings-tag-backup-message.is-error {
+.settings-tag-backup-message.settings-is-error {
   color: #8a3f2f;
 }
 
@@ -318,7 +318,7 @@
 }
 
 .settings-tag-backup-button:disabled,
-.settings-tag-backup-button.disabled {
+.settings-tag-backup-button.settings-disabled {
   cursor: not-allowed;
   opacity: 0.6;
 }
@@ -367,13 +367,13 @@
   padding: 0.28rem 0.62rem;
 }
 
-.settings-metric-preference-chips button.favorite {
+.settings-metric-preference-chips button.settings-favorite {
   background: #1e2c64;
   border-color: #1e2c64;
   color: #fbf7ef;
 }
 
-.settings-metric-preference-chips button.hidden-metric {
+.settings-metric-preference-chips button.settings-hidden-metric {
   background: transparent;
   color: #9ca69a;
   text-decoration: line-through;
@@ -381,7 +381,7 @@
 
 @media (max-width: 560px) {
   .settings-row,
-  .settings-row.tag-timing-setting {
+  .settings-row.settings-tag-timing-setting {
     grid-template-columns: 1fr;
   }
 }

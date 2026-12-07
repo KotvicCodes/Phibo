@@ -222,7 +222,7 @@
   gap: 0.65rem;
 }
 
-.import-sync-form.connected {
+.import-sync-form.import-connected {
   grid-template-columns: minmax(130px, 0.55fr) minmax(130px, 0.55fr) minmax(
       260px,
       1fr
@@ -292,11 +292,11 @@
   opacity: 0.72;
 }
 
-.import-connection-actions .secondary {
+.import-connection-actions .import-secondary {
   background: #f7f1e8;
 }
 
-.import-connection-actions .danger {
+.import-connection-actions .import-danger {
   border-color: #d2b5a5;
   color: #8a3f2f;
 }
@@ -313,7 +313,7 @@
   .import-panel,
   .import-sync-strip,
   .import-sync-form,
-  .import-sync-form.connected,
+  .import-sync-form.import-connected,
   .import-connection-status {
     grid-template-columns: 1fr;
   }

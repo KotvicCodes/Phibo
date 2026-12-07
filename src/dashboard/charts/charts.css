@@ -48,7 +48,7 @@
   outline: none;
 }
 
-.chart-scatter-hit.pointing {
+.chart-scatter-hit.chart-pointing {
   cursor: pointer;
 }
 
@@ -58,11 +58,11 @@
   fill: transparent;
 }
 
-.chart-timeline-hit.zoomed {
+.chart-timeline-hit.chart-zoomed {
   cursor: grab;
 }
 
-.chart-timeline-hit.panning {
+.chart-timeline-hit.chart-panning {
   cursor: grabbing;
 }
 

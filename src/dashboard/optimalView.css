@@ -106,7 +106,7 @@
   white-space: nowrap;
 }
 
-.optimal-tag-row.low-confidence:not(:hover) {
+.optimal-tag-row.optimal-low-confidence:not(:hover) {
   opacity: 0.62;
 }
 
@@ -217,7 +217,7 @@
   margin-top: 0.35rem;
 }
 
-.metric-card .optimal-vs.down {
+.metric-card .optimal-vs.optimal-down {
   color: #a8423e;
 }
 

@@ -134,7 +134,7 @@ export function createImportModal(
       h(
         "form",
         {
-          class: "import-sync-form connected",
+          class: "import-sync-form import-connected",
           on: { submit: submitWith(() => props.onSync()) }
         },
         dateField("Start", props.startDate, props.setStartDate),
@@ -154,7 +154,7 @@ export function createImportModal(
             "button",
             {
               type: "button",
-              class: "secondary",
+              class: "import-secondary",
               on: { click: () => props.onChangeKey() }
             },
             "Change key"
@@ -164,7 +164,7 @@ export function createImportModal(
             "button",
             {
               type: "button",
-              class: "danger",
+              class: "import-danger",
               on: { click: () => props.onDisconnect() }
             },
             "Disconnect"
@@ -215,7 +215,7 @@ export function createImportModal(
             "button",
             {
               type: "button",
-              class: "secondary",
+              class: "import-secondary",
               on: { click: () => props.onCancelKeyChange() }
             },
             "Cancel"

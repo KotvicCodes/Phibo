@@ -125,7 +125,7 @@ export function tagCalendarView(props: TagCalendarViewProps) {
                         title: tagCalendarCellLabel(cell)
                       })
                     : h("span", {
-                        class: "tag-calendar-day empty",
+                        class: "tag-calendar-day tag-calendar-empty",
                         "aria-hidden": "true"
                       })
                 })

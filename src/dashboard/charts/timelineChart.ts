@@ -759,8 +759,8 @@ export function createTimelineChart(
             class: [
               "chart-timeline-hit",
               {
-                panning: drag?.kind === "pan" && drag.moved,
-                zoomed
+                "chart-panning": drag?.kind === "pan" && drag.moved,
+                "chart-zoomed": zoomed
               }
             ],
             x: plot.left,

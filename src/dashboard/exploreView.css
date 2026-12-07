@@ -19,7 +19,7 @@
   min-width: 0;
 }
 
-.explore-control.hidden {
+.explore-control.explore-hidden {
   pointer-events: none;
   visibility: hidden;
 }
@@ -43,7 +43,7 @@
   gap: 0.55rem;
 }
 
-.explore-metric-selectors.single {
+.explore-metric-selectors.explore-single {
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -248,7 +248,7 @@
   overflow: visible;
 }
 
-.explore-impact-metric.low-confidence:not(:hover) {
+.explore-impact-metric.explore-low-confidence:not(:hover) {
   opacity: 0.62;
 }
 

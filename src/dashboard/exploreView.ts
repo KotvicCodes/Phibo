@@ -751,7 +751,7 @@ export function createExploreView(
                 {
                   class: [
                     "explore-impact-metric",
-                    { "low-confidence": level === "low" }
+                    { "explore-low-confidence": level === "low" }
                   ]
                 },
                 h(
@@ -1098,7 +1098,7 @@ export function createExploreView(
               "aria-hidden": exploreChartMode === "impact",
               class: [
                 "explore-control",
-                { hidden: exploreChartMode === "impact" }
+                { "explore-hidden": exploreChartMode === "impact" }
               ]
             },
             h("h3", null, "Metrics"),
@@ -1108,7 +1108,7 @@ export function createExploreView(
               {
                 class: [
                   "metric-selectors explore-metric-selectors",
-                  { single: exploreChartMode !== "scatter" }
+                  { "explore-single": exploreChartMode !== "scatter" }
                 ]
               },
               exploreChartMode === "scatter" &&

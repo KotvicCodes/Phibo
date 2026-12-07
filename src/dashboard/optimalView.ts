@@ -254,7 +254,7 @@ export function createOptimalView(
       {
         class: [
           "optimal-tag-row",
-          { "low-confidence": confidence === "low" }
+          { "optimal-low-confidence": confidence === "low" }
         ]
       },
       h(
@@ -454,7 +454,7 @@ export function createOptimalView(
               diff !== 0 &&
               h(
                 "span",
-                { class: `optimal-vs ${(diff ?? 0) < 0 ? "down" : "up"}` },
+                { class: `optimal-vs ${(diff ?? 0) < 0 ? "optimal-down" : "optimal-up"}` },
                 `${formatDelta(diff ?? 0)} vs optimal`
               )
           )

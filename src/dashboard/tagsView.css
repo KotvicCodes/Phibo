@@ -9,11 +9,11 @@
 
 /* Filtering hides rows instead of removing them, so toggling a filter
    tag flips classes rather than rebuilding the whole day list. */
-.tags-log-table .log-row.filtered-out {
+.tags-log-table .log-row.tags-filtered-out {
   display: none;
 }
 
-.tags-log-table.no-matches {
+.tags-log-table.tags-no-matches {
   display: none;
 }
 
@@ -55,14 +55,14 @@
   text-decoration: line-through;
 }
 
-.tags-chip.crossed {
+.tags-chip.tags-crossed {
   background: transparent;
   border-style: dashed;
   color: #6f786f;
   text-decoration: line-through;
 }
 
-.tags-chip.crossed:hover {
+.tags-chip.tags-crossed:hover {
   border-color: #1e2c64;
   color: #1e2c64;
 }
@@ -142,7 +142,7 @@
   width: 100%;
 }
 
-.tags-strip-bar.empty {
+.tags-strip-bar.tags-strip-empty {
   height: 9px;
   opacity: 0.45;
 }
@@ -174,11 +174,11 @@
   white-space: nowrap;
 }
 
-.tags-strip-label.year {
+.tags-strip-label.tags-year {
   color: #17201b;
 }
 
-.tags-strip-label.day-hint {
+.tags-strip-label.tags-day-hint {
   color: #9ca69a;
   font-weight: 700;
 }
@@ -223,13 +223,13 @@
   width: 100%;
 }
 
-.tags-chip.add {
+.tags-chip.tags-add {
   background: transparent;
   border-style: dashed;
   color: #6f786f;
 }
 
-.tags-chip.add:hover {
+.tags-chip.tags-add:hover {
   border-color: #1e2c64;
   color: #1e2c64;
   text-decoration: none;
@@ -280,14 +280,14 @@
   color: #fbf7ef;
 }
 
-.tags-picker-modal .tag-picker button.crossed {
+.tags-picker-modal .tag-picker button.tags-crossed {
   background: transparent;
   border-style: dashed;
   color: #6f786f;
   text-decoration: line-through;
 }
 
-.tags-picker-modal .tag-picker button.create {
+.tags-picker-modal .tag-picker button.tags-create {
   background: transparent;
   border-style: dashed;
   color: #1e2c64;

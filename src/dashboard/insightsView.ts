@@ -525,12 +525,12 @@ readinessEffects = null
           type: "button",
           class: [
             "insights-correlation-card",
-            kind,
+            kind === "rewarding" ? "insights-rewarding" : "insights-concerning",
             {
               selected:
                 selectedInsight !== undefined &&
                 insightKey(item) === insightKey(selectedInsight),
-              "low-confidence": level === "low"
+              "insights-low-confidence": level === "low"
             }
           ],
           on: { click: () => props.setSelectedInsightKey(insightKey(item)) }
@@ -557,7 +557,7 @@ readinessEffects = null
             h(
               "span",
               {
-                class: `confidence-badge model ${item.adjustedConfidence}`,
+                class: `confidence-badge insights-model ${item.adjustedConfidence}`,
                 title:
                   "Confidence in the adjusted effect the card shows, from the model"
               },
@@ -586,7 +586,7 @@ readinessEffects = null
         h(
           "div",
           { class: "insights-discovery-main" },
-          h("span", { class: "insights-discovery-badge neglected" }, "Pending"),
+          h("span", { class: "insights-discovery-badge insights-neglected" }, "Pending"),
           " ",
           h(
             "div",
@@ -616,7 +616,9 @@ readinessEffects = null
           { class: "insights-discovery-main" },
           h(
             "span",
-            { class: `insights-discovery-badge ${item.reason}` },
+            {
+              class: `insights-discovery-badge ${item.reason === "new" ? "insights-new" : "insights-neglected"}`
+            },
             item.reason === "new" ? "New" : "Neglected"
           ),
           " ",
