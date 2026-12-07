@@ -295,7 +295,7 @@ function updateProps(
   }
 
   if (isNew ? newProps.style !== undefined : oldProps.style !== newProps.style) {
-    setAttribute(node, "style", newProps.style || null)
+    setAttribute(node, "style", newProps.style ?? null)
   }
 
   for (const name of Object.keys(oldProps)) {
