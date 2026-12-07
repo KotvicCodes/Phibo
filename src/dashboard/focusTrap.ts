@@ -1,5 +1,6 @@
 // Keeps Tab cycling inside an open dialog and returns focus to the
-// element that opened it when the dialog closes. Used as a Svelte action.
+// element that opened it when the dialog closes. Used as a view action
+// (see src/ui/dom.ts).
 export function trapFocus(node: HTMLElement) {
   const previous =
     document.activeElement instanceof HTMLElement
