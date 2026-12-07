@@ -14,6 +14,7 @@ import {
 import { formatAxisValue } from "../exploreCharts"
 import { chartFrame } from "./chartFrame"
 import { createChartTooltip } from "./chartTooltip"
+import { scatterTooltipAnchor } from "./inspection"
 import "./charts.css"
 
 // One metric against another per day, with tagged and other days fitted
@@ -43,7 +44,6 @@ export function createScatterChart(
   let width = 0
   let svg: SVGSVGElement | null = null
   let inspected = -1
-  let anchor: { x: number; y: number } | null = null
   let keyboardInspect = false
   let plotFocused = false
   const clipId = `scatter-clip-${Math.round(Math.random() * 1e9)}`
@@ -98,26 +98,24 @@ export function createScatterChart(
   )
   const getSummary = memo(scatterSummary)
   // Points belong to the model, so an inspected index from an older model
-  // would point at the wrong day.
+  // would point at the wrong day. This runs at the start of each render,
+  // before anything derived from the inspection.
   const clearOnModelChange = memo((_model: ScatterModel) => clearInspection())
 
   function clearInspection() {
     if (inspected !== -1) {
       inspected = -1
-      anchor = null
       props.onHover("")
     }
   }
 
-  function inspect(index: number, at: { x: number; y: number } | null) {
+  function inspect(index: number) {
     const target = placed[index]
 
     if (!target) {
       clearInspection()
       return
     }
-
-    anchor = at ?? { x: target.px, y: target.py }
 
     if (index !== inspected) {
       inspected = index
@@ -140,11 +138,11 @@ export function createScatterChart(
   function handlePointerMove(event: PointerEvent) {
     if (event.pointerType === "touch") return
 
-    const { x, y, index } = pointAt(event)
+    const { index } = pointAt(event)
     keyboardInspect = false
 
     if (index >= 0) {
-      inspect(index, { x, y })
+      inspect(index)
     } else {
       clearInspection()
     }
@@ -153,11 +151,11 @@ export function createScatterChart(
   function handlePointerUp(event: PointerEvent) {
     if (event.pointerType === "mouse" && event.button !== 0) return
 
-    const { x, y, index } = pointAt(event)
+    const { index } = pointAt(event)
     keyboardInspect = false
 
     if (index >= 0) {
-      inspect(index, { x, y })
+      inspect(index)
       props.onSelectDay(placed[index].point.date)
     } else if (event.pointerType === "touch") {
       clearInspection()
@@ -189,7 +187,7 @@ export function createScatterChart(
     }
 
     keyboardInspect = true
-    inspect(keyboardOrder[next], null)
+    inspect(keyboardOrder[next])
   }
 
   function inspectedPlaced() {
@@ -247,6 +245,7 @@ export function createScatterChart(
     )
 
     const current = inspectedPlaced()
+    const anchor = scatterTooltipAnchor(current)
     const selectedPlaced = selectedIndex >= 0 ? placed[selectedIndex] : null
     const xTicks = valueTicks(model.xBounds).map((value) => ({
       px: xScale(value),
