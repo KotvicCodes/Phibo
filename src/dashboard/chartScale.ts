@@ -233,7 +233,9 @@ export function clampWindow(
 }
 
 // Zooms around an anchor so the value under the cursor stays under the
-// cursor. factor < 1 zooms in, > 1 zooms out.
+// cursor. factor < 1 zooms in, > 1 zooms out. The span is limited before
+// the endpoints are placed, so zooming in at the minimum span leaves the
+// window exactly where it is instead of drifting around the anchor.
 export function zoomWindow(
   window: ZoomWindow,
   domain: ZoomWindow,
@@ -241,16 +243,15 @@ export function zoomWindow(
   factor: number,
   minSpan: number
 ): ZoomWindow {
+  const span = window.end - window.start
+  const domainSpan = domain.end - domain.start
+  const floor = Math.min(Math.max(minSpan, 0), domainSpan)
+  const nextSpan = Math.min(Math.max(span * factor, floor), domainSpan)
   const clampedAnchor = Math.min(Math.max(anchor, window.start), window.end)
+  const ratio = span > 0 ? (clampedAnchor - window.start) / span : 0.5
+  const start = clampedAnchor - ratio * nextSpan
 
-  return clampWindow(
-    {
-      start: clampedAnchor - (clampedAnchor - window.start) * factor,
-      end: clampedAnchor + (window.end - clampedAnchor) * factor
-    },
-    domain,
-    minSpan
-  )
+  return clampWindow({ start, end: start + nextSpan }, domain, minSpan)
 }
 
 export function panWindow(

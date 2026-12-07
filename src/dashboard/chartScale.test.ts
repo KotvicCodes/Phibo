@@ -124,6 +124,20 @@ describe("zoom windows", () => {
     expect(zoomWindow({ start: 400, end: 600 }, domain, 500, 100, 50)).toEqual(domain)
   })
 
+  it("leaves the window alone when zooming in further at the minimum span", () => {
+    const window = { start: 10 * dayMs, end: 17 * dayMs }
+    const wide = { start: 0, end: 100 * dayMs }
+
+    expect(zoomWindow(window, wide, 11 * dayMs, Math.exp(-0.1), 7 * dayMs)).toEqual(window)
+  })
+
+  it("keeps an off-center anchor in place when the zoom stops at the minimum span", () => {
+    const zoomed = zoomWindow({ start: 0, end: 20 }, { start: 0, end: 100 }, 5, 0.1, 10)
+
+    expect(zoomed.end - zoomed.start).toBe(10)
+    expect((5 - zoomed.start) / (zoomed.end - zoomed.start)).toBeCloseTo(0.25)
+  })
+
   it("pans up to an edge and no further", () => {
     expect(panWindow({ start: 100, end: 300 }, domain, -500, 10)).toEqual({ start: 0, end: 200 })
     expect(panWindow({ start: 100, end: 300 }, domain, 50, 10)).toEqual({ start: 150, end: 350 })
