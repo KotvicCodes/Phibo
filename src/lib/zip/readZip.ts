@@ -94,9 +94,17 @@ function readDirectoryAt(bytes: Uint8Array, view: DataView, endOffset: number) {
   // Offsets in the archive are relative to its own start. Data prepended
   // to the archive (a self-extracting stub, for example) shifts every
   // offset by the same amount, which the classic end record reveals.
+  // A ZIP64 archive keeps its end records between the directory and the
+  // classic end record, even when the classic fields are not saturated,
+  // so it is detected by its locator and its values are used instead.
   let prefix: number
 
-  if (entryCount === 0xffff || directorySize === 0xffffffff || directoryOffset === 0xffffffff) {
+  if (
+    entryCount === 0xffff ||
+    directorySize === 0xffffffff ||
+    directoryOffset === 0xffffffff ||
+    hasZip64Locator(view, endOffset)
+  ) {
     const zip64 = readZip64End(view, endOffset)
     entryCount = zip64.entryCount
     directorySize = zip64.directorySize
@@ -140,6 +148,16 @@ function readDirectoryAt(bytes: Uint8Array, view: DataView, endOffset: number) {
 
     applyZip64Extra(view, extraStart, extraLength, record)
     record.localHeaderOffset += prefix
+
+    // A directory copied into the archive comment, with its own fake end
+    // record, can parse cleanly yet point at the wrong bytes. Every entry
+    // must lead to a real local header for the candidate to be accepted.
+    requireRange(view, record.localHeaderOffset, 30)
+
+    if (view.getUint32(record.localHeaderOffset, true) !== localFileHeaderSignature) {
+      throw new ZipFormatError("Invalid local file header")
+    }
+
     records.push(record)
     cursor = extraStart + extraLength + commentLength
   }
@@ -155,6 +173,12 @@ function* endRecordCandidates(view: DataView) {
       yield offset
     }
   }
+}
+
+function hasZip64Locator(view: DataView, endOffset: number) {
+  const locatorOffset = endOffset - 20
+
+  return locatorOffset >= 0 && view.getUint32(locatorOffset, true) === zip64EndLocatorSignature
 }
 
 function readZip64End(view: DataView, endOffset: number) {

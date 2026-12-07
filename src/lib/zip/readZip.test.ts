@@ -106,6 +106,32 @@ describe("readZip", () => {
     expect(await textOf(bytes, "a.csv")).toBe(sample)
   })
 
+  it("skips a directory and end record copied into the archive comment", async () => {
+    const archive = createZip([{ name: "a.csv", data: "x", method: "store" }])
+    const directoryStart = centralOffset(archive)
+    const directory = archive.subarray(directoryStart, archive.length - 22)
+    // A fake end record that points at the copied directory as if the
+    // real archive were a prefix of it.
+    const fakeEnd = Buffer.alloc(22)
+    fakeEnd.writeUInt32LE(0x06054b50, 0)
+    fakeEnd.writeUInt16LE(1, 8)
+    fakeEnd.writeUInt16LE(1, 10)
+    fakeEnd.writeUInt32LE(directory.length, 12)
+    fakeEnd.writeUInt32LE(directoryStart, 16)
+    const comment = Buffer.concat([directory, fakeEnd])
+    const bytes = Buffer.concat([archive, comment])
+    bytes.writeUInt16LE(comment.length, archive.length - 2)
+
+    expect(readZip(bytes).map((entry) => entry.name)).toEqual(["a.csv"])
+    expect(await textOf(bytes, "a.csv")).toBe("x")
+  })
+
+  it("reads a ZIP64 archive whose classic end record is not saturated", async () => {
+    const bytes = toZip64(createZip([{ name: "big.csv", data: sample }]), { saturate: false })
+
+    expect(await textOf(bytes, "big.csv")).toBe(sample)
+  })
+
   it("reads an empty archive", () => {
     expect(readZip(createZip([]))).toEqual([])
   })
@@ -169,7 +195,7 @@ function centralOffset(bytes: Buffer) {
 // Rewrites a single-entry classic archive into ZIP64 form: saturated sizes
 // and offset in the central entry with a ZIP64 extra field, then a ZIP64
 // end record and locator ahead of a saturated classic end record.
-function toZip64(archive: Buffer) {
+function toZip64(archive: Buffer, { saturate = true } = {}) {
   const centralStart = centralOffset(archive)
   const local = archive.subarray(0, centralStart)
   const central = Buffer.from(archive.subarray(centralStart, archive.length - 22))
@@ -204,10 +230,12 @@ function toZip64(archive: Buffer) {
 
   const end = Buffer.alloc(22)
   end.writeUInt32LE(0x06054b50, 0)
-  end.writeUInt16LE(0xffff, 8)
-  end.writeUInt16LE(0xffff, 10)
-  end.writeUInt32LE(0xffffffff, 12)
-  end.writeUInt32LE(0xffffffff, 16)
+  // Writers may keep small values in the classic record instead of
+  // saturating them, relying on the ZIP64 records being present.
+  end.writeUInt16LE(saturate ? 0xffff : 1, 8)
+  end.writeUInt16LE(saturate ? 0xffff : 1, 10)
+  end.writeUInt32LE(saturate ? 0xffffffff : directory.length, 12)
+  end.writeUInt32LE(saturate ? 0xffffffff : local.length, 16)
 
   return Buffer.concat([local, directory, zip64End, locator, end])
 }
