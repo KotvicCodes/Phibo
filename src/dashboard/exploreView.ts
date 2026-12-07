@@ -508,6 +508,14 @@ export function createExploreView(
     }
   }
 
+  // The chart that set a hover highlight may be gone after the switch (a
+  // tapped day keeps its tooltip and highlight until the next tap), so the
+  // matching-nights log would keep a stale highlighted row.
+  function selectExploreChartMode(mode: ChartMode) {
+    exploreChartMode = mode
+    setHoveredExploreDate("")
+  }
+
   function selectExploreDate(date: string) {
     set({ selectedExploreDate: date })
     // Bring the matching night into view in the log below the chart. Days
@@ -1071,7 +1079,7 @@ export function createExploreView(
                   {
                     type: "button",
                     class: { active: exploreChartMode === mode },
-                    on: { click: () => (exploreChartMode = mode) }
+                    on: { click: () => selectExploreChartMode(mode) }
                   },
                   mode
                 )
