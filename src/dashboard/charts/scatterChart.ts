@@ -253,9 +253,10 @@ export function createScatterChart(
     clearOnModelChange(model)
 
     const plot = getPlot(model, width, height)
-    const { xScale, yScale } = getScales(model, plot)
+    const scales = getScales(model, plot)
+    const { xScale, yScale } = scales
 
-    placed = getPlaced(model, { xScale, yScale })
+    placed = getPlaced(model, scales)
     keyboardOrder = getKeyboardOrder(placed)
     selectedIndex = model.points.findIndex(
       (point) => point.date === selectedDate

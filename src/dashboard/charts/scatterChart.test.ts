@@ -17,16 +17,17 @@ const model: ScatterModel = {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks()
   document.body.replaceChildren()
 })
 
-function setup() {
+function setup(data = model) {
   const host = document.createElement("div")
   Object.defineProperty(host, "clientWidth", { value: 640 })
   document.body.appendChild(host)
   const onSelectDay = vi.fn()
   const props: ScatterChartProps = {
-    model,
+    model: data,
     selectedDate: "",
     onSelectDay,
     onHover: vi.fn()
@@ -48,7 +49,7 @@ function setup() {
     bubbles: true
   }
 
-  return { chart, plot, onSelectDay, at }
+  return { chart, plot, onSelectDay, at, props }
 }
 
 describe("scatter chart selection", () => {
@@ -81,4 +82,23 @@ describe("scatter chart selection", () => {
     expect(onSelectDay).not.toHaveBeenCalled()
     chart.destroy()
   })
+})
+
+it("reuses point placement on selection updates and recomputes for a changed model", async () => {
+  const data: ScatterModel = {
+    ...model,
+    points: Array.from({ length: 1500 }, (_, index) => ({
+      ...model.points[0], date: new Date(Date.UTC(2020, 0, 1 + index)).toISOString().slice(0, 10), x: index % 100, y: index % 90
+    }))
+  }
+  const map = vi.spyOn(data.points, "map")
+  const { chart, props } = setup(data)
+  const initialCalls = map.mock.calls.length
+  chart.update({ ...props, selectedDate: data.points[1].date })
+  await Promise.resolve()
+  expect(map).toHaveBeenCalledTimes(initialCalls)
+  chart.update({ ...props, model: { ...data, xBounds: { ...data.xBounds, max: 200 } } })
+  await Promise.resolve()
+  expect(map.mock.calls.length).toBeGreaterThan(initialCalls)
+  chart.destroy()
 })
