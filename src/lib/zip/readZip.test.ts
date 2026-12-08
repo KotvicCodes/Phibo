@@ -191,8 +191,68 @@ describe("readZip", () => {
     expect(await textOf(prefixed, "big.csv")).toBe(sample)
   })
 
+  it.each([true, false])(
+    "prefers the enclosing ZIP64 record over a consistent extension record (saturated: %s)",
+    async (saturate) => {
+      const archive = toZip64(createZip([{ name: "big.csv", data: sample }]), {
+        saturate,
+        extensionLength: 80
+      })
+      const locatorOffset = archive.length - 22 - 20
+      const declaredOffset = archive.readBigUInt64LE(locatorOffset + 8)
+      const extensionOffset = locatorOffset - 80
+      archive.writeUInt16LE(0x1234, extensionOffset)
+      archive.writeUInt32LE(74, extensionOffset + 2)
+      archive.writeUInt32LE(0x06064b50, locatorOffset - 56)
+      archive.writeBigUInt64LE(44n, locatorOffset - 52)
+      // This fake empty directory agrees with the locator's relative
+      // offset, so the physical-placement check alone cannot reject it.
+      archive.writeBigUInt64LE(declaredOffset, locatorOffset - 8)
+      const bytes = Buffer.concat([Buffer.from("#!/bin/sh\nexit 0\n"), archive])
+
+      expect(readZip(bytes).map((entry) => entry.name)).toEqual(["big.csv"])
+      expect(await textOf(bytes, "big.csv")).toBe(sample)
+    }
+  )
+
   it("reads an empty archive", () => {
     expect(readZip(createZip([]))).toEqual([])
+  })
+
+  it.each([0, 1])("skips a ZIP64 decoy before the real record (count: %s)", async (count) => {
+    const archive = toZip64(createZip([{ name: "big.csv", data: sample }]), { commentLength: 80 })
+    const locatorOffset = archive.length - 22 - 20
+    const declaredOffset = archive.readBigUInt64LE(locatorOffset + 8)
+    const decoyOffset = locatorOffset - 56 - 56
+    archive.writeUInt32LE(0x06064b50, decoyOffset)
+    archive.writeBigUInt64LE(100n, decoyOffset + 4)
+    archive.writeBigUInt64LE(BigInt(count), decoyOffset + 32)
+    archive.writeBigUInt64LE(declaredOffset, decoyOffset + 48)
+    // A long prefix places this entry-comment decoy above the locator's
+    // relative offset. Its directory is empty or invalid, then the real
+    // record describes the non-empty archive.
+    const bytes = Buffer.concat([Buffer.alloc(100), archive])
+
+    expect(await textOf(bytes, "big.csv")).toBe(sample)
+  })
+
+  it.each([false, true])("reads an empty ZIP64 archive (prefix: %s)", (prefixed) => {
+    const record = Buffer.alloc(56)
+    record.writeUInt32LE(0x06064b50, 0)
+    record.writeBigUInt64LE(44n, 4)
+    const locator = Buffer.alloc(20)
+    locator.writeUInt32LE(0x07064b50, 0)
+    locator.writeUInt32LE(1, 16)
+    const end = createZip([])
+    end.writeUInt16LE(0xffff, 8)
+    end.writeUInt16LE(0xffff, 10)
+    end.writeUInt32LE(0xffffffff, 12)
+    end.writeUInt32LE(0xffffffff, 16)
+    const bytes = Buffer.concat([
+      prefixed ? Buffer.alloc(17) : Buffer.alloc(0), record, locator, end
+    ])
+
+    expect(readZip(bytes)).toEqual([])
   })
 
   it.each([0, 1])("rejects a directory whose entry count is understated as %s", (count) => {
@@ -329,7 +389,7 @@ function centralOffset(bytes: Buffer) {
 // Rewrites a single-entry classic archive into ZIP64 form: saturated sizes
 // and offset in the central entry with a ZIP64 extra field, then a ZIP64
 // end record and locator ahead of a saturated classic end record.
-function toZip64(archive: Buffer, { saturate = true, extensionLength = 0 } = {}) {
+function toZip64(archive: Buffer, { saturate = true, extensionLength = 0, commentLength = 0 } = {}) {
   const centralStart = centralOffset(archive)
   const local = archive.subarray(0, centralStart)
   const central = Buffer.from(archive.subarray(centralStart, archive.length - 22))
@@ -347,8 +407,9 @@ function toZip64(archive: Buffer, { saturate = true, extensionLength = 0 } = {})
   central.writeUInt32LE(0xffffffff, 24)
   central.writeUInt32LE(0xffffffff, 42)
   central.writeUInt16LE(extra.length, 30)
+  central.writeUInt16LE(commentLength, 32)
 
-  const directory = Buffer.concat([central.subarray(0, 46 + nameLength), extra])
+  const directory = Buffer.concat([central.subarray(0, 46 + nameLength), extra, Buffer.alloc(commentLength)])
   const zip64End = Buffer.alloc(56 + extensionLength)
   zip64End.writeUInt32LE(0x06064b50, 0)
   zip64End.writeBigUInt64LE(BigInt(44 + extensionLength), 4)
