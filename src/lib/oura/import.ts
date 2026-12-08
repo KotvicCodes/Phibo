@@ -546,7 +546,9 @@ function countOccurrences(value: string, needle: string) {
 function prepareCsvText(text: string) {
   const normalizedText = text.replace(/^\uFEFF/, "")
 
-  return normalizedText.replace(/^sep=.\r?\n/i, "")
+  // PapaParse also stripped a leading BOM from the prepared CSV body.
+  // A sep directive may precede that BOM and a quoted first header.
+  return normalizedText.replace(/^sep=.\r?\n/i, "").replace(/^\uFEFF/, "")
 }
 
 function parseJsonRows(file: ImportFileRecord) {
