@@ -8,6 +8,7 @@ const endOfCentralDirectorySignature = 0x06054b50
 const zip64EndLocatorSignature = 0x07064b50
 const zip64EndSignature = 0x06064b50
 const centralFileHeaderSignature = 0x02014b50
+const digitalSignature = 0x05054b50
 const localFileHeaderSignature = 0x04034b50
 const zip64ExtraFieldId = 0x0001
 const encryptedFlag = 0x0001
@@ -133,9 +134,12 @@ function readDirectoryAt(bytes: Uint8Array, view: DataView, endOffset: number) {
   const decoder = new TextDecoder()
   const records: CentralRecord[] = []
   let cursor = directoryOffset + prefix
+  const directoryEnd = cursor + directorySize
 
   for (let index = 0; index < entryCount; index += 1) {
-    requireRange(view, cursor, 46)
+    if (cursor + 46 > directoryEnd) {
+      throw new ZipFormatError("Central directory is out of range")
+    }
 
     if (view.getUint32(cursor, true) !== centralFileHeaderSignature) {
       throw new ZipFormatError("Invalid central directory entry")
@@ -147,7 +151,11 @@ function readDirectoryAt(bytes: Uint8Array, view: DataView, endOffset: number) {
     const nameStart = cursor + 46
     const extraStart = nameStart + nameLength
 
-    requireRange(view, nameStart, nameLength + extraLength + commentLength)
+    const entryEnd = extraStart + extraLength + commentLength
+
+    if (entryEnd > directoryEnd) {
+      throw new ZipFormatError("Central directory is out of range")
+    }
 
     const record: CentralRecord = {
       name: decoder.decode(bytes.subarray(nameStart, extraStart)),
@@ -171,7 +179,17 @@ function readDirectoryAt(bytes: Uint8Array, view: DataView, endOffset: number) {
     }
 
     records.push(record)
-    cursor = extraStart + extraLength + commentLength
+    cursor = entryEnd
+  }
+
+  // The declared count must cover the whole directory, otherwise imports
+  // can silently omit files. A digital signature may follow its entries.
+  if (cursor + 6 <= directoryEnd && view.getUint32(cursor, true) === digitalSignature) {
+    cursor += 6 + view.getUint16(cursor + 4, true)
+  }
+
+  if (cursor !== directoryEnd) {
+    throw new ZipFormatError("Central directory size mismatch")
   }
 
   return records

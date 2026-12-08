@@ -195,6 +195,49 @@ describe("readZip", () => {
     expect(readZip(createZip([]))).toEqual([])
   })
 
+  it.each([0, 1])("rejects a directory whose entry count is understated as %s", (count) => {
+    const bytes = createZip([
+      { name: "a.csv", data: sample },
+      { name: "b.csv", data: "b" }
+    ])
+    bytes.writeUInt16LE(count, bytes.length - 22 + 8)
+    bytes.writeUInt16LE(count, bytes.length - 22 + 10)
+
+    expect(() => readZip(bytes)).toThrow(ZipFormatError)
+  })
+
+  it("rejects a ZIP64 directory whose entry count is understated", () => {
+    const bytes = toZip64(createZip([{ name: "a.csv", data: sample }]))
+    const endOffset = bytes.length - 22 - 20 - 56
+    bytes.writeBigUInt64LE(0n, endOffset + 24)
+    bytes.writeBigUInt64LE(0n, endOffset + 32)
+
+    expect(() => readZip(bytes)).toThrow(ZipFormatError)
+  })
+
+  it("keeps directory entries within the declared directory bounds", () => {
+    const bytes = createZip([{ name: "a.csv", data: sample }])
+    const central = centralOffset(bytes)
+    // Extend the entry comment into the end record, outside the directory.
+    bytes.writeUInt16LE(22, central + 32)
+
+    expect(() => readZip(bytes)).toThrow(ZipFormatError)
+  })
+
+  it("reads a directory followed by its digital signature record", async () => {
+    const archive = createZip([{ name: "a.csv", data: sample }])
+    const endOffset = archive.length - 22
+    const signature = Buffer.alloc(10)
+    signature.writeUInt32LE(0x05054b50, 0)
+    signature.writeUInt16LE(4, 4)
+    archive.writeUInt32LE(archive.readUInt32LE(endOffset + 12) + signature.length, endOffset + 12)
+    const bytes = Buffer.concat([
+      archive.subarray(0, endOffset), signature, archive.subarray(endOffset)
+    ])
+
+    expect(await textOf(bytes, "a.csv")).toBe(sample)
+  })
+
   it("rejects data that is not a ZIP archive", () => {
     expect(() => readZip(new TextEncoder().encode("day,score\n2026-01-01,80\n"))).toThrow(
       ZipFormatError

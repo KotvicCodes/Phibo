@@ -172,6 +172,23 @@ describe("archive metadata", () => {
     expect(error).toBeInstanceOf(OuraImportError)
     expect(error.message).toBe("Could not read that Oura export ZIP file.")
   })
+
+  it("rejects inconsistent archive counts without importing a subset", async () => {
+    const bytes = createZip([
+      { name: "dailysleep.csv", data: "day;score\n2026-01-01;80\n" },
+      { name: "dailyreadiness.csv", data: "day;score\n2026-01-01;90\n" }
+    ])
+    bytes.writeUInt16LE(1, bytes.length - 22 + 8)
+    bytes.writeUInt16LE(1, bytes.length - 22 + 10)
+
+    await expect(importOuraFiles([new File([bytes], "export.zip")])).rejects.toMatchObject({
+      code: "unreadable_archive",
+      message: "Could not read that Oura export ZIP file."
+    })
+    expect(await db.dailyMetrics.count()).toBe(0)
+    expect(await db.tagEntries.count()).toBe(0)
+    expect(await persistedErrors()).toEqual(["Could not read that Oura export ZIP file."])
+  })
 })
 
 describe("stable source records", () => {
