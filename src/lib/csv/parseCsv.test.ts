@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { CsvFormatError, parseCsvRecords, parseCsvRows } from "./parseCsv"
+import { CsvFormatError, guessCsvDelimiter, parseCsvRecords, parseCsvRows } from "./parseCsv"
 
 const marker = "SENSITIVE-MARKER-7f3a"
 
@@ -73,6 +73,48 @@ describe("parseCsvRows", () => {
     for (const delimiter of ["", ",,", '"', "\n", "\r"]) {
       expect(() => parseCsvRows("a", delimiter)).toThrow(CsvFormatError)
     }
+  })
+})
+
+describe("guessCsvDelimiter", () => {
+  const delimiters = [",", "\t", "|", ";", "\u001e", "\u001f"]
+
+  it("prefers consistent field counts over a wider header", () => {
+    expect(guessCsvDelimiter("a|b|c\u001ed\nx|y\u001ez\nw|v\u001eu\n", delimiters)).toBe("\u001e")
+  })
+
+  it("breaks consistency ties by average field count, then candidate order", () => {
+    expect(guessCsvDelimiter("a|b\u001ec|d\nw|x\u001ey|z\n", delimiters)).toBe("|")
+    expect(guessCsvDelimiter("a|b\u001ec\nx|y\u001ez\n", delimiters)).toBe("|")
+  })
+
+  it("requires at least two fields on average and ignores blank rows", () => {
+    expect(guessCsvDelimiter("day|score\n2026-01-01\n", delimiters)).toBe("")
+    expect(guessCsvDelimiter("\n \n", delimiters)).toBe("")
+    expect(guessCsvDelimiter("\n \nday|score\n2026-01-01|80\n", delimiters)).toBe("|")
+  })
+
+  it("limits the guess to ten parsed rows", () => {
+    const text = [
+      ...Array(10).fill("a|b\u001ec|d"),
+      ...Array(20).fill("x\u001ey\u001ez")
+    ].join("\n")
+
+    expect(guessCsvDelimiter(text, delimiters)).toBe("|")
+  })
+
+  it("counts malformed quoted rows without making the actual parse lenient", () => {
+    for (const suffix of ['"80', '"80"tail']) {
+      const text = `day|score\n2026-01-01|${suffix}\n`
+      const delimiter = guessCsvDelimiter(text, delimiters)
+
+      expect(delimiter).toBe("|")
+      expect(() => parseCsvRows(text, delimiter)).toThrow(CsvFormatError)
+    }
+  })
+
+  it("preserves the old preview's counts for a quote followed by whitespace at EOF", () => {
+    expect(guessCsvDelimiter('\u001e"\n\n \n" ', delimiters)).toBe("\u001e")
   })
 })
 

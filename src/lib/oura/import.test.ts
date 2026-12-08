@@ -189,6 +189,36 @@ describe("CSV delimiter compatibility", () => {
     expect(result.dailyMetrics).toMatchObject([{ date: "2026-01-01", sleepScore: 80 }])
   })
 
+  it.each([["|", "\u001e"], ["\u001e", "\u001f"], ["\u001f", "|"]])(
+    "guesses %j separators despite quoted %j header characters",
+    async (delimiter, quotedCharacter) => {
+      const header = `day${delimiter}score${delimiter}"note${quotedCharacter}a${quotedCharacter}b${quotedCharacter}c"`
+      const text = `${header}\n2026-01-01${delimiter}80${delimiter}ignored\n`
+      const result = await importOuraFiles([new File([text], "dailysleep.csv")])
+
+      expect(result.dailyMetrics).toMatchObject([{ date: "2026-01-01", sleepScore: 80 }])
+      expect((await db.dailyMetrics.get("2026-01-01"))?.sleepScore).toBe(80)
+    }
+  )
+
+  it.each([",", "|"])("guesses %j after a quoted multiline header", async (delimiter) => {
+    const text = `"note\ntext"${delimiter}day${delimiter}score\nignored${delimiter}2026-01-01${delimiter}80\n`
+    const result = await importOuraFiles([new File([text], "dailysleep.csv")])
+
+    expect(result.dailyMetrics).toMatchObject([{ date: "2026-01-01", sleepScore: 80 }])
+    expect((await db.dailyMetrics.get("2026-01-01"))?.sleepScore).toBe(80)
+  })
+
+  it.each(['"80', '"80"tail'])("still rejects malformed fallback quoting %j", async (value) => {
+    const error = await importOuraFiles([
+      new File([`day|score\n2026-01-01|${value}\n`], "dailysleep.csv")
+    ]).catch((caught) => caught)
+
+    expect(error).toBeInstanceOf(OuraImportError)
+    expect(error.message).toContain("Skipped 1 unreadable file.")
+    expect(await db.dailyMetrics.count()).toBe(0)
+  })
+
   it("still rejects a CSV without a detectable delimiter", async () => {
     const error = await importOuraFiles([
       new File(["day\n2026-01-01\n"], "dailysleep.csv")

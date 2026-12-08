@@ -15,6 +15,37 @@ const carriageReturn = 13 // \r
 const lineFeed = 10 // \n
 
 export function parseCsvRows(text: string, delimiter: string): string[][] {
+  return readCsvRows(text, delimiter, Infinity, false)
+}
+
+// Match the former PapaParse fallback: inspect ten parsed rows, prefer the
+// most consistent field count, then the larger average. Candidate order
+// breaks remaining ties. This is only a guess; the chosen parse stays strict.
+export function guessCsvDelimiter(text: string, delimiters: string[]): string {
+  let bestDelimiter = ""
+  let bestDelta = Infinity
+  let bestAverage = 0
+
+  for (const delimiter of delimiters) {
+    const rows = readCsvRows(text, delimiter, 10, true).filter((row) => !isBlankRow(row))
+    const average = rows.reduce((sum, row) => sum + row.length, 0) / rows.length
+    let delta = 0
+
+    for (let index = 1; index < rows.length; index += 1) {
+      delta += Math.abs(rows[index].length - rows[index - 1].length)
+    }
+
+    if (average > 1.99 && (delta < bestDelta || (delta === bestDelta && average > bestAverage))) {
+      bestDelimiter = delimiter
+      bestDelta = delta
+      bestAverage = average
+    }
+  }
+
+  return bestDelimiter
+}
+
+function readCsvRows(text: string, delimiter: string, maxRows: number, guess: boolean): string[][] {
   if (delimiter.length !== 1 || delimiter === '"' || delimiter === "\r" || delimiter === "\n") {
     throw new CsvFormatError("Unsupported CSV delimiter")
   }
@@ -42,6 +73,14 @@ export function parseCsvRows(text: string, delimiter: string): string[][] {
         const nextQuote = text.indexOf('"', cursor)
 
         if (nextQuote === -1) {
+          // Guessing counts the unfinished row too, like PapaParse's
+          // preview. Actual imports still reject malformed quoting.
+          if (guess) {
+            row.push(value + text.slice(segmentStart))
+            rows.push(row)
+            return rows
+          }
+
           throw new CsvFormatError("Quoted CSV field is not terminated")
         }
 
@@ -52,26 +91,35 @@ export function parseCsvRows(text: string, delimiter: string): string[][] {
           continue
         }
 
-        value += text.slice(segmentStart, nextQuote)
         cursor = nextQuote + 1
+
+        // Whitespace between the closing quote and the delimiter or line
+        // break is tolerated and dropped.
+        while (cursor < length && isInlineWhitespace(text.charCodeAt(cursor), delimiterCode)) {
+          cursor += 1
+        }
+
+        const after = text.charCodeAt(cursor)
+
+        if (
+          // PapaParse's preview did not close a quote followed by trailing
+          // whitespace at EOF. Preserve its counts only while guessing.
+          (guess && cursor >= length && nextQuote !== length - 1) ||
+          (cursor < length &&
+            after !== delimiterCode &&
+            after !== lineFeed &&
+            after !== carriageReturn)
+        ) {
+          if (guess) {
+            cursor = nextQuote + 1
+            continue
+          }
+
+          throw new CsvFormatError("Quoted CSV field is followed by unexpected text")
+        }
+
+        value += text.slice(segmentStart, nextQuote)
         break
-      }
-
-      // Whitespace between the closing quote and the delimiter or line
-      // break is tolerated and dropped.
-      while (cursor < length && isInlineWhitespace(text.charCodeAt(cursor), delimiterCode)) {
-        cursor += 1
-      }
-
-      const after = text.charCodeAt(cursor)
-
-      if (
-        cursor < length &&
-        after !== delimiterCode &&
-        after !== lineFeed &&
-        after !== carriageReturn
-      ) {
-        throw new CsvFormatError("Quoted CSV field is followed by unexpected text")
       }
 
       field = value
@@ -114,7 +162,7 @@ export function parseCsvRows(text: string, delimiter: string): string[][] {
     rows.push(row)
     row = []
 
-    if (cursor >= length) {
+    if (cursor >= length || rows.length >= maxRows) {
       return rows
     }
   }

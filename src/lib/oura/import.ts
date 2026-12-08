@@ -1,5 +1,5 @@
 import JSZip from "jszip"
-import { parseCsvRecords } from "../csv/parseCsv"
+import { guessCsvDelimiter, parseCsvRecords } from "../csv/parseCsv"
 import { db } from "../db"
 import { writeIncomingTagEntries } from "../tags/store"
 import { assertImportRunActive, ImportRunCancelledError } from "./importRun"
@@ -533,13 +533,10 @@ function detectCsvDelimiter(text: string) {
     return delimiterCounts[0].delimiter
   }
 
-  // PapaParse guessed these separators when the primary detection returned
-  // an empty string. Keep that fallback without overriding primary matches.
-  const fallbackCounts = ["|", "\u001e", "\u001f"]
-    .map((delimiter) => ({ delimiter, count: countOccurrences(firstDataLine, delimiter) }))
-    .sort((left, right) => right.count - left.count)
-
-  return fallbackCounts[0].count > 0 ? fallbackCounts[0].delimiter : ""
+  // PapaParse sampled parsed rows when primary detection found nothing.
+  // Include all its candidates: the first physical line may be inside a
+  // quoted header and contain none of the actual separators.
+  return guessCsvDelimiter(text, [",", "\t", "|", ";", "\u001e", "\u001f"])
 }
 
 function countOccurrences(value: string, needle: string) {
