@@ -312,11 +312,11 @@ async function extractEntry(bytes: Uint8Array, view: DataView, record: CentralRe
   return inflateRaw(compressed, record.uncompressedSize)
 }
 
-// Inflates into a buffer of the declared size and stops as soon as the
-// stream would produce more, so a malformed or hostile entry cannot expand
-// past what the central directory promised.
+// Retains only bytes actually produced and stops as soon as the stream
+// exceeds the declared size. Allocate the joined buffer only after the
+// size matches, so a false declaration cannot force a huge allocation.
 async function inflateRaw(compressed: Uint8Array, expectedSize: number) {
-  const output = new Uint8Array(expectedSize)
+  const chunks: Uint8Array[] = []
   const stream = new Blob([compressed as Uint8Array<ArrayBuffer>])
     .stream()
     .pipeThrough(new DecompressionStream("deflate-raw"))
@@ -335,7 +335,7 @@ async function inflateRaw(compressed: Uint8Array, expectedSize: number) {
         throw new ZipFormatError("Entry is larger than declared")
       }
 
-      output.set(value, written)
+      chunks.push(value)
       written += value.length
     }
   } catch (error) {
@@ -345,6 +345,14 @@ async function inflateRaw(compressed: Uint8Array, expectedSize: number) {
 
   if (written !== expectedSize) {
     throw new ZipFormatError("Entry is smaller than declared")
+  }
+
+  const output = new Uint8Array(written)
+  let offset = 0
+
+  for (const chunk of chunks) {
+    output.set(chunk, offset)
+    offset += chunk.length
   }
 
   return output

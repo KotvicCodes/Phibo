@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { createZip } from "../../../scripts/zipWriter.mjs"
 import { readZip, ZipFormatError } from "./readZip"
 
@@ -48,6 +48,13 @@ describe("readZip", () => {
     padded.set(archive, 7)
 
     expect(await textOf(padded.subarray(7), "a.csv")).toBe(sample)
+  })
+
+  it("joins decompressed output spanning multiple stream chunks", async () => {
+    const content = sample.repeat(100)
+    const bytes = createZip([{ name: "a.csv", data: content }])
+
+    expect(await textOf(bytes, "a.csv")).toBe(content)
   })
 
   it("reads the committed demo archive", async () => {
@@ -134,41 +141,41 @@ describe("readZip", () => {
 
   it.each([false, true])(
     "reads a classic entry comment resembling a ZIP64 locator (prefix: %s)", async (prefixed) => {
-    const archive = createZip([{ name: "a.csv", data: sample }])
-    const endOffset = archive.length - 22
-    const comment = Buffer.alloc(20)
-    comment.writeUInt32LE(0x07064b50, 0)
-    archive.writeUInt16LE(comment.length, centralOffset(archive) + 32)
-    archive.writeUInt32LE(archive.readUInt32LE(endOffset + 12) + comment.length, endOffset + 12)
-    const bytes = Buffer.concat([
-      prefixed ? Buffer.from("#!/bin/sh\nexit 0\n") : Buffer.alloc(0),
-      archive.subarray(0, endOffset),
-      comment,
-      archive.subarray(endOffset)
-    ])
+      const archive = createZip([{ name: "a.csv", data: sample }])
+      const endOffset = archive.length - 22
+      const comment = Buffer.alloc(20)
+      comment.writeUInt32LE(0x07064b50, 0)
+      archive.writeUInt16LE(comment.length, centralOffset(archive) + 32)
+      archive.writeUInt32LE(archive.readUInt32LE(endOffset + 12) + comment.length, endOffset + 12)
+      const bytes = Buffer.concat([
+        prefixed ? Buffer.from("#!/bin/sh\nexit 0\n") : Buffer.alloc(0),
+        archive.subarray(0, endOffset),
+        comment,
+        archive.subarray(endOffset)
+      ])
 
-    expect(await textOf(bytes, "a.csv")).toBe(sample)
+      expect(await textOf(bytes, "a.csv")).toBe(sample)
     }
   )
 
   it.each([true, false])(
     "skips a fake ZIP64 end record inside extension payload (saturated: %s)", async (saturate) => {
-    const archive = toZip64(createZip([{ name: "big.csv", data: sample }]), {
-      saturate,
-      extensionLength: 80
-    })
-    const locatorOffset = archive.length - 22 - 20
-    // One extensible data sector: a 2-byte tag and 4-byte payload length,
-    // followed by opaque bytes that happen to end with a ZIP64-like record.
-    const extensionOffset = locatorOffset - 80
-    archive.writeUInt16LE(0x1234, extensionOffset)
-    archive.writeUInt32LE(74, extensionOffset + 2)
-    archive.writeUInt32LE(0x06064b50, locatorOffset - 56)
-    archive.writeBigUInt64LE(44n, locatorOffset - 52)
-    const bytes = Buffer.concat([Buffer.from("#!/bin/sh\nexit 0\n"), archive])
+      const archive = toZip64(createZip([{ name: "big.csv", data: sample }]), {
+        saturate,
+        extensionLength: 80
+      })
+      const locatorOffset = archive.length - 22 - 20
+      // One extensible data sector: a 2-byte tag and 4-byte payload length,
+      // followed by opaque bytes that happen to end with a ZIP64-like record.
+      const extensionOffset = locatorOffset - 80
+      archive.writeUInt16LE(0x1234, extensionOffset)
+      archive.writeUInt32LE(74, extensionOffset + 2)
+      archive.writeUInt32LE(0x06064b50, locatorOffset - 56)
+      archive.writeBigUInt64LE(44n, locatorOffset - 52)
+      const bytes = Buffer.concat([Buffer.from("#!/bin/sh\nexit 0\n"), archive])
 
-    expect(readZip(bytes).map((entry) => entry.name)).toEqual(["big.csv"])
-    expect(await textOf(bytes, "big.csv")).toBe(sample)
+      expect(readZip(bytes).map((entry) => entry.name)).toEqual(["big.csv"])
+      expect(await textOf(bytes, "big.csv")).toBe(sample)
     }
   )
 
@@ -227,6 +234,38 @@ describe("readZip", () => {
     bytes.writeUInt32LE(sample.length + 1, central + 24)
 
     await expect(readZip(bytes)[0].text()).rejects.toThrow("Entry is smaller than declared")
+  })
+
+  it.each([false, true])("rejects an overstated size without allocating it (ZIP64: %s)", async (zip64) => {
+    const archive = createZip([{ name: "a.csv", data: sample }])
+    const bytes = zip64 ? toZip64(archive) : archive
+
+    if (zip64) {
+      // The ZIP64 extra field starts after the central header and name.
+      bytes.writeBigUInt64LE(BigInt(Number.MAX_SAFE_INTEGER), centralOffset(archive) + 46 + 5 + 4)
+    } else {
+      bytes.writeUInt32LE(0xfffffffe, centralOffset(bytes) + 24)
+    }
+
+    const entry = readZip(bytes)[0]
+    const NativeUint8Array = Uint8Array
+    // Fail safely if extraction attempts a large allocation. No large
+    // buffer is created, even when this regression runs against old code.
+    vi.stubGlobal("Uint8Array", new Proxy(NativeUint8Array, {
+      construct(target, args) {
+        if (typeof args[0] === "number" && args[0] > 1024 * 1024) {
+          throw new Error("Oversized allocation attempted")
+        }
+
+        return Reflect.construct(target, args)
+      }
+    }))
+
+    try {
+      await expect(entry.bytes()).rejects.toThrow("Entry is smaller than declared")
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it("refuses encrypted entries and unknown compression methods", async () => {
