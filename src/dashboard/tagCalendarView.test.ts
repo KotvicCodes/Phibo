@@ -7,7 +7,15 @@ import { buildExploreTagCalendar } from "./tagCalendar"
 import { tagCalendarView, type TagCalendarViewProps } from "./tagCalendarView"
 
 function setup(dates: string[], selectedDate = "", range = "year:2024") {
-  const days = dates.map((date, index) => ({ date, matches: index === 0, tags: [], metric: { date } }) as ExploreDay)
+  const days: ExploreDay[] = dates.map((date, index) => ({
+    date, matches: index === 0, tags: [], metric: {
+      date, sleepScore: null, readinessScore: null, activityScore: null,
+      hrvBalance: null, averageHrv: null, restingHeartRate: null,
+      sleepEfficiency: null, sleepLatencyMinutes: null, deepSleepMinutes: null,
+      remSleepMinutes: null, totalSleepMinutes: null, bedtimeStart: null,
+      bedtimeEnd: null, sourceUpdatedAt: null, syncedAt: date
+    }
+  }))
   let props: TagCalendarViewProps = {
     selectedTags: ["Coffee"], selectedDate, selectedRange: range,
     calendar: buildExploreTagCalendar(days, ["Coffee"], range), options: [],
