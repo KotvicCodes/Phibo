@@ -199,7 +199,7 @@ export interface PatchContext {
   pending: (() => void)[]
 }
 
-function assertSafeProp(name: string, value: unknown) {
+function assertSafeProp(name: string, value: string | null) {
   const lower = name.toLowerCase()
 
   if (forbiddenProps.has(lower) || lower.startsWith("on")) {
@@ -211,15 +211,16 @@ function assertSafeProp(name: string, value: unknown) {
   if (
     urlAttributes.has(lower) &&
     value !== null &&
-    value !== undefined &&
-    isUnsafeUrl(lower, `${value}`)
+    isUnsafeUrl(lower, value)
   ) {
     throw new Error(`Unsafe URL in ${name}`)
   }
 }
 
 function setAttribute(node: Element, name: string, value: unknown) {
-  assertSafeProp(name, value)
+  // Convert once: user-defined coercion can change on successive calls.
+  const text = value === null || value === undefined ? null : `${value}`
+  assertSafeProp(name, text)
 
   if (booleanAttributes.has(name)) {
     if (value) {
@@ -230,10 +231,10 @@ function setAttribute(node: Element, name: string, value: unknown) {
     return
   }
 
-  if (value === null || value === undefined) {
+  if (text === null) {
     node.removeAttribute(name)
   } else {
-    node.setAttribute(name, `${value}`)
+    node.setAttribute(name, text)
   }
 }
 

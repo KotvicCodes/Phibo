@@ -69,6 +69,16 @@ describe("h and createRoot", () => {
     expect(() => setup(() => h("a", { href: undefined }))).not.toThrow()
   })
 
+  it("writes the same URL string that passed validation", () => {
+    const toString = vi.fn()
+      .mockReturnValueOnce("https://example.com")
+      .mockReturnValue("javascript:alert(1)")
+    const { container } = setup(() => h("a", { href: { toString } }))
+
+    expect(container.querySelector("a")?.getAttribute("href")).toBe("https://example.com")
+    expect(toString).toHaveBeenCalledTimes(1)
+  })
+
   it("treats number and string keys as different items", () => {
     let keys: (string | number)[] = [1, "1"]
     const { container, root } = setup(() =>
