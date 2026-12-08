@@ -529,7 +529,17 @@ function detectCsvDelimiter(text: string) {
     { delimiter: ",", count: countOccurrences(firstDataLine, ",") }
   ].sort((left, right) => right.count - left.count)
 
-  return delimiterCounts[0].count > 0 ? delimiterCounts[0].delimiter : ""
+  if (delimiterCounts[0].count > 0) {
+    return delimiterCounts[0].delimiter
+  }
+
+  // PapaParse guessed these separators when the primary detection returned
+  // an empty string. Keep that fallback without overriding primary matches.
+  const fallbackCounts = ["|", "\u001e", "\u001f"]
+    .map((delimiter) => ({ delimiter, count: countOccurrences(firstDataLine, delimiter) }))
+    .sort((left, right) => right.count - left.count)
+
+  return fallbackCounts[0].count > 0 ? fallbackCounts[0].delimiter : ""
 }
 
 function countOccurrences(value: string, needle: string) {

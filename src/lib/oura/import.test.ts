@@ -159,6 +159,47 @@ describe("archive metadata", () => {
   })
 })
 
+describe("CSV delimiter compatibility", () => {
+  it.each([",", ";", "\t", "|", "\u001e", "\u001f"])(
+    "imports metric rows separated by %j",
+    async (delimiter) => {
+      const text = [
+        ["day", "score"],
+        ["2026-01-01", "80"],
+        ["2026-01-02", "81"]
+      ].map((row) => row.join(delimiter)).join("\n")
+
+      const result = await importOuraFiles([new File([text], "dailysleep.csv")])
+
+      expect(result.filesImported).toBe(1)
+      expect(result.skippedFiles).toBe(0)
+      expect(result.dailyMetrics.map(({ date, sleepScore }) => ({ date, sleepScore }))).toEqual([
+        { date: "2026-01-01", sleepScore: 80 },
+        { date: "2026-01-02", sleepScore: 81 }
+      ])
+      expect((await db.dailyMetrics.toArray()).map((row) => row.sleepScore)).toEqual([80, 81])
+    }
+  )
+
+  it("keeps primary delimiters ahead of fallback characters in quoted headers", async () => {
+    const result = await importOuraFiles([
+      new File(['day,score,"note|with|pipes|inside"\n2026-01-01,80,ignored\n'], "dailysleep.csv")
+    ])
+
+    expect(result.dailyMetrics).toMatchObject([{ date: "2026-01-01", sleepScore: 80 }])
+  })
+
+  it("still rejects a CSV without a detectable delimiter", async () => {
+    const error = await importOuraFiles([
+      new File(["day\n2026-01-01\n"], "dailysleep.csv")
+    ]).catch((caught) => caught)
+
+    expect(error).toBeInstanceOf(OuraImportError)
+    expect(error.message).toContain("Skipped 1 unreadable file.")
+    expect(await db.dailyMetrics.count()).toBe(0)
+  })
+})
+
 describe("stable source records", () => {
   const workout = {
     id: "workout-1",
