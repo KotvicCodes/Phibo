@@ -580,6 +580,32 @@ export function createTimelineChart(
     )
   }
 
+  // Equivalent large targets stay separate even when the overview window
+  // is only a few pixels wide. The original drag targets keep their offset.
+  function windowControls() {
+    return h("div", { class: "chart-window-controls", role: "group", "aria-label": "Adjust zoom window" },
+      (["start", "move", "end"] as const).map((kind) => {
+        const label = kind === "move" ? "Move window" : `Zoom ${kind}`
+        const value = kind === "start" ? view.start : view.end
+        return h("div", { class: "chart-window-control", role: "group", "aria-label": label },
+          h("span", null, kind === "move" ? label : `${label}: ${formatChartTime(value)}`),
+          ([-1, 1] as const).map((direction) => {
+            const next = kind === "move"
+              ? panWindow(view, domain, direction * dayMs, minSpan)
+              : resizeWindowEdge(view, domain, kind, value + direction * dayMs, minSpan)
+            const directionLabel = direction === -1 ? "Earlier" : "Later"
+            return h("button", {
+              type: "button",
+              disabled: next.start === view.start && next.end === view.end,
+              "aria-label": `${label} ${directionLabel.toLowerCase()} by one day`,
+              on: { click: () => setView(next) }
+            }, directionLabel)
+          })
+        )
+      })
+    )
+  }
+
   function render(): Child {
     const { model, selectedDate } = props
     const height = props.height ?? 340
@@ -890,6 +916,7 @@ export function createTimelineChart(
             ]
           )
         ),
+      width > 0 && windowControls(),
       tooltip &&
         anchor &&
         tooltipView.render({

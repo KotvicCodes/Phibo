@@ -100,6 +100,51 @@
   stroke-width: 4px;
 }
 
+.chart-window-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.chart-window-control {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(44px, 1fr));
+  gap: 6px;
+  min-width: 0;
+}
+
+.chart-window-control span {
+  color: #6f786f;
+  font-size: 0.75rem;
+  font-weight: 800;
+  grid-column: 1 / -1;
+}
+
+.chart-window-control button {
+  background: #fbf7ef;
+  border: 1px solid #c5cbbd;
+  border-radius: 8px;
+  box-sizing: border-box;
+  color: #17201b;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.8rem;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0.4rem;
+}
+
+.chart-window-control button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.chart-window-control button:focus-visible {
+  outline: 2px solid #1e2c64;
+  outline-offset: 3px;
+}
+
 .chart-tooltip {
   background: #ffffff;
   border: 1px solid #ffffff;
