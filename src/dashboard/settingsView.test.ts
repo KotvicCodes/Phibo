@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import "fake-indexeddb/auto"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { readFileSync } from "node:fs"
+import * as backup from "../lib/tags/backup"
 import { db } from "../lib/db"
 import type { TagEntryRow } from "../lib/db/types"
 import * as store from "../lib/tags/store"
@@ -87,4 +89,30 @@ describe("settings tag operations", () => {
     const { button } = setup()
     await vi.waitFor(() => expect(button("Delete local data")?.disabled).toBe(false))
   })
+})
+
+it("keeps Restore tags focusable and natively disables it during restoration", async () => {
+  const style = document.createElement("style")
+  style.textContent = readFileSync("src/dashboard/settingsView.css", "utf8")
+  document.body.append(style)
+  const pending = deferred<Awaited<ReturnType<typeof backup.restoreTagBackupFile>>>()
+  vi.spyOn(backup, "restoreTagBackupFile").mockReturnValue(pending.promise)
+  const { host } = setup()
+  const input = host.querySelector<HTMLInputElement>('input[type="file"]')!
+  expect(getComputedStyle(input).display).not.toBe("none")
+  expect(input.tabIndex).toBe(0)
+  input.focus()
+  expect(document.activeElement).toBe(input)
+  // happy-dom does not implement :focus-within matching.
+  const focusRule = Array.from(style.sheet!.cssRules).find((rule) =>
+    rule instanceof CSSStyleRule && rule.selectorText === ".settings-tag-backup-button:focus-within"
+  ) as CSSStyleRule
+  expect(focusRule.style.outlineStyle).toBe("solid")
+
+  Object.defineProperty(input, "files", { value: [new File(["{}"], "backup.json")] })
+  input.dispatchEvent(new Event("change", { bubbles: true }))
+  await Promise.resolve()
+  expect(input.disabled).toBe(true)
+  pending.resolve({ added: 0, skipped: 0, deleted: 0, invalidRows: 0 })
+  await vi.waitFor(() => expect(input.disabled).toBe(false))
 })
