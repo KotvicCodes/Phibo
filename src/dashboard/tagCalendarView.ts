@@ -1,4 +1,5 @@
 import { h } from "../ui/dom"
+import { formatDate } from "./format"
 import {
   tagCalendarCellLabel,
   type ExploreTagCalendar,
@@ -26,6 +27,15 @@ const tagCalendarSquareSize = "0.78rem"
 export function tagCalendarView(props: TagCalendarViewProps) {
   const { selectedTags, selectedDate, calendar, options, selectedRange } =
     props
+
+  // Calendar cells display the previous evening, while selections use the
+  // following Oura metric date. Keep the mapping explicit for the picker.
+  const selectable = calendar.rows.flatMap((row) => row.cells)
+    .flatMap((cell) => cell.day && cell.date
+      ? [{ date: cell.date, metricDate: cell.day.date }] : [])
+    .sort((a, b) => a.date.localeCompare(b.date))
+  const selected = selectable.some((cell) => cell.metricDate === selectedDate)
+    ? selectedDate : ""
 
   return h(
     "div",
@@ -58,6 +68,25 @@ export function tagCalendarView(props: TagCalendarViewProps) {
           h("span", null, `${calendar.taggedDayCount} tagged nights`)
         )
       )
+    ),
+    " ",
+    selectedTags.length > 0 && h(
+      "label",
+      { class: "tag-calendar-date-control" },
+      h("span", null, "Select night"),
+      h("select", {
+        value: selected,
+        disabled: selectable.length === 0,
+        on: { change: (event) => {
+          const date = (event.currentTarget as HTMLSelectElement).value
+          if (selectable.some((cell) => cell.metricDate === date)) {
+            props.onSelectDay(date)
+          }
+        } }
+      },
+      h("option", { value: "" }, selectable.length > 0 ? "Choose a night" : "No nights with data"),
+      selectable.map((cell) => h("option", { value: cell.metricDate, key: cell.metricDate },
+        `Night of ${formatDate(cell.date)}, ${cell.date.slice(0, 4)}`)))
     ),
     " ",
     selectedTags.length === 0

@@ -42,6 +42,33 @@
   font-size: 0.78rem;
 }
 
+.tag-calendar-date-control {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+
+.tag-calendar-date-control select {
+  background: #fbf7ef;
+  border: 1px solid #c5cbbd;
+  border-radius: 8px;
+  box-sizing: border-box;
+  color: #17201b;
+  font: inherit;
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 100%;
+  padding: 0.5rem;
+}
+
+.tag-calendar-date-control select:focus-visible {
+  outline: 2px solid #1e2c64;
+  outline-offset: 3px;
+}
+
 .tag-calendar-range-actions {
   display: flex;
   align-items: stretch;
