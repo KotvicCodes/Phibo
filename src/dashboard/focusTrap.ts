@@ -10,7 +10,7 @@ export function trapFocus(node: HTMLElement) {
   const getFocusable = () =>
     Array.from(
       node.querySelectorAll<HTMLElement>(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+        'button, [href], input, select, textarea, details > summary:first-of-type, [tabindex]:not([tabindex="-1"])'
       )
     ).filter(
       (element) =>
@@ -47,7 +47,7 @@ export function trapFocus(node: HTMLElement) {
 
   // Focus the dialog's first control unless something inside already
   // grabbed focus, like the picker search box.
-  requestAnimationFrame(() => {
+  const initialFocusFrame = requestAnimationFrame(() => {
     if (!node.contains(document.activeElement)) {
       getFocusable()[0]?.focus()
     }
@@ -55,6 +55,7 @@ export function trapFocus(node: HTMLElement) {
 
   return {
     destroy() {
+      cancelAnimationFrame(initialFocusFrame)
       node.removeEventListener("keydown", handleKeydown)
       previous?.focus()
     }
