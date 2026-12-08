@@ -809,7 +809,7 @@ export function createExploreView(
     return h("div", {
       key: mode,
       class: "chart-box",
-      style: `height: ${chartHeight}px`,
+      style: `min-height: ${chartHeight}px`,
       use: [
         action(mountChart, {
           factory: factory as never,
