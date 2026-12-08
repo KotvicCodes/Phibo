@@ -132,6 +132,46 @@ describe("readZip", () => {
     expect(await textOf(bytes, "big.csv")).toBe(sample)
   })
 
+  it.each([false, true])(
+    "reads a classic entry comment resembling a ZIP64 locator (prefix: %s)", async (prefixed) => {
+    const archive = createZip([{ name: "a.csv", data: sample }])
+    const endOffset = archive.length - 22
+    const comment = Buffer.alloc(20)
+    comment.writeUInt32LE(0x07064b50, 0)
+    archive.writeUInt16LE(comment.length, centralOffset(archive) + 32)
+    archive.writeUInt32LE(archive.readUInt32LE(endOffset + 12) + comment.length, endOffset + 12)
+    const bytes = Buffer.concat([
+      prefixed ? Buffer.from("#!/bin/sh\nexit 0\n") : Buffer.alloc(0),
+      archive.subarray(0, endOffset),
+      comment,
+      archive.subarray(endOffset)
+    ])
+
+    expect(await textOf(bytes, "a.csv")).toBe(sample)
+    }
+  )
+
+  it.each([true, false])(
+    "skips a fake ZIP64 end record inside extension payload (saturated: %s)", async (saturate) => {
+    const archive = toZip64(createZip([{ name: "big.csv", data: sample }]), {
+      saturate,
+      extensionLength: 80
+    })
+    const locatorOffset = archive.length - 22 - 20
+    // One extensible data sector: a 2-byte tag and 4-byte payload length,
+    // followed by opaque bytes that happen to end with a ZIP64-like record.
+    const extensionOffset = locatorOffset - 80
+    archive.writeUInt16LE(0x1234, extensionOffset)
+    archive.writeUInt32LE(74, extensionOffset + 2)
+    archive.writeUInt32LE(0x06064b50, locatorOffset - 56)
+    archive.writeBigUInt64LE(44n, locatorOffset - 52)
+    const bytes = Buffer.concat([Buffer.from("#!/bin/sh\nexit 0\n"), archive])
+
+    expect(readZip(bytes).map((entry) => entry.name)).toEqual(["big.csv"])
+    expect(await textOf(bytes, "big.csv")).toBe(sample)
+    }
+  )
+
   it.each([
     { saturate: true, extensionLength: 0 },
     { saturate: false, extensionLength: 0 },

@@ -97,15 +97,27 @@ function readDirectoryAt(bytes: Uint8Array, view: DataView, endOffset: number) {
   // A ZIP64 archive keeps its end records between the directory and the
   // classic end record, even when the classic fields are not saturated,
   // so it is detected by its locator and its values are used instead.
-  let prefix: number
-
-  if (
+  const requiresZip64 =
     entryCount === 0xffff ||
     directorySize === 0xffffffff ||
-    directoryOffset === 0xffffffff ||
-    hasZip64Locator(view, endOffset)
-  ) {
-    const zip64 = readZip64End(view, endOffset)
+    directoryOffset === 0xffffffff
+  let zip64: ReturnType<typeof readZip64End> | undefined
+
+  if (requiresZip64 || hasZip64Locator(view, endOffset)) {
+    try {
+      zip64 = readZip64End(view, endOffset)
+    } catch (error) {
+      // A classic entry comment can look like a locator. Only saturated
+      // classic fields make a valid ZIP64 record mandatory.
+      if (requiresZip64 || !(error instanceof ZipFormatError)) {
+        throw error
+      }
+    }
+  }
+
+  let prefix: number
+
+  if (zip64) {
     entryCount = zip64.entryCount
     directorySize = zip64.directorySize
     directoryOffset = zip64.directoryOffset
@@ -202,23 +214,29 @@ function readZip64End(view: DataView, endOffset: number) {
 function findZip64EndOffset(view: DataView, locatorOffset: number, declaredOffset: number) {
   // The locator's offset is also relative to the archive start. Locate
   // the physical record to recover the displacement of a prefixed ZIP64
-  // archive. Validate its length against the locator to skip stray
-  // signatures in the variable-length extension.
-  const endsAtLocator = (offset: number) => {
+  // archive. Both its length and directory placement must agree with the
+  // locator to skip stray signatures in the variable-length extension.
+  const isConsistentRecord = (offset: number) => {
     if (offset > locatorOffset - 56 || view.getUint32(offset, true) !== zip64EndSignature) {
       return false
     }
 
     const size = view.getBigUint64(offset + 4, true)
-    return size >= 44n && BigInt(offset) + 12n + size === BigInt(locatorOffset)
+    const directorySize = view.getBigUint64(offset + 40, true)
+    const directoryOffset = view.getBigUint64(offset + 48, true)
+    return (
+      size >= 44n &&
+      BigInt(offset) + 12n + size === BigInt(locatorOffset) &&
+      directoryOffset + directorySize === BigInt(declaredOffset)
+    )
   }
 
-  if (endsAtLocator(declaredOffset)) {
+  if (isConsistentRecord(declaredOffset)) {
     return declaredOffset
   }
 
   for (let offset = locatorOffset - 56; offset > declaredOffset; offset -= 1) {
-    if (endsAtLocator(offset)) {
+    if (isConsistentRecord(offset)) {
       return offset
     }
   }
