@@ -25,9 +25,10 @@ export function guessCsvDelimiter(text: string, delimiters: string[]): string {
   let bestDelimiter = ""
   let bestDelta = Infinity
   let bestAverage = 0
+  const lineEnding = guessCsvLineEnding(text)
 
   for (const delimiter of delimiters) {
-    const rows = readCsvRows(text, delimiter, 10, true).filter((row) => !isBlankRow(row))
+    const rows = readCsvRows(text, delimiter, 10, lineEnding).filter((row) => !isBlankRow(row))
     const average = rows.reduce((sum, row) => sum + row.length, 0) / rows.length
     let delta = 0
 
@@ -45,7 +46,27 @@ export function guessCsvDelimiter(text: string, delimiters: string[]): string {
   return bestDelimiter
 }
 
-function readCsvRows(text: string, delimiter: string, maxRows: number, guess: boolean): string[][] {
+// Sampling uses the former parser's single inferred row ending. A quoted LF
+// in a CRLF file must stay inside an unquoted field for a wrong candidate,
+// otherwise its field counts can look more consistent than the real one.
+function guessCsvLineEnding(text: string): string {
+  const sample = text.slice(0, 1024 * 1024).replace(/"[\s\S]*?"/g, "")
+  const carriageReturns = sample.split("\r")
+  const firstLineFeed = sample.indexOf("\n")
+
+  if (
+    carriageReturns.length === 1 ||
+    (firstLineFeed !== -1 && firstLineFeed < carriageReturns[0].length)
+  ) {
+    return "\n"
+  }
+
+  const crlfCount = carriageReturns.filter((part) => part.startsWith("\n")).length
+
+  return crlfCount >= carriageReturns.length / 2 ? "\r\n" : "\r"
+}
+
+function readCsvRows(text: string, delimiter: string, maxRows: number, guess: string | false): string[][] {
   if (delimiter.length !== 1 || delimiter === '"' || delimiter === "\r" || delimiter === "\n") {
     throw new CsvFormatError("Unsupported CSV delimiter")
   }
@@ -55,6 +76,10 @@ function readCsvRows(text: string, delimiter: string, maxRows: number, guess: bo
   let row: string[] = []
   let cursor = 0
   const length = text.length
+  const isLineEnding = (index: number) =>
+    guess
+      ? text.startsWith(guess, index)
+      : text.charCodeAt(index) === carriageReturn || text.charCodeAt(index) === lineFeed
 
   if (length === 0) {
     return rows
@@ -95,7 +120,11 @@ function readCsvRows(text: string, delimiter: string, maxRows: number, guess: bo
 
         // Whitespace between the closing quote and the delimiter or line
         // break is tolerated and dropped.
-        while (cursor < length && isInlineWhitespace(text.charCodeAt(cursor), delimiterCode)) {
+        while (
+          cursor < length &&
+          !isLineEnding(cursor) &&
+          isInlineWhitespace(text.charCodeAt(cursor), delimiterCode)
+        ) {
           cursor += 1
         }
 
@@ -105,10 +134,7 @@ function readCsvRows(text: string, delimiter: string, maxRows: number, guess: bo
           // PapaParse's preview did not close a quote followed by trailing
           // whitespace at EOF. Preserve its counts only while guessing.
           (guess && cursor >= length && nextQuote !== length - 1) ||
-          (cursor < length &&
-            after !== delimiterCode &&
-            after !== lineFeed &&
-            after !== carriageReturn)
+          (cursor < length && after !== delimiterCode && !isLineEnding(cursor))
         ) {
           if (guess) {
             cursor = nextQuote + 1
@@ -131,7 +157,7 @@ function readCsvRows(text: string, delimiter: string, maxRows: number, guess: bo
       while (cursor < length) {
         const code = text.charCodeAt(cursor)
 
-        if (code === delimiterCode || code === lineFeed || code === carriageReturn) {
+        if (code === delimiterCode || isLineEnding(cursor)) {
           break
         }
 
@@ -149,13 +175,15 @@ function readCsvRows(text: string, delimiter: string, maxRows: number, guess: bo
     }
 
     const code = text.charCodeAt(cursor)
-    cursor += 1
 
     if (code === delimiterCode) {
+      cursor += 1
       continue
     }
 
-    if (code === carriageReturn && text.charCodeAt(cursor) === lineFeed) {
+    cursor += guess ? guess.length : 1
+
+    if (!guess && code === carriageReturn && text.charCodeAt(cursor) === lineFeed) {
       cursor += 1
     }
 
@@ -220,12 +248,7 @@ export function parseCsvRecords(text: string, options: CsvRecordOptions) {
 }
 
 function isInlineWhitespace(code: number, delimiterCode: number) {
-  return (
-    code !== delimiterCode &&
-    code !== lineFeed &&
-    code !== carriageReturn &&
-    String.fromCharCode(code).trim() === ""
-  )
+  return code !== delimiterCode && String.fromCharCode(code).trim() === ""
 }
 
 function isBlankRow(row: string[]) {

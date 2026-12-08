@@ -209,6 +209,14 @@ describe("CSV delimiter compatibility", () => {
     expect((await db.dailyMetrics.get("2026-01-01"))?.sleepScore).toBe(80)
   })
 
+  it("keeps unit-separated scores when quoted LF differs from CRLF rows", async () => {
+    const text = 'day\u001fscore\u001f"note|a|b"\r\n2026-01-01\u001f80\u001f"x|y|z\nx|y|z"\r\n'
+    const result = await importOuraFiles([new File([text], "dailysleep.csv")])
+
+    expect(result.dailyMetrics).toMatchObject([{ date: "2026-01-01", sleepScore: 80 }])
+    expect((await db.dailyMetrics.get("2026-01-01"))?.sleepScore).toBe(80)
+  })
+
   it.each(['"80', '"80"tail'])("still rejects malformed fallback quoting %j", async (value) => {
     const error = await importOuraFiles([
       new File([`day|score\n2026-01-01|${value}\n`], "dailysleep.csv")

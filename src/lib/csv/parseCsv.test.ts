@@ -116,6 +116,15 @@ describe("guessCsvDelimiter", () => {
   it("preserves the old preview's counts for a quote followed by whitespace at EOF", () => {
     expect(guessCsvDelimiter('\u001e"\n\n \n" ', delimiters)).toBe("\u001e")
   })
+
+  it.each([["\r\n", "\n"], ["\n", "\r"], ["\r", "\n"]])(
+    "samples %j rows without splitting quoted %j under another delimiter",
+    (lineEnding, quotedLineEnding) => {
+      const text = `day\u001fscore\u001f"note|a|b"${lineEnding}2026-01-01\u001f80\u001f"x|y|z${quotedLineEnding}x|y|z"${lineEnding}`
+
+      expect(guessCsvDelimiter(text, delimiters)).toBe("\u001f")
+    }
+  )
 })
 
 describe("parseCsvRecords", () => {
