@@ -579,7 +579,9 @@ export function createOptimalView(
       props = next
     },
     render,
-    destroy() {}
+    destroy() {
+      modelsToken += 1
+    }
   }
 }
 

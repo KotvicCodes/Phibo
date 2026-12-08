@@ -990,7 +990,10 @@ readinessEffects = null
       props = next
     },
     render,
-    destroy() {}
+    destroy() {
+      insightConfidenceToken += 1
+      effectsToken += 1
+    }
   }
 }
 

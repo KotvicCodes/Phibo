@@ -1318,6 +1318,8 @@ export function createExploreView(
     },
     render,
     destroy() {
+      exploreConfidenceToken += 1
+      scoreModelsToken += 1
       stopKeydown()
     }
   }
