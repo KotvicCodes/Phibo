@@ -1,4 +1,4 @@
-import { db } from "../db"
+import type { PhiboTables } from "../db"
 
 // Thrown when local data was deleted while an import or sync was still
 // reading files or waiting on the network. The pending write is dropped so
@@ -16,8 +16,11 @@ export class ImportRunCancelledError extends Error {
 // transaction as the data, so any run that started before the wipe, in this
 // tab or another one, finds its row gone and aborts instead of
 // repopulating the database.
-export async function assertImportRunActive(importRunId: string) {
-  if (!(await db.importRuns.get(importRunId))) {
+export async function assertImportRunActive(
+  tx: Pick<PhiboTables, "importRuns">,
+  importRunId: string
+) {
+  if (!(await tx.importRuns.get(importRunId))) {
     throw new ImportRunCancelledError()
   }
 }
