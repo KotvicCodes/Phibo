@@ -185,10 +185,10 @@ export async function addUserTagEntry(input: {
     syncedAt: new Date().toISOString()
   }
 
-  await db.transaction("rw", db.tagEntries, db.deletedTagIds, async () => {
-    const state = (await getDayNoteStates([input.date])).get(input.date)
+  await db.transaction("rw", ["tagEntries", "deletedTagIds"], async (tx) => {
+    const state = (await getDayNoteStates(tx, [input.date])).get(input.date)
     if (state) entry = withDayNote(entry, state)
-    await db.tagEntries.put(entry)
+    await tx.tagEntries.put(entry)
   })
 
   return entry

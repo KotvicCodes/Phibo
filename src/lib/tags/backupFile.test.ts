@@ -21,9 +21,9 @@ describe("backup file restore", () => {
     const restore = restoreTagBackupFile(file)
     const rejected = expect(restore).rejects.toThrow("Restore stopped because local data was deleted.")
     await vi.waitFor(() => expect(file.text).toHaveBeenCalled())
-    await db.transaction("rw", db.dailyMetrics, db.tagEntries, db.deletedTagIds, db.importRuns, async () => {
-      await db.dailyMetrics.clear(); await db.tagEntries.clear()
-      await db.deletedTagIds.clear(); await db.importRuns.clear()
+    await db.transaction("rw", ["dailyMetrics", "tagEntries", "deletedTagIds", "importRuns"], async (tx) => {
+      await tx.dailyMetrics.clear(); await tx.tagEntries.clear()
+      await tx.deletedTagIds.clear(); await tx.importRuns.clear()
     })
     finish(text)
     await rejected

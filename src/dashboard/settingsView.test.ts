@@ -6,6 +6,7 @@ import * as backup from "../lib/tags/backup"
 import { db } from "../lib/db"
 import type { TagEntryRow } from "../lib/db/types"
 import * as store from "../lib/tags/store"
+import { importOuraFiles } from "../lib/oura/import"
 import { mountComponent, type Mounted } from "../ui/component"
 import { createSettingsView, type SettingsViewProps } from "./settingsView"
 
@@ -36,7 +37,7 @@ function setup(overrides: Partial<SettingsViewProps> = {}) {
   return { host, update, button, renamed: props.onTagRenamed }
 }
 beforeEach(async () => {
-  await Promise.all([db.dailyMetrics.clear(), db.tagEntries.clear(), db.deletedTagIds.clear(), db.importRuns.clear()])
+  await Promise.all([db.authTokens.clear(), db.dailyMetrics.clear(), db.tagEntries.clear(), db.deletedTagIds.clear(), db.importRuns.clear()])
 })
 afterEach(() => {
   mounted?.destroy(); mounted = undefined
@@ -67,7 +68,7 @@ describe("settings tag operations", () => {
     const newer = [...old, entry("three")]
     await db.tagEntries.bulkPut(newer)
     const pending = deferred<TagEntryRow[]>()
-    vi.spyOn(db.tagEntries, "orderBy").mockReturnValue({ toArray: () => pending.promise } as never)
+    vi.spyOn(db.tagEntries, "getAllByIndex").mockReturnValue(pending.promise)
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test")
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
     const { button, update } = setup({ tagEntries: old })
@@ -88,6 +89,55 @@ describe("settings tag operations", () => {
     await db.deletedTagIds.put({ id: "deleted", deletedAt: "2025-01-01" })
     const { button } = setup()
     await vi.waitFor(() => expect(button("Delete local data")?.disabled).toBe(false))
+  })
+
+  it("exports persisted tags in date order and includes deletion tombstones", async () => {
+    const later = { ...entry("later"), date: "2025-01-03" }
+    const earlier = { ...entry("earlier"), date: "2025-01-01" }
+    const deleted = { id: "deleted", deletedAt: "2025-01-02", entry: entry("deleted") }
+    await db.tagEntries.bulkPut([later, earlier])
+    await db.deletedTagIds.put(deleted)
+    const buildBackup = vi.spyOn(backup, "buildTagBackup")
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test")
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
+    // Loaded props can lag behind another tab's committed writes.
+    const { button } = setup({ tagEntries: [later] })
+    button("Export tags").click()
+    await vi.waitFor(() => expect(buildBackup).toHaveBeenCalledWith([earlier, later], [deleted]))
+    expect(buildBackup.mock.results[0].value).toMatchObject({
+      tagEntries: [earlier, later], deletedTagIds: [deleted]
+    })
+  })
+
+  it("wipes all data stores, retains the API token, and cancels a pending restore", async () => {
+    await importOuraFiles([new File(["day,score\n2025-01-01,80\n"], "dailysleep.csv")])
+    await db.tagEntries.put(entry("stored"))
+    await db.deletedTagIds.put({ id: "deleted", deletedAt: "2025-01-01", entry: entry("deleted") })
+    const token = {
+      id: "oura" as const, accessToken: "synthetic-token", expiresAt: null,
+      scopes: [], tokenType: "bearer" as const, updatedAt: "2025-01-01"
+    }
+    await db.authTokens.put(token)
+    const reading = deferred<string>()
+    const file = { text: vi.fn(() => reading.promise) }
+    const restoring = backup.restoreTagBackupFile(file)
+    const rejected = expect(restoring).rejects.toThrow("Restore stopped because local data was deleted.")
+    await vi.waitFor(() => expect(file.text).toHaveBeenCalled())
+    expect(await db.dailyMetrics.count()).toBe(1)
+    expect(await db.importRuns.count()).toBe(2)
+    const onDataDeleted = vi.fn()
+    const { button } = setup({ tagEntries: [entry("stored")], onDataDeleted })
+    button("Delete local data").click()
+    await Promise.resolve()
+    button("Confirm delete").click()
+    await vi.waitFor(() => expect(onDataDeleted).toHaveBeenCalledOnce())
+    reading.resolve(JSON.stringify(backup.buildTagBackup([entry("restoring")], [])))
+    await rejected
+    expect(await db.dailyMetrics.count()).toBe(0)
+    expect(await db.tagEntries.count()).toBe(0)
+    expect(await db.deletedTagIds.count()).toBe(0)
+    expect(await db.importRuns.count()).toBe(0)
+    expect(await db.authTokens.get("oura")).toEqual(token)
   })
 })
 

@@ -148,7 +148,7 @@ export function createSettingsView(
   }
 
   async function downloadTagBackup() {
-    const allTagEntries = await db.tagEntries.orderBy("date").toArray()
+    const allTagEntries = await db.tagEntries.getAllByIndex("date")
     const allDeletedTagIds = await db.deletedTagIds.toArray()
     const backup = buildTagBackup(allTagEntries, allDeletedTagIds)
     const blob = new Blob([JSON.stringify(backup, null, 2)], {
@@ -450,15 +450,12 @@ export function createSettingsView(
     try {
       await db.transaction(
         "rw",
-        db.dailyMetrics,
-        db.tagEntries,
-        db.deletedTagIds,
-        db.importRuns,
-        async () => {
-          await db.dailyMetrics.clear()
-          await db.tagEntries.clear()
-          await db.deletedTagIds.clear()
-          await db.importRuns.clear()
+        ["dailyMetrics", "tagEntries", "deletedTagIds", "importRuns"],
+        async (tx) => {
+          await tx.dailyMetrics.clear()
+          await tx.tagEntries.clear()
+          await tx.deletedTagIds.clear()
+          await tx.importRuns.clear()
         }
       )
       announceDataWiped()
