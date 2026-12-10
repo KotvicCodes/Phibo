@@ -5,15 +5,22 @@ import type { DailyMetricRow, TagEntryRow } from "../lib/db/types"
 import { mountComponent } from "../ui/component"
 
 const cachedModel = { metric: "sleepScore" } as unknown as TagEffectsModel
+const fittedModel = { metric: "fitted" } as unknown as TagEffectsModel
 const discoveryModels: unknown[] = []
+const idleQueue: (() => void)[] = []
 
 // The model fits are cached for the first dataset and still computing for
-// the second; idle work never runs, so the view stays mid-recompute.
-vi.mock("./deferToIdle", () => ({ deferToIdle: () => undefined }))
+// the second; idle work runs only when a test drains the queue.
+vi.mock("./deferToIdle", () => ({
+  deferToIdle: (callback: () => void) => {
+    idleQueue.push(callback)
+  }
+}))
 vi.mock("../lib/analysis/tagEffects", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/analysis/tagEffects")>()),
   peekTagEffects: (metrics: DailyMetricRow[]) =>
-    metrics.length === 1 ? cachedModel : undefined
+    metrics.length === 1 ? cachedModel : undefined,
+  calculateTagEffectsMemoized: () => fittedModel
 }))
 vi.mock("../lib/analysis/correlations", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/analysis/correlations")>()),
@@ -40,6 +47,7 @@ function day(date: string) {
 
 afterEach(() => {
   discoveryModels.length = 0
+  idleQueue.length = 0
 })
 
 describe("insights discoveries", () => {
@@ -64,6 +72,35 @@ describe("insights discoveries", () => {
     await Promise.resolve()
 
     expect(discoveryModels.at(-1)).toBeNull()
+    view.destroy()
+  })
+
+  it("keeps observed discovery values until both new fits land", async () => {
+    const entries: TagEntryRow[] = []
+    const base = {
+      analysisEntries: entries,
+      selectedInsightKey: "",
+      setSelectedInsightKey: () => undefined
+    }
+    const first = [day("2025-01-01")]
+    const view = mountComponent(
+      document.createElement("div"),
+      createInsightsView,
+      { ...base, analysisMetrics: first, dailyMetrics: first }
+    )
+    const next = [day("2025-01-01"), day("2025-01-02")]
+    view.update({ ...base, analysisMetrics: next, dailyMetrics: next })
+    await Promise.resolve()
+
+    // The readiness fit is queued only after the sleep fit, so it runs last.
+    // Until it lands, a badge from the sleep model alone would skip the
+    // readiness side of the correction.
+    while (idleQueue.length > 0) {
+      idleQueue.shift()?.()
+      await Promise.resolve()
+      if (idleQueue.length > 0) expect(discoveryModels.at(-1)).toBeNull()
+    }
+    expect(discoveryModels.at(-1)).toBe(fittedModel)
     view.destroy()
   })
 })

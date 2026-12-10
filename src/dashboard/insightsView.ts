@@ -241,8 +241,8 @@ export function createInsightsView(
       // The previous data's fits must not pair with the new observed
       // numbers while the new fits compute; without models, discoveries
       // fall back to observed values, as they do at mount.
-sleepEffects = null
-readinessEffects = null
+      sleepEffects = null
+      readinessEffects = null
       deferToIdle(() => {
         if (token !== effectsToken) return
         sleepEffects = calculateTagEffectsMemoized(
@@ -518,18 +518,20 @@ readinessEffects = null
 
     return items.map((item) => {
       const level = insightConfidenceMap?.get(insightKey(item))?.level
+      const selected =
+        selectedInsight !== undefined &&
+        insightKey(item) === insightKey(selectedInsight)
 
       return h(
         "button",
         {
           type: "button",
+          "aria-pressed": selected,
           class: [
             "insights-correlation-card",
             kind === "rewarding" ? "insights-rewarding" : "insights-concerning",
             {
-              selected:
-                selectedInsight !== undefined &&
-                insightKey(item) === insightKey(selectedInsight),
+              selected,
               "insights-low-confidence": level === "low"
             }
           ],
@@ -774,11 +776,13 @@ readinessEffects = null
     const insightConfidenceMap = insightConfidenceModel?.results ?? null
 
     insightFamilySize = insightConfidenceModel?.familySize ?? 0
+    // Adjusted values need both models: the sleep fit lands first, and a
+    // badge from it alone would skip the readiness side of the correction.
     discoveryImpacts = getDiscoveryImpacts(
       discoveries,
       correlations,
-      sleepEffects,
-      readinessEffects,
+      effectsReady ? sleepEffects : null,
+      effectsReady ? readinessEffects : null,
       insightConfidenceModel
     )
 
