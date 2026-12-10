@@ -128,21 +128,6 @@ function unexpectedResponse(endpoint: string, status: number) {
   })
 }
 
-export async function validateOuraToken(accessToken: string) {
-  const day = new Date().toISOString().slice(0, 10)
-
-  await Promise.all([
-    fetchOuraCollection(accessToken, "daily_sleep", {
-      start_date: day,
-      end_date: day
-    }),
-    fetchOuraCollection(accessToken, "enhanced_tag", {
-      start_date: day,
-      end_date: day
-    })
-  ])
-}
-
 function buildUrl(path: string, params: OuraCollectionParams) {
   const url = new URL(`${OURA_API_BASE_URL}/${path}`)
 
