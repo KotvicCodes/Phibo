@@ -1011,7 +1011,7 @@ function methodology() {
       "p",
       null,
       h("strong", null, "Observed"),
-      " is the gap between tagged and untagged nights in your current analysis sample, the one shown in the Effect row. When a side has 10 or more nights, its average pulls its most extreme nights in to their neighbours first, so one unusual night cannot dominate it. Smaller sides use a plain average, where a single unusual night still counts in full. It can blame a tag for something a co-occurring tag did."
+      " is the gap between tagged and untagged nights in your current analysis sample, the one shown in the Effect row. When a side has 10 or more nights with a score, its average pulls its most extreme nights in to their neighbours first, so one unusual night cannot dominate it. Sides with fewer scored nights use a plain average, where a single unusual night still counts in full. It can blame a tag for something a co-occurring tag did."
     ),
     " ",
     h(

@@ -506,7 +506,7 @@ export function createOptimalView(
             h(
               "p",
               { class: "optimal-mode-note" },
-              `${fallbackCategoryLabels} estimates use observed averages until the model has 60 days with that score and at least one tag logged on 5 or more of them and absent on at least 8.`
+              `${fallbackCategoryLabels} estimates use observed averages until the model can fit: it needs 60 days with that score between your first tag and the day after your last one, and at least one tag logged on 5 or more of those days and absent on at least 8.`
             ),
           " ",
           h(
@@ -627,7 +627,7 @@ function methodDetails() {
       h(
         "li",
         null,
-        "Each tag's badge shows how sure the model is about its effect; faded rows mean low confidence, not no effect. Two tags that always appear together cannot be told apart, so neither one adds anything to the estimate, and the Insights detail names the tag it cannot be separated from."
+        "Each tag's badge shows how sure the model is about its effect; faded rows mean low confidence, not no effect. Where the model is used, two tags that always appear together cannot be told apart, so neither one adds anything to the estimate, and the Insights detail names the tag it cannot be separated from. A category still on observed averages counts each of them with its own observed difference."
       ),
       " ",
       h(
