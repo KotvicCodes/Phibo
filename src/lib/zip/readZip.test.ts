@@ -50,6 +50,32 @@ describe("readZip", () => {
     expect(await textOf(padded.subarray(7), "a.csv")).toBe(sample)
   })
 
+  it("treats an entry with the DOS directory attribute as a directory", () => {
+    const bytes = createZip([{ name: "reports", data: "", method: "store" }])
+    bytes.writeUInt32LE(0x10, centralOffset(bytes) + 38)
+
+    expect(readZip(bytes)[0].isDirectory).toBe(true)
+  })
+
+  it("returns stored bytes that do not alias a Buffer input", async () => {
+    const bytes = createZip([{ name: "a.json", data: "stored", method: "store" }])
+    const before = Buffer.from(bytes)
+    const output = await readZip(bytes)[0].bytes()
+    output[0] = 0x58
+
+    expect(bytes.equals(before)).toBe(true)
+  })
+
+  it("rejects an entry whose data runs into the central directory", async () => {
+    const bytes = createZip([{ name: "a.json", data: "stored", method: "store" }])
+    const central = centralOffset(bytes)
+    const size = bytes.readUInt32LE(central + 20) + 20
+    bytes.writeUInt32LE(size, central + 20)
+    bytes.writeUInt32LE(size, central + 24)
+
+    await expect(readZip(bytes)[0].text()).rejects.toThrow("Entry data overlaps the central directory")
+  })
+
   it("joins decompressed output spanning multiple stream chunks", async () => {
     const content = sample.repeat(100)
     const bytes = createZip([{ name: "a.csv", data: content }])

@@ -38,6 +38,10 @@ interface CentralRecord {
   compressedSize: number
   uncompressedSize: number
   localHeaderOffset: number
+  // Entry data must end before the central directory starts.
+  dataLimit: number
+  // DOS directory attribute bit, for directories named without a slash.
+  directoryAttribute: boolean
 }
 
 interface DirectoryRecord {
@@ -59,7 +63,7 @@ export function readZip(data: ArrayBuffer | Uint8Array): ZipEntry[] {
 
   return [...byName.values()].map((record) => ({
     name: record.name,
-    isDirectory: record.name.endsWith("/"),
+    isDirectory: record.name.endsWith("/") || record.directoryAttribute,
     bytes: () => extractEntry(bytes, view, record),
     text: async () => new TextDecoder().decode(await extractEntry(bytes, view, record))
   }))
@@ -171,7 +175,9 @@ function readDirectoryRecords(
       method: view.getUint16(cursor + 10, true),
       compressedSize: view.getUint32(cursor + 20, true),
       uncompressedSize: view.getUint32(cursor + 24, true),
-      localHeaderOffset: view.getUint32(cursor + 42, true)
+      localHeaderOffset: view.getUint32(cursor + 42, true),
+      dataLimit: directoryOffset + prefix,
+      directoryAttribute: (view.getUint32(cursor + 38, true) & 0x10) !== 0
     }
 
     applyZip64Extra(view, extraStart, extraLength, record)
@@ -341,6 +347,10 @@ async function extractEntry(bytes: Uint8Array, view: DataView, record: CentralRe
   const dataStart = header + 30 + view.getUint16(header + 26, true) + view.getUint16(header + 28, true)
   requireRange(view, dataStart, record.compressedSize)
 
+  if (dataStart + record.compressedSize > record.dataLimit) {
+    throw new ZipFormatError("Entry data overlaps the central directory")
+  }
+
   const compressed = bytes.subarray(dataStart, dataStart + record.compressedSize)
 
   if (record.method === methodStored) {
@@ -348,7 +358,8 @@ async function extractEntry(bytes: Uint8Array, view: DataView, record: CentralRe
       throw new ZipFormatError("Stored entry size mismatch")
     }
 
-    return compressed.slice()
+    // Copies even when the input is a Node Buffer, whose slice() aliases.
+    return new Uint8Array(compressed)
   }
 
   if (record.method !== methodDeflate) {
