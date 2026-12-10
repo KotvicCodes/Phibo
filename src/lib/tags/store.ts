@@ -317,13 +317,16 @@ export async function restoreTagEntries(rows: DeletedTagIdRow[]) {
 
   await db.transaction("rw", tagTableNames, async (tx) => {
     for (const row of rows) {
+      const tombstone = await tx.deletedTagIds.get(row.id)
       // Prefer the stored snapshot: renames and note edits since the
       // deletion updated it (with their localEdits flags), while the
-      // in-memory session row can be older.
-      const entry = (await tx.deletedTagIds.get(row.id))?.entry ?? row.entry
+      // in-memory session row can be older. A missing tombstone means the
+      // row was already restored or the local data was wiped (possibly in
+      // another tab), so the stale chip is cleared without writing.
+      const entry = tombstone ? (tombstone.entry ?? row.entry) : undefined
 
       if (!entry) {
-        await tx.deletedTagIds.delete(row.id)
+        if (tombstone) await tx.deletedTagIds.delete(row.id)
         removedTombstoneIds.push(row.id)
         continue
       }

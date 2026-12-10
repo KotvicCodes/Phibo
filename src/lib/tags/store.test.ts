@@ -130,6 +130,19 @@ describe("import and tombstone round trips", () => {
     ).toHaveLength(1)
   })
 
+  it("does not restore a crossed-out tag after its tombstone was wiped", async () => {
+    await importSampleTags()
+    const { sessionRows } = await deleteTagEntries(["oura-1"])
+    await db.transaction("rw", ["tagEntries", "deletedTagIds"], async (tx) => {
+      await tx.tagEntries.clear()
+      await tx.deletedTagIds.clear()
+    })
+    const { restoredEntries, removedTombstoneIds } = await restoreTagEntries(sessionRows)
+    expect(restoredEntries).toEqual([])
+    expect(removedTombstoneIds).toEqual(["oura-1"])
+    expect(await db.tagEntries.count()).toBe(0)
+  })
+
   it("tombstones user-created tags too, and restore removes the tombstone", async () => {
     const entry = await addUserTagEntry({
       date: "2026-01-05",
