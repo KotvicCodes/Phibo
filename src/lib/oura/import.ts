@@ -1,7 +1,7 @@
-import JSZip from "jszip"
-import Papa from "papaparse"
+import { guessCsvDelimiter, parseCsvRecords } from "../csv/parseCsv"
 import { db } from "../db"
 import { writeIncomingTagEntries } from "../tags/store"
+import { readZip } from "../zip/readZip"
 import { assertImportRunActive, ImportRunCancelledError } from "./importRun"
 import {
   hasInvalidRecordDay,
@@ -43,11 +43,6 @@ interface OuraImportResult {
   skippedFiles: number
   tagEntries: ReturnType<typeof mapTagEntries>
   unsupportedFiles: number
-}
-
-interface CsvParseError {
-  code?: string
-  type?: string
 }
 
 // Import errors carry a fixed code and a message built only from constant
@@ -201,22 +196,19 @@ export async function importOuraFiles(files: File[]) {
 
     await db.transaction(
       "rw",
-      db.dailyMetrics,
-      db.tagEntries,
-      db.deletedTagIds,
-      db.importRuns,
-      async () => {
-        await assertImportRunActive(importRunId)
+      ["dailyMetrics", "tagEntries", "deletedTagIds", "importRuns"],
+      async (tx) => {
+        await assertImportRunActive(tx, importRunId)
 
         if (dailyMetrics.length > 0) {
           // Merge into any previously stored rows so importing a subset of
           // files (for example only workout.csv) does not null out metrics
           // that came from an earlier import.
-          const storedRows = await db.dailyMetrics.bulkGet(
+          const storedRows = await tx.dailyMetrics.bulkGet(
             dailyMetrics.map((metric) => metric.date)
           )
 
-          await db.dailyMetrics.bulkPut(
+          await tx.dailyMetrics.bulkPut(
             dailyMetrics.map((metric, index) =>
               mergeWithStoredRow(storedRows[index], metric)
             )
@@ -226,10 +218,10 @@ export async function importOuraFiles(files: File[]) {
         if (tagEntries.length > 0) {
           // Skips tags the user deleted and keeps local renames and notes,
           // so a re-import of the same export does not undo app edits.
-          await writeIncomingTagEntries(tagEntries)
+          await writeIncomingTagEntries(tx, tagEntries)
         }
 
-        await db.importRuns.update(importRunId, {
+        await tx.importRuns.update(importRunId, {
           endDate,
           finishedAt: new Date().toISOString(),
           recordsSynced: dailyMetrics.length + tagEntries.length,
@@ -288,8 +280,7 @@ async function expandImportFiles(files: File[]) {
   for (const file of files) {
     if (file.name.toLowerCase().endsWith(".zip")) {
       try {
-        const archive = await JSZip.loadAsync(await file.arrayBuffer())
-        const entries = Object.values(archive.files).filter((entry) => !entry.dir)
+        const entries = readZip(await file.arrayBuffer()).filter((entry) => !entry.isDirectory)
 
         for (const entry of entries) {
           if (isArchiveMetadataEntry(entry.name)) {
@@ -306,7 +297,7 @@ async function expandImportFiles(files: File[]) {
           supported.push({
             kind,
             name: entry.name,
-            text: await entry.async("text")
+            text: await entry.text()
           })
         }
       } catch {
@@ -513,19 +504,17 @@ function parseImportRows(file: ImportFileRecord) {
 function parseCsvRows(file: ImportFileRecord) {
   const csvText = prepareCsvText(file.text)
   const delimiter = detectCsvDelimiter(csvText)
-  const result = Papa.parse<Record<string, unknown>>(csvText, {
-    delimiter,
-    header: true,
-    skipEmptyLines: "greedy",
-    transformHeader: (header) => header.trim().replace(/^\uFEFF/, "")
-  })
-  const fatalErrors = result.errors.filter(isFatalCsvError)
 
-  if (fatalErrors.length > 0) {
+  // A header without any delimiter cannot describe a dated metric row.
+  if (!delimiter) {
     throw new Error("Unreadable CSV file")
   }
 
-  return result.data.map(removePapaExtraFields).filter(isImportRow)
+  // Malformed quoting throws; rows with too few or too many fields are kept.
+  return parseCsvRecords(csvText, {
+    delimiter,
+    transformHeader: (header) => header.trim().replace(/^\uFEFF/, "")
+  }).filter(isImportRow)
 }
 
 function detectCsvDelimiter(text: string) {
@@ -539,7 +528,14 @@ function detectCsvDelimiter(text: string) {
     { delimiter: ",", count: countOccurrences(firstDataLine, ",") }
   ].sort((left, right) => right.count - left.count)
 
-  return delimiterCounts[0].count > 0 ? delimiterCounts[0].delimiter : ""
+  if (delimiterCounts[0].count > 0) {
+    return delimiterCounts[0].delimiter
+  }
+
+  // PapaParse sampled parsed rows when primary detection found nothing.
+  // Include all its candidates: the first physical line may be inside a
+  // quoted header and contain none of the actual separators.
+  return guessCsvDelimiter(text, [",", "\t", "|", ";", "\u001e", "\u001f"])
 }
 
 function countOccurrences(value: string, needle: string) {
@@ -549,21 +545,9 @@ function countOccurrences(value: string, needle: string) {
 function prepareCsvText(text: string) {
   const normalizedText = text.replace(/^\uFEFF/, "")
 
-  return normalizedText.replace(/^sep=.\r?\n/i, "")
-}
-
-function isFatalCsvError(error: CsvParseError) {
-  return !(
-    error.type === "FieldMismatch" ||
-    error.code === "TooFewFields" ||
-    error.code === "TooManyFields"
-  )
-}
-
-function removePapaExtraFields(row: Record<string, unknown>) {
-  const { __parsed_extra: _extraFields, ...cleanRow } = row
-
-  return cleanRow
+  // PapaParse also stripped a leading BOM from the prepared CSV body.
+  // A sep directive may precede that BOM and a quoted first header.
+  return normalizedText.replace(/^sep=.\r?\n/i, "").replace(/^\uFEFF/, "")
 }
 
 function parseJsonRows(file: ImportFileRecord) {
