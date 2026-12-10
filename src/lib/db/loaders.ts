@@ -6,12 +6,15 @@ import { db } from "."
 // Every path that loads rows into the dashboard goes through these loaders
 // so such rows stay out of the views. They remain stored, and backups still
 // export them unchanged.
+//
+// Both come back ordered by date: dailyMetrics is keyed by date, and
+// tagEntries reads through its date index.
 export async function loadStoredDailyMetrics() {
-  return withValidDates(await db.dailyMetrics.orderBy("date").toArray())
+  return withValidDates(await db.dailyMetrics.toArray())
 }
 
 export async function loadStoredTagEntries() {
-  return withValidDates(await db.tagEntries.orderBy("date").toArray())
+  return withValidDates(await db.tagEntries.getAllByIndex("date"))
 }
 
 function withValidDates<T extends { date: string }>(rows: T[]) {
