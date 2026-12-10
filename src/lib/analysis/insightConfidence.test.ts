@@ -130,6 +130,26 @@ describe("calculateInsightConfidence", () => {
     expect(peekInsightConfidence([...metrics], tags)).toBeUndefined()
   })
 
+  it("pauses inside long permutation tests and still matches the one-shot result", () => {
+    // A real effect never stops early, so each of its tests runs the full
+    // budget and must pause at the 200-resample boundaries; a regression
+    // that drained each test synchronously would only pause once per pair.
+    const { metrics, tags } = build({
+      nullTags: 2,
+      boostTag: { name: "real", effect: 12, cadence: 4 }
+    })
+    const job = createInsightConfidenceJob(metrics, tags)
+    let slices = 1
+    let sliced = job.run(0)
+    while (sliced === null) {
+      slices += 1
+      sliced = job.run(0)
+    }
+    const whole = calculateInsightConfidence(metrics, tags)
+    expect(slices).toBeGreaterThan(whole.familySize + 1)
+    expect(sliced).toEqual(whole)
+  })
+
   it("runs one test per zero-budget slice and matches the one-shot result", () => {
     const { metrics, tags } = build({ nullTags: 3 })
     const job = createInsightConfidenceJob(metrics, tags)
