@@ -1,5 +1,3 @@
-import type { DBCore, Middleware } from "dexie"
-
 // Tells other open dashboard tabs that this tab committed a change to local
 // data, so they reload instead of showing (and analyzing) stale or wiped
 // data. BroadcastChannel never delivers a message back to the channel that
@@ -16,41 +14,11 @@ function getChannel() {
   return channel
 }
 
-// Dexie middleware: after a transaction that wrote anything commits, post
-// one change notice. Posting on commit (not per write) means a receiving tab
-// reads the finished state, never a half-applied transaction.
-export const changeBroadcastMiddleware: Middleware<DBCore> = {
-  stack: "dbcore",
-  name: "phiboChangeBroadcast",
-  create(down) {
-    const notifiedTransactions = new WeakSet<object>()
-
-    return {
-      ...down,
-      table(tableName) {
-        const table = down.table(tableName)
-
-        return {
-          ...table,
-          mutate(request) {
-            const transaction = request.trans as unknown as IDBTransaction
-
-            if (
-              typeof transaction?.addEventListener === "function" &&
-              !notifiedTransactions.has(transaction)
-            ) {
-              notifiedTransactions.add(transaction)
-              transaction.addEventListener("complete", () => {
-                getChannel()?.postMessage({ type: "changed" })
-              })
-            }
-
-            return table.mutate(request)
-          }
-        }
-      }
-    }
-  }
+// Called by the database layer after a transaction that wrote anything
+// commits, once per transaction. Posting on commit (not per write) means a
+// receiving tab reads the finished state, never a half-applied transaction.
+export function announceDataChanged() {
+  getChannel()?.postMessage({ type: "changed" })
 }
 
 // Tells other tabs that this tab deleted all local data. Empty tables alone

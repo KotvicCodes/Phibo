@@ -43,7 +43,7 @@ The exact thresholds live in `src/lib/analysis/` (`tagEffects.ts`, `regression.t
 
 ## Privacy Model
 
-Phibo is designed as a local-first tool. The recommended import flow reads your Oura export files in the extension and stores parsed records locally with Dexie/IndexedDB.
+Phibo is designed as a local-first tool. The recommended import flow reads your Oura export files in the extension and stores parsed records locally in IndexedDB.
 
 Your Oura data is not uploaded by Phibo. Health metrics, tags, comments, dates, and tokens stay on your device. If you use the optional Oura API key sync, the key is saved locally in the browser extension storage so the extension can fetch your data from Oura. Error messages are kept privacy-safe: import errors use fixed messages plus counts (files parsed, unreadable files, unrecognized files, rows with invalid dates). File names, paths, headers, parser or exception text, raw values, tag comments, tokens, and dates never appear in error messages, whether shown on screen or saved as the error of a local import history entry. A failed API sync records only the HTTP status as its error. Import history entries still store the date range they covered, locally on this device.
 
@@ -129,8 +129,11 @@ Before shipping code changes, run:
 
 ```sh
 npx tsc --noEmit --skipLibCheck
+npm run audit:css
 npm run build
 ```
+
+`npm run audit:css` flags unused classes in `shared.css`, and any class in a component stylesheet that neither starts with its component's prefix nor comes from `shared.css`.
 
 Run the test suite (the analysis math is heavily covered):
 
@@ -148,13 +151,15 @@ pkill -f "plasmo dev"
 ## Project Structure
 
 ```text
-src/dashboard/DashboardPage.svelte   Dashboard shell (nav, data loading, import, sync)
-src/dashboard/*View.svelte           Per-view components (Insights, Explore, Optimal, Tags, Settings)
+src/ui/                              In-house view layer: h(), keyed DOM patching, component pattern
+src/dashboard/dashboardPage.ts       Dashboard shell (nav, data loading, import, sync)
+src/dashboard/*View.ts               Per-view components (Insights, Explore, Optimal, Tags, Settings)
+src/dashboard/charts/                Explore timeline and scatter charts (SVG)
 src/lib/analysis/                    Observed contrasts, ridge model, confidence, Optimal
 src/lib/oura/                        Oura import, sync, and normalization
-src/lib/db/                          Dexie database schema and types
-src/popup/                           Extension popup
-src/tabs/dashboard.svelte            Dashboard tab entry point
+src/lib/db/                          IndexedDB layer, database schema, and types
+src/popup/                           Extension popup (index.tsx is plain TS, no JSX)
+src/tabs/dashboard.ts                Dashboard tab entry point
 assets/                              Extension icons and mark
 ```
 
@@ -163,6 +168,8 @@ assets/                              Extension icons and mark
 - Treat Oura data as sensitive. Do not log raw metric values, tag comments, tokens, or personal dates casually.
 - Prefer the file-import flow over API-key sync.
 - Keep the dashboard dense, practical, and analysis-first.
+- The UI is plain TypeScript, DOM, and CSS with no framework. Each component is a function returning `{ update(props), render(), destroy() }`; `render()` describes the DOM with `h()` from `src/ui/dom.ts`, and every listener, observer, and timer a component adds is released in `destroy()`. Text reaches the DOM only as text nodes, so never use `innerHTML` or similar with any value.
+- Each component's styles live in a `.css` file next to it. Every class in that file either starts with the prefix named in its header comment or comes from `src/dashboard/shared.css`, and every rule includes at least one prefixed class, so no rule styles another component. State modifiers are prefixed too (for example `.tags-chip.tags-crossed`).
 - The analysis is the differentiating feature: when you change the math, add or update tests in `src/lib/analysis/` and confirm they fail against the old behavior first.
 - For user-visible extension changes, bump the version in both `package.json` and `package-lock.json`.
 ```
