@@ -1,8 +1,11 @@
 const OURA_API_BASE_URL = "https://api.ouraring.com/v2/usercollection"
+const maxPages = 1000
+const maxRateLimitRetries = 2
+const maxRetryAfterSeconds = 30
 
 interface OuraCollectionResponse<T> {
   data: T[]
-  next_token?: string
+  next_token?: string | null
 }
 
 interface OuraCollectionParams {
@@ -49,18 +52,15 @@ export async function fetchOuraCollection<T>(
   params: OuraCollectionParams
 ) {
   const records: T[] = []
-  let nextToken: string | undefined = params.next_token
+  const seenTokens = new Set<string>()
+  let nextToken: string | undefined = params.next_token ?? undefined
 
-  do {
+  for (let page = 0; ; page += 1) {
     const url = buildUrl(path, {
       ...params,
       next_token: nextToken
     })
-    const response = await fetch(url, {
-      headers: {
-        Authorization: `Bearer ${accessToken}`
-      }
-    })
+    const response = await fetchWithRateLimitRetry(url, accessToken)
 
     if (!response.ok) {
       throw await createOuraApiError(response, path)
@@ -69,19 +69,63 @@ export async function fetchOuraCollection<T>(
     const payload = (await response.json()) as Partial<OuraCollectionResponse<T>>
 
     if (!Array.isArray(payload.data)) {
-      throw new OuraApiError({
-        endpoint: path,
-        status: response.status,
-        title: "Unexpected Oura response",
-        detail: "Oura returned a response Phibo could not read."
-      })
+      throw unexpectedResponse(path, response.status)
     }
 
     records.push(...payload.data)
-    nextToken = payload.next_token
-  } while (nextToken)
+    nextToken = payload.next_token ?? undefined
 
-  return records
+    if (!nextToken) {
+      return records
+    }
+
+    // A token Oura already handed out, or an implausible page count, would
+    // otherwise loop forever.
+    if (seenTokens.has(nextToken) || page + 1 >= maxPages) {
+      throw unexpectedResponse(path, response.status)
+    }
+
+    seenTokens.add(nextToken)
+  }
+}
+
+// Oura answers 429 with a Retry-After in seconds. Short waits are retried a
+// couple of times; anything longer surfaces as the rate limit error.
+async function fetchWithRateLimitRetry(url: URL, accessToken: string) {
+  for (let attempt = 0; ; attempt += 1) {
+    const response = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`
+      }
+    })
+
+    if (response.status !== 429 || attempt >= maxRateLimitRetries) {
+      return response
+    }
+
+    const retryAfterSeconds = Number(response.headers.get("Retry-After"))
+
+    if (
+      !Number.isFinite(retryAfterSeconds) ||
+      retryAfterSeconds < 0 ||
+      retryAfterSeconds > maxRetryAfterSeconds
+    ) {
+      return response
+    }
+
+    await new Promise((resolve) =>
+      setTimeout(resolve, retryAfterSeconds * 1000)
+    )
+  }
+}
+
+function unexpectedResponse(endpoint: string, status: number) {
+  return new OuraApiError({
+    endpoint,
+    status,
+    title: "Unexpected Oura response",
+    detail: "Oura returned a response Phibo could not read."
+  })
 }
 
 export async function validateOuraToken(accessToken: string) {
