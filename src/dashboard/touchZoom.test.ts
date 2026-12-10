@@ -67,4 +67,16 @@ describe("touch zoom", () => {
     expect(zoom.move(2, 300, domain, 10)).toBeNull()
     expect(zoom.up(2, view, invert)).toBe(false)
   })
+
+  it("does not pair a new touch with fingers left from a cancelled pinch", () => {
+    const zoom = createTouchZoom()
+
+    zoom.down(1, 100, view, invert)
+    zoom.down(2, 200, view, invert)
+    zoom.cancel()
+
+    expect(zoom.down(3, 150, view, invert)).toBe(false)
+    expect(zoom.pinching).toBe(false)
+    expect(zoom.down(4, 250, view, invert)).toBe(true)
+  })
 })

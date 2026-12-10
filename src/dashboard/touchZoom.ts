@@ -76,7 +76,10 @@ export function createTouchZoom(): TouchZoom {
       return wasPinching
     },
     cancel() {
+      // Fingers still down from the cancelled gesture must not pair with a
+      // new touch to start another pinch.
       pinch = null
+      touches.clear()
     },
     get pinching() {
       return pinch !== null
