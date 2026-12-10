@@ -69,7 +69,7 @@ guard against silent data loss. Run those before the rest.
       set a daily log filter; delete local data in Settings and confirm all
       of those are gone too, then re-import and confirm none of them
       silently re-apply.
-- [ ] Confirm a saved Oura API key still survives the wipe.
+- [ ] Confirm a saved Oura API connection still survives the wipe.
 
 ## Duplicate tag cleanup
 - [ ] Choose the backup path with the browser set to ask where to save
@@ -141,3 +141,21 @@ guard against silent data loss. Run those before the rest.
 ## Data edge states
 - [ ] With metrics deleted but tags present, confirm the Tags view still
       lists the tags.
+
+## Oura API sync
+Needs a real Oura account and your own Oura application (see README).
+- [ ] Connect with a wrong client secret and confirm the message says the
+      client ID or secret was rejected, with no token or secret text in it.
+- [ ] Connect with the redirect URI missing from the Oura application and
+      confirm closing Oura's error page reports that sign-in did not finish.
+- [ ] Connect for real, then confirm scores, tags, and the optional metric
+      groups for the range appear, and that the import history shows an API
+      sync entry.
+- [ ] Untick a scope such as SpO2 on the consent page and confirm the sync
+      still succeeds and the message names the skipped data type.
+- [ ] With DevTools, set the stored `expiresAt` in the past, sync, and
+      confirm it refreshes silently and stores a new refresh token.
+- [ ] Open the dashboard in two tabs with an expired `expiresAt`, sync in
+      both at once, and confirm both succeed (only one refresh happens).
+- [ ] Disconnect and confirm the `authTokens` store is empty while imported
+      data remains.
