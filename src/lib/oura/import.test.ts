@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 
-import JSZip from "jszip"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { createZip } from "../../../scripts/zipWriter.mjs"
 import { db } from "../db"
 import {
   getSafeImportErrorMessage,
@@ -52,9 +52,18 @@ describe("import error privacy", () => {
   })
 
   it("never persists or shows raw exception text from unexpected failures", async () => {
-    vi.spyOn(db.dailyMetrics, "bulkPut").mockRejectedValue(
-      new Error(`disk failure near ${marker}`)
-    )
+    // Fails only the metric write, so the error status can still be saved.
+    const put = IDBObjectStore.prototype.put
+    vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (
+      this: IDBObjectStore,
+      ...args: Parameters<IDBObjectStore["put"]>
+    ) {
+      if (this.name === "dailyMetrics") {
+        throw new Error(`disk failure near ${marker}`)
+      }
+
+      return put.apply(this, args)
+    })
 
     const error = await importOuraFiles([
       jsonFile("dailysleep.json", [{ day: "2026-01-01", score: 80 }])
@@ -63,6 +72,7 @@ describe("import error privacy", () => {
     expect(error.message).toContain(marker)
     expect(getSafeImportErrorMessage(error)).toBe(UNEXPECTED_IMPORT_ERROR_MESSAGE)
     expect(await persistedErrors()).toEqual([UNEXPECTED_IMPORT_ERROR_MESSAGE])
+    expect(await db.dailyMetrics.count()).toBe(0)
   })
 
   it("still reports partial success with counts only", async () => {
@@ -140,15 +150,16 @@ describe("invalid dates", () => {
 
 describe("archive metadata", () => {
   it("ignores macOS metadata entries instead of reporting them as unreadable", async () => {
-    const zip = new JSZip()
-    zip.file("export/dailysleep.csv", "day;score\n2026-01-01;80\n")
-    zip.file(
-      "__MACOSX/export/._dailysleep.csv",
-      new Uint8Array([0, 5, 22, 7, 0, 2, 0, 0, 77, 97, 99])
-    )
-    zip.file("export/._enhancedtag.json", new Uint8Array([0, 5, 22, 7]))
-    zip.file("export/.DS_Store", new Uint8Array([0, 0, 0, 1]))
-    const bytes = await zip.generateAsync({ type: "arraybuffer" })
+    const bytes = createZip([
+      { name: "export/", data: "", method: "store" },
+      { name: "export/dailysleep.csv", data: "day;score\n2026-01-01;80\n" },
+      {
+        name: "__MACOSX/export/._dailysleep.csv",
+        data: new Uint8Array([0, 5, 22, 7, 0, 2, 0, 0, 77, 97, 99])
+      },
+      { name: "export/._enhancedtag.json", data: new Uint8Array([0, 5, 22, 7]) },
+      { name: "export/.DS_Store", data: new Uint8Array([0, 0, 0, 1]) }
+    ])
 
     const result = await importOuraFiles([new File([bytes], "export.zip")])
 
@@ -156,6 +167,124 @@ describe("archive metadata", () => {
     expect(result.skippedFiles).toBe(0)
     expect(result.unsupportedFiles).toBe(0)
     expect(result.ignoredFiles).toBe(0)
+  })
+
+  it("reports a corrupt archive with the fixed message only", async () => {
+    const bytes = createZip([{ name: "dailysleep.csv", data: `day;score\n${marker};80\n` }])
+    // Damage the compressed body while keeping the archive structure intact.
+    const compressedStart = 30 + "dailysleep.csv".length
+    bytes.fill(0xff, compressedStart, compressedStart + 4)
+
+    const error = await importOuraFiles([new File([bytes], `${marker}.zip`)]).catch(
+      (caught) => caught
+    )
+
+    expect(error).toBeInstanceOf(OuraImportError)
+    expect(error.message).toBe("Could not read that Oura export ZIP file.")
+  })
+
+  it("rejects inconsistent archive counts without importing a subset", async () => {
+    const bytes = createZip([
+      { name: "dailysleep.csv", data: "day;score\n2026-01-01;80\n" },
+      { name: "dailyreadiness.csv", data: "day;score\n2026-01-01;90\n" }
+    ])
+    bytes.writeUInt16LE(1, bytes.length - 22 + 8)
+    bytes.writeUInt16LE(1, bytes.length - 22 + 10)
+
+    await expect(importOuraFiles([new File([bytes], "export.zip")])).rejects.toMatchObject({
+      code: "unreadable_archive",
+      message: "Could not read that Oura export ZIP file."
+    })
+    expect(await db.dailyMetrics.count()).toBe(0)
+    expect(await db.tagEntries.count()).toBe(0)
+    expect(await persistedErrors()).toEqual(["Could not read that Oura export ZIP file."])
+  })
+})
+
+describe("CSV delimiter compatibility", () => {
+  it.each([",", ";", "\t", "|", "\u001e", "\u001f"])(
+    "imports metric rows separated by %j",
+    async (delimiter) => {
+      const text = [
+        ["day", "score"],
+        ["2026-01-01", "80"],
+        ["2026-01-02", "81"]
+      ].map((row) => row.join(delimiter)).join("\n")
+
+      const result = await importOuraFiles([new File([text], "dailysleep.csv")])
+
+      expect(result.filesImported).toBe(1)
+      expect(result.skippedFiles).toBe(0)
+      expect(result.dailyMetrics.map(({ date, sleepScore }) => ({ date, sleepScore }))).toEqual([
+        { date: "2026-01-01", sleepScore: 80 },
+        { date: "2026-01-02", sleepScore: 81 }
+      ])
+      expect((await db.dailyMetrics.toArray()).map((row) => row.sleepScore)).toEqual([80, 81])
+    }
+  )
+
+  it("keeps primary delimiters ahead of fallback characters in quoted headers", async () => {
+    const result = await importOuraFiles([
+      new File(['day,score,"note|with|pipes|inside"\n2026-01-01,80,ignored\n'], "dailysleep.csv")
+    ])
+
+    expect(result.dailyMetrics).toMatchObject([{ date: "2026-01-01", sleepScore: 80 }])
+  })
+
+  it.each([",", "|"])("keeps quoted %j headers after a sep directive and BOM", async (delimiter) => {
+    const text = `sep=${delimiter}\r\n\uFEFF"note${delimiter}details"${delimiter}day${delimiter}score\r\nignored${delimiter}2026-01-01${delimiter}80\r\n`
+    const result = await importOuraFiles([new File([text], "dailysleep.csv")])
+
+    expect(result.dailyMetrics).toMatchObject([{ date: "2026-01-01", sleepScore: 80 }])
+    expect((await db.dailyMetrics.get("2026-01-01"))?.sleepScore).toBe(80)
+  })
+
+  it.each([["|", "\u001e"], ["\u001e", "\u001f"], ["\u001f", "|"]])(
+    "guesses %j separators despite quoted %j header characters",
+    async (delimiter, quotedCharacter) => {
+      const header = `day${delimiter}score${delimiter}"note${quotedCharacter}a${quotedCharacter}b${quotedCharacter}c"`
+      const text = `${header}\n2026-01-01${delimiter}80${delimiter}ignored\n`
+      const result = await importOuraFiles([new File([text], "dailysleep.csv")])
+
+      expect(result.dailyMetrics).toMatchObject([{ date: "2026-01-01", sleepScore: 80 }])
+      expect((await db.dailyMetrics.get("2026-01-01"))?.sleepScore).toBe(80)
+    }
+  )
+
+  it.each([",", "|"])("guesses %j after a quoted multiline header", async (delimiter) => {
+    const text = `"note\ntext"${delimiter}day${delimiter}score\nignored${delimiter}2026-01-01${delimiter}80\n`
+    const result = await importOuraFiles([new File([text], "dailysleep.csv")])
+
+    expect(result.dailyMetrics).toMatchObject([{ date: "2026-01-01", sleepScore: 80 }])
+    expect((await db.dailyMetrics.get("2026-01-01"))?.sleepScore).toBe(80)
+  })
+
+  it("keeps unit-separated scores when quoted LF differs from CRLF rows", async () => {
+    const text = 'day\u001fscore\u001f"note|a|b"\r\n2026-01-01\u001f80\u001f"x|y|z\nx|y|z"\r\n'
+    const result = await importOuraFiles([new File([text], "dailysleep.csv")])
+
+    expect(result.dailyMetrics).toMatchObject([{ date: "2026-01-01", sleepScore: 80 }])
+    expect((await db.dailyMetrics.get("2026-01-01"))?.sleepScore).toBe(80)
+  })
+
+  it.each(['"80', '"80"tail'])("still rejects malformed fallback quoting %j", async (value) => {
+    const error = await importOuraFiles([
+      new File([`day|score\n2026-01-01|${value}\n`], "dailysleep.csv")
+    ]).catch((caught) => caught)
+
+    expect(error).toBeInstanceOf(OuraImportError)
+    expect(error.message).toContain("Skipped 1 unreadable file.")
+    expect(await db.dailyMetrics.count()).toBe(0)
+  })
+
+  it("still rejects a CSV without a detectable delimiter", async () => {
+    const error = await importOuraFiles([
+      new File(["day\n2026-01-01\n"], "dailysleep.csv")
+    ]).catch((caught) => caught)
+
+    expect(error).toBeInstanceOf(OuraImportError)
+    expect(error.message).toContain("Skipped 1 unreadable file.")
+    expect(await db.dailyMetrics.count()).toBe(0)
   })
 })
 
@@ -301,4 +430,51 @@ describe("tag record shapes", () => {
       original.get("late meal")
     )
   })
+})
+
+describe("tags.csv in an export ZIP", () => {
+  async function importZip(entries: Record<string, string>) {
+    const bytes = createZip(
+      Object.entries(entries).map(([name, data]) => ({ name, data }))
+    )
+
+    return importOuraFiles([new File([bytes], "export.zip")])
+  }
+
+  const legacyHeader = "id;day;text;timestamp;tags"
+
+  it.each([
+    ["Python list literal", "['tag_generic_alcohol', 'tag_generic_late_meal']"],
+    ["JSON array", '["tag_generic_alcohol","tag_generic_late_meal"]']
+  ])("expands a legacy tags column serialized as a %s", async (_label, tags) => {
+    const result = await importZip({
+      "export/tags.csv": [
+        legacyHeader,
+        `t1;2026-01-01;two glasses;2026-01-01T21:00:00+01:00;"${tags.replace(/"/g, '""')}"`,
+        `t2;2026-01-02;;2026-01-02T21:00:00+01:00;"${tags.replace(/"/g, '""')}"`
+      ].join("\n")
+    })
+
+    expect(
+      result.tagEntries.map(({ id, date, tag, comment }) => ({ id, date, tag, comment }))
+    ).toEqual([
+      { id: "t1:tag_generic_alcohol", date: "2026-01-01", tag: "alcohol", comment: "two glasses" },
+      { id: "t1:tag_generic_late_meal", date: "2026-01-01", tag: "late meal", comment: "two glasses" },
+      { id: "t2:tag_generic_alcohol", date: "2026-01-02", tag: "alcohol", comment: null },
+      { id: "t2:tag_generic_late_meal", date: "2026-01-02", tag: "late meal", comment: null }
+    ])
+    expect(await db.tagEntries.count()).toBe(4)
+  })
+
+  it.each(["tags.csv", "tag.csv", "oura_tags.csv", "enhancedtags.csv"])(
+    "recognizes %s as a tag file",
+    async (fileName) => {
+      const result = await importZip({
+        [fileName]: `${legacyHeader}\nt1;2026-01-01;;2026-01-01T21:00:00+01:00;['tag_generic_alcohol']\n`
+      })
+
+      expect(result.filesImported).toBe(1)
+      expect(result.tagEntries.map((entry) => entry.tag)).toEqual(["alcohol"])
+    }
+  )
 })

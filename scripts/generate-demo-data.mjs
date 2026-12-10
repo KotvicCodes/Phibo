@@ -1,11 +1,11 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
-import JSZip from "jszip"
+import { createZip } from "./zipWriter.mjs"
 
 // Entirely invented data. Keep the seed, dates, and ZIP metadata fixed so
 // contributors can reproduce the downloadable archive byte for byte.
 const output = new URL("../docs/demo/", import.meta.url)
-const archive = new JSZip()
+const archiveEntries = []
 const files = new Map()
 let seed = 20250101
 const random = () => {
@@ -120,12 +120,11 @@ for (const [name, rows] of files) {
   const csv = [headers, ...rows.map((row) => headers.map((key) => row[key]))]
     .map((row) => row.map(csvCell).join(","))
     .join("\n") + "\n"
-  archive.file(name, csv, { date: new Date("2025-01-01T00:00:00.000Z") })
+  archiveEntries.push({ name, data: csv })
 }
-archive.comment = "Phibo synthetic demo: invented data, not health evidence."
 await mkdir(output, { recursive: true })
-await writeFile(new URL("phibo-synthetic-oura.zip", output), await archive.generateAsync({
-  type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 9 },
-  platform: "UNIX"
+await writeFile(new URL("phibo-synthetic-oura.zip", output), createZip(archiveEntries, {
+  comment: "Phibo synthetic demo: invented data, not health evidence.",
+  date: new Date("2025-01-01T00:00:00.000Z")
 }))
 console.log(`Generated ${fileURLToPath(output)}phibo-synthetic-oura.zip (181 days, ${files.get("enhancedtag.csv").length} tag entries).`)
