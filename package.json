@@ -15,15 +15,11 @@
     "audit:css": "node scripts/audit-shared-css.mjs"
   },
   "dependencies": {
-    "dexie": "^4.4.7",
-    "jszip": "^3.10.2",
-    "papaparse": "^5.7.1",
     "plasmo": "^0.90.5"
   },
   "devDependencies": {
     "@types/chrome": "^0.3.9",
     "@types/node": "^24.19.4",
-    "@types/papaparse": "^5.5.2",
     "fake-indexeddb": "^6.2.8",
     "happy-dom": "^21.0.4",
     "typescript": "^6.0.3",
