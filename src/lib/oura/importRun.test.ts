@@ -20,15 +20,12 @@ afterEach(async () => {
 async function wipeLocalData() {
   await db.transaction(
     "rw",
-    db.dailyMetrics,
-    db.tagEntries,
-    db.deletedTagIds,
-    db.importRuns,
-    async () => {
-      await db.dailyMetrics.clear()
-      await db.tagEntries.clear()
-      await db.deletedTagIds.clear()
-      await db.importRuns.clear()
+    ["dailyMetrics", "tagEntries", "deletedTagIds", "importRuns"],
+    async (tx) => {
+      await tx.dailyMetrics.clear()
+      await tx.tagEntries.clear()
+      await tx.deletedTagIds.clear()
+      await tx.importRuns.clear()
     }
   )
 }

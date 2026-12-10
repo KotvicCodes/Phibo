@@ -17,6 +17,6 @@
     "jsx": "preserve",
     "types": ["chrome", "node"]
   },
-  "include": [".plasmo/index.d.ts", "src/**/*", "plasmo.config.ts", "svelte.config.js"],
+  "include": [".plasmo/index.d.ts", "src/**/*", "plasmo.config.ts"],
   "exclude": ["node_modules", "build"]
 }
