@@ -1,9 +1,15 @@
-import { db } from "../db"
+import { db, type PhiboTables } from "../db"
 import type { DeletedTagIdRow, TagEntryRow } from "../db/types"
 import { normalizeTagLabel } from "../oura/normalizer"
 
-export async function getDeletedTagIdSet() {
-  const ids = await db.deletedTagIds.toCollection().primaryKeys()
+type TagTables = Pick<PhiboTables, "deletedTagIds" | "tagEntries">
+
+const tagTableNames = ["tagEntries", "deletedTagIds"] as const
+
+export async function getDeletedTagIdSet(
+  tables: Pick<PhiboTables, "deletedTagIds"> = db
+) {
+  const ids = await tables.deletedTagIds.primaryKeys()
 
   return new Set(ids)
 }
@@ -40,20 +46,24 @@ export function mergeIncomingTagEntry(
   }
 }
 
-// Writes imported or synced tag rows. Must run inside a transaction that
+// Writes imported or synced tag rows within the caller's transaction, which
 // covers tagEntries and deletedTagIds. Rows the user deleted stay deleted,
 // and rows the user edited keep their local label and note.
-export async function writeIncomingTagEntries(entries: TagEntryRow[]) {
-  const deletedIds = await getDeletedTagIdSet()
+export async function writeIncomingTagEntries(
+  tx: TagTables,
+  entries: TagEntryRow[]
+) {
+  const deletedIds = await getDeletedTagIdSet(tx)
   const liveEntries = filterTombstonedTagEntries(entries, deletedIds)
-  const storedRows = await db.tagEntries.bulkGet(
+  const storedRows = await tx.tagEntries.bulkGet(
     liveEntries.map((entry) => entry.id)
   )
   const editedDayNotes = await getEditedDayNotes(
+    tx,
     liveEntries.filter((_, index) => !storedRows[index]).map((entry) => entry.date)
   )
 
-  await db.tagEntries.bulkPut(
+  await tx.tagEntries.bulkPut(
     liveEntries.map((entry, index) => {
       const stored = storedRows[index]
 
@@ -75,10 +85,10 @@ export async function writeIncomingTagEntries(entries: TagEntryRow[]) {
 }
 
 // The current note of each given day whose note the user edited locally.
-async function getEditedDayNotes(dates: string[]) {
+async function getEditedDayNotes(tx: TagTables, dates: string[]) {
   const notes = new Map<string, string | null>()
 
-  for (const [date, state] of await getDayNoteStates(dates)) {
+  for (const [date, state] of await getDayNoteStates(tx, dates)) {
     if (state.edited) {
       notes.set(date, state.note)
     }
@@ -91,9 +101,8 @@ async function getEditedDayNotes(dates: string[]) {
 // entries are authoritative; a day whose entries were all deleted falls back
 // to its tombstone snapshots, which note edits also update, so a cleared or
 // edited note survives deleting the day's last tag. Days with neither are
-// absent from the map. Must run inside a transaction covering tagEntries
-// and deletedTagIds when called from one.
-export async function getDayNoteStates(dates: string[]) {
+// absent from the map. Reads through the caller's transaction (or `db`).
+export async function getDayNoteStates(tx: TagTables, dates: string[]) {
   const states = new Map<string, { note: string | null; edited: boolean }>()
   const wanted = new Set(dates)
 
@@ -101,10 +110,11 @@ export async function getDayNoteStates(dates: string[]) {
     return states
   }
 
-  const dayEntries = await db.tagEntries
-    .where("date")
-    .anyOf(Array.from(wanted))
-    .toArray()
+  const dayEntries = (
+    await Promise.all(
+      Array.from(wanted, (date) => tx.tagEntries.getAllByIndex("date", date))
+    )
+  ).flat()
 
   for (const date of wanted) {
     const entries = dayEntries.filter((entry) => entry.date === date)
@@ -121,7 +131,7 @@ export async function getDayNoteStates(dates: string[]) {
 
   if (missing.length > 0) {
     const missingSet = new Set(missing)
-    const snapshots = (await db.deletedTagIds.toArray())
+    const snapshots = (await tx.deletedTagIds.toArray())
       .map((row) => row.entry)
       .filter(
         (entry): entry is TagEntryRow =>
@@ -165,7 +175,7 @@ export async function addUserTagEntry(input: {
   tag: string
   comment: string | null
 }) {
-  const entry: TagEntryRow = {
+  let entry: TagEntryRow = {
     id: `user-${crypto.randomUUID()}`,
     date: input.date,
     tag: input.tag,
@@ -175,7 +185,11 @@ export async function addUserTagEntry(input: {
     syncedAt: new Date().toISOString()
   }
 
-  await db.tagEntries.put(entry)
+  await db.transaction("rw", ["tagEntries", "deletedTagIds"], async (tx) => {
+    const state = (await getDayNoteStates(tx, [input.date])).get(input.date)
+    if (state) entry = withDayNote(entry, state)
+    await tx.tagEntries.put(entry)
+  })
 
   return entry
 }
@@ -208,24 +222,34 @@ export async function renameTag(fromLabel: string, toLabel: string) {
   const fromKey = fromLabel.toLocaleLowerCase()
   let renamedCount = 0
 
-  await db.transaction("rw", db.tagEntries, db.deletedTagIds, async () => {
-    await db.tagEntries.toCollection().modify((entry) => {
-      if (entry.tag.toLocaleLowerCase() === fromKey) {
-        entry.tag = toLabel
-        entry.localEdits = { ...entry.localEdits, tag: true }
-        renamedCount += 1
-      }
-    })
+  await db.transaction("rw", tagTableNames, async (tx) => {
+    const renamedEntries = (await tx.tagEntries.toArray())
+      .filter((entry) => entry.tag.toLocaleLowerCase() === fromKey)
+      .map((entry) => withRenamedTag(entry, toLabel))
+    const renamedTombstones = (await tx.deletedTagIds.toArray()).flatMap(
+      (row) =>
+        row.entry && row.entry.tag.toLocaleLowerCase() === fromKey
+          ? [{ ...row, entry: withRenamedTag(row.entry, toLabel) }]
+          : []
+    )
 
-    await db.deletedTagIds.toCollection().modify((row) => {
-      if (row.entry && row.entry.tag.toLocaleLowerCase() === fromKey) {
-        row.entry.tag = toLabel
-        row.entry.localEdits = { ...row.entry.localEdits, tag: true }
-      }
-    })
+    await tx.tagEntries.bulkPut(renamedEntries)
+    await tx.deletedTagIds.bulkPut(renamedTombstones)
+    renamedCount = renamedEntries.length
   })
 
   return { renamedCount }
+}
+
+function withRenamedTag(entry: TagEntryRow, tag: string): TagEntryRow {
+  return { ...entry, tag, localEdits: { ...entry.localEdits, tag: true } }
+}
+
+function withEditedNote(
+  entry: TagEntryRow,
+  comment: string | null
+): TagEntryRow {
+  return { ...entry, comment, localEdits: { ...entry.localEdits, comment: true } }
 }
 
 // Oura keeps the app's single per-day note on the enhanced tag rows of that
@@ -235,22 +259,18 @@ export async function renameTag(fromLabel: string, toLabel: string) {
 // (a crossed-out chip or the duplicate cleanup undo) cannot roll the day's
 // note back to what it was at deletion time.
 export async function updateDayComment(date: string, comment: string | null) {
-  await db.transaction("rw", db.tagEntries, db.deletedTagIds, async () => {
-    await db.tagEntries
-      .where("date")
-      .equals(date)
-      .modify((entry) => {
-        entry.comment = comment
-        entry.localEdits = { ...entry.localEdits, comment: true }
-      })
-    await db.deletedTagIds
-      .filter((row) => row.entry?.date === date)
-      .modify((row) => {
-        if (row.entry) {
-          row.entry.comment = comment
-          row.entry.localEdits = { ...row.entry.localEdits, comment: true }
-        }
-      })
+  await db.transaction("rw", tagTableNames, async (tx) => {
+    const dayEntries = await tx.tagEntries.getAllByIndex("date", date)
+    const dayTombstones = (await tx.deletedTagIds.toArray()).flatMap((row) =>
+      row.entry?.date === date
+        ? [{ ...row, entry: withEditedNote(row.entry, comment) }]
+        : []
+    )
+
+    await tx.tagEntries.bulkPut(
+      dayEntries.map((entry) => withEditedNote(entry, comment))
+    )
+    await tx.deletedTagIds.bulkPut(dayTombstones)
   })
 }
 
@@ -258,13 +278,13 @@ export async function deleteTagEntries(ids: string[]) {
   const tombstones: DeletedTagIdRow[] = []
   const sessionRows: DeletedTagIdRow[] = []
 
-  await db.transaction("rw", db.tagEntries, db.deletedTagIds, async () => {
+  await db.transaction("rw", tagTableNames, async (tx) => {
     const deletedAt = new Date().toISOString()
 
     for (const id of ids) {
-      const entry = await db.tagEntries.get(id)
+      const entry = await tx.tagEntries.get(id)
 
-      await db.tagEntries.delete(id)
+      await tx.tagEntries.delete(id)
 
       if (!entry) {
         continue
@@ -281,7 +301,7 @@ export async function deleteTagEntries(ids: string[]) {
       // much as Oura ones: a backup restore would otherwise bring them back.
       const tombstone = { id, deletedAt, entry }
 
-      await db.deletedTagIds.put(tombstone)
+      await tx.deletedTagIds.put(tombstone)
       tombstones.push(tombstone)
     }
   })
@@ -295,15 +315,18 @@ export async function restoreTagEntries(rows: DeletedTagIdRow[]) {
   const restoredEntries: TagEntryRow[] = []
   const removedTombstoneIds: string[] = []
 
-  await db.transaction("rw", db.tagEntries, db.deletedTagIds, async () => {
+  await db.transaction("rw", tagTableNames, async (tx) => {
     for (const row of rows) {
+      const tombstone = await tx.deletedTagIds.get(row.id)
       // Prefer the stored snapshot: renames and note edits since the
       // deletion updated it (with their localEdits flags), while the
-      // in-memory session row can be older.
-      const entry = (await db.deletedTagIds.get(row.id))?.entry ?? row.entry
+      // in-memory session row can be older. A missing tombstone means the
+      // row was already restored or the local data was wiped (possibly in
+      // another tab), so the stale chip is cleared without writing.
+      const entry = tombstone ? (tombstone.entry ?? row.entry) : undefined
 
       if (!entry) {
-        await db.deletedTagIds.delete(row.id)
+        if (tombstone) await tx.deletedTagIds.delete(row.id)
         removedTombstoneIds.push(row.id)
         continue
       }
@@ -313,10 +336,7 @@ export async function restoreTagEntries(rows: DeletedTagIdRow[]) {
       // into a single active entry. A skipped entry keeps its tombstone, so
       // the next re-import or sync cannot bring it back and undo the
       // collapse.
-      const dayEntries = await db.tagEntries
-        .where("date")
-        .equals(entry.date)
-        .toArray()
+      const dayEntries = await tx.tagEntries.getAllByIndex("date", entry.date)
       const hasDuplicate = dayEntries.some(
         (dayEntry) => dayEntry.tag.toLowerCase() === entry.tag.toLowerCase()
       )
@@ -327,8 +347,8 @@ export async function restoreTagEntries(rows: DeletedTagIdRow[]) {
 
       const restoredEntry = adoptDayNote(entry, dayEntries)
 
-      await db.deletedTagIds.delete(row.id)
-      await db.tagEntries.put(restoredEntry)
+      await tx.deletedTagIds.delete(row.id)
+      await tx.tagEntries.put(restoredEntry)
       removedTombstoneIds.push(row.id)
       restoredEntries.push(restoredEntry)
     }
@@ -390,11 +410,11 @@ export function withDayNote(
 export async function restoreTagEntriesExact(ids: string[]) {
   const restoredEntries: TagEntryRow[] = []
 
-  await db.transaction("rw", db.tagEntries, db.deletedTagIds, async () => {
+  await db.transaction("rw", tagTableNames, async (tx) => {
     for (const id of ids) {
-      const tombstone = await db.deletedTagIds.get(id)
+      const tombstone = await tx.deletedTagIds.get(id)
 
-      await db.deletedTagIds.delete(id)
+      await tx.deletedTagIds.delete(id)
 
       const snapshot = tombstone?.entry
 
@@ -402,10 +422,10 @@ export async function restoreTagEntriesExact(ids: string[]) {
         // Every other field comes back exactly; the note follows the day.
         const entry = adoptDayNote(
           snapshot,
-          await db.tagEntries.where("date").equals(snapshot.date).toArray()
+          await tx.tagEntries.getAllByIndex("date", snapshot.date)
         )
 
-        await db.tagEntries.put(entry)
+        await tx.tagEntries.put(entry)
         restoredEntries.push(entry)
       }
     }
