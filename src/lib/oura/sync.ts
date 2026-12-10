@@ -82,22 +82,19 @@ export async function syncOuraRange(
 
     await db.transaction(
       "rw",
-      db.dailyMetrics,
-      db.tagEntries,
-      db.deletedTagIds,
-      db.importRuns,
-      async () => {
-        await assertImportRunActive(importRunId)
+      ["dailyMetrics", "tagEntries", "deletedTagIds", "importRuns"],
+      async (tx) => {
+        await assertImportRunActive(tx, importRunId)
 
         // Merge into any previously stored rows: a sync only fetches a few
         // collections, so putting whole rows would null out file-only
         // fields (SpO2, stress, resilience, cardiovascular age, VO2 max,
         // workouts) from an earlier import.
-        const storedRows = await db.dailyMetrics.bulkGet(
+        const storedRows = await tx.dailyMetrics.bulkGet(
           dailyMetrics.map((metric) => metric.date)
         )
 
-        await db.dailyMetrics.bulkPut(
+        await tx.dailyMetrics.bulkPut(
           dailyMetrics.map((metric, index) =>
             mergeWithStoredRow(storedRows[index], metric)
           )
@@ -105,8 +102,8 @@ export async function syncOuraRange(
 
         // Skips tags the user deleted and keeps local renames and notes,
         // so a resync does not undo app edits.
-        await writeIncomingTagEntries(tagEntries)
-        await db.importRuns.update(importRunId, {
+        await writeIncomingTagEntries(tx, tagEntries)
+        await tx.importRuns.update(importRunId, {
           finishedAt: new Date().toISOString(),
           status: "success",
           recordsSynced: dailyMetrics.length + tagEntries.length
