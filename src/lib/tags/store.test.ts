@@ -1,4 +1,4 @@
-// fake-indexeddb must load before the db module so Dexie finds indexedDB.
+// fake-indexeddb must load before the db module so it finds indexedDB.
 import "fake-indexeddb/auto"
 
 import { beforeEach, describe, expect, it } from "vitest"
@@ -130,6 +130,19 @@ describe("import and tombstone round trips", () => {
     ).toHaveLength(1)
   })
 
+  it("does not restore a crossed-out tag after its tombstone was wiped", async () => {
+    await importSampleTags()
+    const { sessionRows } = await deleteTagEntries(["oura-1"])
+    await db.transaction("rw", ["tagEntries", "deletedTagIds"], async (tx) => {
+      await tx.tagEntries.clear()
+      await tx.deletedTagIds.clear()
+    })
+    const { restoredEntries, removedTombstoneIds } = await restoreTagEntries(sessionRows)
+    expect(restoredEntries).toEqual([])
+    expect(removedTombstoneIds).toEqual(["oura-1"])
+    expect(await db.tagEntries.count()).toBe(0)
+  })
+
   it("tombstones user-created tags too, and restore removes the tombstone", async () => {
     const entry = await addUserTagEntry({
       date: "2026-01-05",
@@ -173,7 +186,7 @@ describe("import and tombstone round trips", () => {
       ])
     ])
     const duplicateIds = findDuplicateTagEntryIds(
-      await db.tagEntries.orderBy("date").toArray()
+      await db.tagEntries.getAllByIndex("date")
     )
     expect(duplicateIds).toEqual(["oura-4"])
     await deleteTagEntries(duplicateIds)
@@ -220,10 +233,7 @@ describe("store helpers", () => {
   it("updateDayComment writes the note onto every entry of the day", async () => {
     await importSampleTags()
     await updateDayComment("2026-01-02", "rough night")
-    const dayEntries = await db.tagEntries
-      .where("date")
-      .equals("2026-01-02")
-      .toArray()
+    const dayEntries = await db.tagEntries.getAllByIndex("date", "2026-01-02")
     expect(dayEntries).toHaveLength(2)
     expect(dayEntries.every((entry) => entry.comment === "rough night")).toBe(
       true
@@ -321,7 +331,7 @@ describe("user-created deletions (#6, #10)", () => {
       comment: "my own note"
     })
     const duplicateIds = findDuplicateTagEntryIds(
-      await db.tagEntries.orderBy("date").toArray()
+      await db.tagEntries.getAllByIndex("date")
     )
     expect(duplicateIds).toEqual([userDuplicate.id])
 
@@ -361,7 +371,7 @@ describe("restoring a deleted group (#26) and its note (#19)", () => {
     await restoreTagEntries(sessionRows)
 
     expect((await db.tagEntries.toArray()).map((entry) => entry.id)).toEqual(["a"])
-    expect(await db.deletedTagIds.toCollection().primaryKeys()).toEqual(["b"])
+    expect(await db.deletedTagIds.primaryKeys()).toEqual(["b"])
 
     await importOuraFiles([groupFile()])
     expect((await db.tagEntries.toArray()).map((entry) => entry.id)).toEqual(["a"])
@@ -378,7 +388,7 @@ describe("restoring a deleted group (#26) and its note (#19)", () => {
     await updateDayComment("2026-01-05", "new note")
     await restoreTagEntries(sessionRows)
 
-    const dayNotes = (await db.tagEntries.where("date").equals("2026-01-05").toArray())
+    const dayNotes = (await db.tagEntries.getAllByIndex("date", "2026-01-05"))
       .map((entry) => entry.comment)
     expect(dayNotes).toEqual(["new note", "new note"])
   })
@@ -618,5 +628,21 @@ describe("day notes against backups and fully deleted days", () => {
     await restoreTagBackup(backup)
 
     expect((await db.tagEntries.get(userEntry.id))?.comment).toBe("my own note")
+  })
+})
+
+describe("new tags adopt the committed day note", () => {
+  it.each(["updated note", null])("adopts a pending note save, including clearing it: %s", async (note) => {
+    await db.tagEntries.put({
+      id: "existing", date: "2026-01-01", tag: "Existing", comment: "old note",
+      source: "user", sourceUpdatedAt: null, syncedAt: "2026-01-01"
+    })
+    const saving = updateDayComment("2026-01-01", note)
+    const adding = addUserTagEntry({ date: "2026-01-01", tag: "New", comment: "old note" })
+    const [, added] = await Promise.all([saving, adding])
+    expect(added.comment).toBe(note)
+    expect(added.localEdits?.comment).toBe(true)
+    await deleteTagEntries(["existing"])
+    expect((await db.tagEntries.get(added.id))?.comment).toBe(note)
   })
 })
