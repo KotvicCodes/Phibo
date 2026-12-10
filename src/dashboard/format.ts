@@ -47,11 +47,15 @@ export function formatConnectionDate(value: string | null | undefined) {
   }).format(new Date(value))
 }
 
+// Built once: constructing an Intl formatter per call was the main cost of
+// rendering long day lists.
+const dayMonthFormatter = new Intl.DateTimeFormat("en", {
+  day: "numeric",
+  month: "short"
+})
+
 export function formatDate(date: string) {
-  return new Intl.DateTimeFormat("en", {
-    day: "numeric",
-    month: "short"
-  }).format(new Date(`${date}T12:00:00`))
+  return dayMonthFormatter.format(new Date(`${date}T12:00:00`))
 }
 
 export function formatSleepNightDate(metricDate: string) {
