@@ -1,22 +1,28 @@
-// Flags selectors in src/dashboard/shared.css that reference a class no
-// Svelte component uses. Svelte warns about unused selectors in scoped
-// component styles, but shared.css is global, so dead rules would
-// accumulate silently without this check.
+// Checks the dashboard and popup stylesheets for dead and leaking rules.
 // Run with: npm run audit:css
+//
+// 1. Every class in src/dashboard/shared.css must be used by some
+//    component, since shared.css is global and dead rules would otherwise
+//    accumulate silently.
+// 2. Every class in a component stylesheet must start with the file's
+//    prefix (declared in its header comment as "Class prefix: name") or be
+//    one of the shared classes from shared.css, so no rule can style another
+//    component's markup. Every class must also be rendered by a component.
 import { readdirSync, readFileSync } from "fs"
 import { join } from "path"
 
-const sharedCssPath = "src/dashboard/shared.css"
+// Built with join so it matches the paths findFiles returns on every OS.
+const sharedCssPath = join("src", "dashboard", "shared.css")
 
-function findSvelteFiles(dir) {
+function findFiles(dir, extension) {
   const files = []
 
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name)
 
     if (entry.isDirectory()) {
-      files.push(...findSvelteFiles(path))
-    } else if (entry.name.endsWith(".svelte")) {
+      files.push(...findFiles(path, extension))
+    } else if (entry.name.endsWith(extension) && !entry.name.includes(".test.")) {
       files.push(path)
     }
   }
@@ -24,36 +30,91 @@ function findSvelteFiles(dir) {
   return files
 }
 
-const componentSource = findSvelteFiles("src")
+// Strips comments and rule bodies, keeping selector lists, one per rule.
+function selectorLists(css) {
+  return css
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/@media[^{]*\{/g, "")
+    .split(/\{[^{}]*\}/)
+    .map((selectors) => selectors.replace(/\}/g, "").trim())
+    .filter(Boolean)
+}
+
+const classPattern = /\.([a-zA-Z][\w-]*)/g
+const problems = []
+
+const componentSource = [
+  ...findFiles("src", ".ts"),
+  ...findFiles("src", ".tsx")
+]
   .map((file) => readFileSync(file, "utf8"))
   .join("\n")
 
-const css = readFileSync(sharedCssPath, "utf8")
-// Strip comments and rule bodies, keeping selector lists.
-const selectorText = css
-  .replace(/\/\*[\s\S]*?\*\//g, "")
-  .replace(/\{[^{}]*\}/g, "{}")
+const sharedSelectors = selectorLists(readFileSync(sharedCssPath, "utf8"))
+const sharedClasses = new Set(
+  sharedSelectors.flatMap((selectors) =>
+    [...selectors.matchAll(classPattern)].map((match) => match[1])
+  )
+)
 
-const classPattern = /\.([a-zA-Z][\w-]*)/g
-const unusedClasses = new Set()
-
-for (const match of selectorText.matchAll(classPattern)) {
-  const className = match[1]
-
-  if (!componentSource.includes(className)) {
-    unusedClasses.add(className)
+for (const selectors of sharedSelectors) {
+  for (const match of selectors.matchAll(classPattern)) {
+    if (!componentSource.includes(match[1])) {
+      problems.push(`${sharedCssPath}: .${match[1]} is not used by any component`)
+    }
   }
 }
 
-if (unusedClasses.size === 0) {
-  console.log("shared.css: every class selector matches a component.")
+for (const cssPath of findFiles("src", ".css")) {
+  if (cssPath === sharedCssPath) {
+    continue
+  }
+
+  const css = readFileSync(cssPath, "utf8")
+  const prefix = css.match(/Class prefix: ([\w-]+)/)?.[1]
+  if (!prefix) {
+    problems.push(`${cssPath}: missing "Class prefix:" header comment`)
+    continue
+  }
+
+  for (const selectorList of selectorLists(css)) {
+    for (const selector of selectorList.split(",").map((part) => part.trim())) {
+      // The page stylesheets own the document body.
+      if (selector === "body") {
+        continue
+      }
+
+      const classes = [...selector.matchAll(classPattern)].map((match) => match[1])
+      const isOwn = (name) => name === prefix || name.startsWith(`${prefix}-`)
+
+      // A selector made only of shared classes would restyle them
+      // everywhere, so each rule needs at least one class of its own.
+      if (!classes.some(isOwn)) {
+        problems.push(`${cssPath}: "${selector}" has no .${prefix} class`)
+      }
+
+      for (const name of classes) {
+        if (!isOwn(name) && !sharedClasses.has(name)) {
+          problems.push(
+            `${cssPath}: .${name} in "${selector}" is neither a .${prefix} class nor a shared.css class`
+          )
+        }
+
+        if (!componentSource.includes(name)) {
+          problems.push(`${cssPath}: .${name} is not used by any component`)
+        }
+      }
+    }
+  }
+}
+
+if (problems.length === 0) {
+  console.log("css: every class is used and every component rule is scoped.")
   process.exit(0)
 }
 
-console.log("shared.css classes not found in any Svelte component:")
-
-for (const className of [...unusedClasses].sort()) {
-  console.log(`  - .${className}`)
+for (const problem of [...new Set(problems)].sort()) {
+  console.log(`  - ${problem}`)
 }
 
 process.exit(1)
