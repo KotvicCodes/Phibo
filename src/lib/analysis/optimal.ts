@@ -231,15 +231,27 @@ export function calculateOptimalDay(
         // signs, and its own confidence cannot detect that. Both sides
         // must be meaningful before a conflict is declared; a coefficient
         // partialled to near zero is the desired outcome, not a flip.
-        // The tested contrast is tagged vs untagged; this delta, tagged vs
-        // all days, always has the same sign.
+        // The direction is taken from the contrast the observed badge
+        // tests (each side winsorized, tagged vs untagged), not from the
+        // delta above: a winsorized tagged mean against the plain overall
+        // mean can point the other way when clamping moves the untagged
+        // side, and the badge would then vouch for a direction it never
+        // tested.
         const observedLevel = options.observedConfidence?.[key]?.results.get(
           `${tag}-${key}`
         )?.level
         const observedSignificant =
           observedLevel === "medium" || observedLevel === "high"
+        const taggedTested = winsorizedMean(daysWithTag.map((day) => day[key]))
+        const untaggedTested = winsorizedMean(
+          daysWithoutTag.map((day) => day[key])
+        )
+        const testedContrast =
+          taggedTested === null || untaggedTested === null
+            ? null
+            : taggedTested - untaggedTested
         const opposes = (value: number) =>
-          opposesObserved(value, observed, observedSignificant)
+          opposesObserved(value, testedContrast, observedSignificant)
         if (guarded && model != null && effect != null) {
           if (opposes(effect.steadyStateEffect ?? 0)) {
             usedObservedFallback[key] = true
