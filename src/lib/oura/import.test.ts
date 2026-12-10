@@ -459,3 +459,50 @@ describe("tag record shapes", () => {
     )
   })
 })
+
+describe("tags.csv in an export ZIP", () => {
+  async function importZip(entries: Record<string, string>) {
+    const bytes = createZip(
+      Object.entries(entries).map(([name, data]) => ({ name, data }))
+    )
+
+    return importOuraFiles([new File([bytes], "export.zip")])
+  }
+
+  const legacyHeader = "id;day;text;timestamp;tags"
+
+  it.each([
+    ["Python list literal", "['tag_generic_alcohol', 'tag_generic_late_meal']"],
+    ["JSON array", '["tag_generic_alcohol","tag_generic_late_meal"]']
+  ])("expands a legacy tags column serialized as a %s", async (_label, tags) => {
+    const result = await importZip({
+      "export/tags.csv": [
+        legacyHeader,
+        `t1;2026-01-01;two glasses;2026-01-01T21:00:00+01:00;"${tags.replace(/"/g, '""')}"`,
+        `t2;2026-01-02;;2026-01-02T21:00:00+01:00;"${tags.replace(/"/g, '""')}"`
+      ].join("\n")
+    })
+
+    expect(
+      result.tagEntries.map(({ id, date, tag, comment }) => ({ id, date, tag, comment }))
+    ).toEqual([
+      { id: "t1:tag_generic_alcohol", date: "2026-01-01", tag: "alcohol", comment: "two glasses" },
+      { id: "t1:tag_generic_late_meal", date: "2026-01-01", tag: "late meal", comment: "two glasses" },
+      { id: "t2:tag_generic_alcohol", date: "2026-01-02", tag: "alcohol", comment: null },
+      { id: "t2:tag_generic_late_meal", date: "2026-01-02", tag: "late meal", comment: null }
+    ])
+    expect(await db.tagEntries.count()).toBe(4)
+  })
+
+  it.each(["tags.csv", "tag.csv", "oura_tags.csv", "enhancedtags.csv"])(
+    "recognizes %s as a tag file",
+    async (fileName) => {
+      const result = await importZip({
+        [fileName]: `${legacyHeader}\nt1;2026-01-01;;2026-01-01T21:00:00+01:00;['tag_generic_alcohol']\n`
+      })
+
+      expect(result.filesImported).toBe(1)
+      expect(result.tagEntries.map((entry) => entry.tag)).toEqual(["alcohol"])
+    }
+  )
+})

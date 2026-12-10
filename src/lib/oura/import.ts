@@ -58,7 +58,7 @@ export type OuraImportErrorCode =
 const importErrorMessages: Record<OuraImportErrorCode, string> = {
   no_files: "Choose an Oura export ZIP, JSON, or CSV file.",
   no_supported_files:
-    "No supported Oura personal export files found. Import the export ZIP or files named dailyactivity.csv, dailyreadiness.csv, dailysleep.csv, dailyspo2.csv, dailystress.csv, dailyresilience.csv, dailycardiovascularage.csv, sleepmodel.csv, workout.csv, vo2max.csv, enhancedtag.csv, or their Oura-prefixed JSON/CSV equivalents.",
+    "No supported Oura personal export files found. Import the export ZIP or files named dailyactivity.csv, dailyreadiness.csv, dailysleep.csv, dailyspo2.csv, dailystress.csv, dailyresilience.csv, dailycardiovascularage.csv, sleepmodel.csv, workout.csv, vo2max.csv, enhancedtag.csv, tags.csv, or their Oura-prefixed JSON/CSV equivalents.",
   no_usable_rows:
     "The selected Oura files did not include usable daily metric or tag rows.",
   unreadable_archive: "Could not read that Oura export ZIP file."
@@ -479,8 +479,11 @@ function classifyOuraFile(name: string): ImportKind | null {
 
   if (
     compactName === "enhancedtag" ||
+    compactName === "enhancedtags" ||
+    compactName === "tag" ||
     compactName === "tags" ||
-    compactName.startsWith("ouraenhancedtag")
+    compactName.startsWith("ouraenhancedtag") ||
+    compactName.startsWith("ouratag")
   ) {
     return "tags"
   }

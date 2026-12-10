@@ -573,7 +573,7 @@ export function mapTagEntries(tags: OuraTag[]) {
 // position, so reordering or removing labels in an updated record cannot
 // hand one label's id (and any deletion tombstone) to another.
 function expandLegacyTagRecord(tag: OuraTag): OuraTag[] {
-  const legacyLabels = parseRecordValue(tag.tags ?? tag.Tags)
+  const legacyLabels = parseLegacyTagLabels(tag.tags ?? tag.Tags)
 
   if (
     !Array.isArray(legacyLabels) ||
@@ -601,6 +601,27 @@ function expandLegacyTagRecord(tag: OuraTag): OuraTag[] {
     comment,
     tag_type_code: label
   }))
+}
+
+// JSON imports carry the legacy `tags` field as a real array, but CSV exports
+// serialize it as a list literal: JSON (`["a"]`) or Python repr (`['a']`).
+// Decode it only here so other fields keep their raw string values.
+function parseLegacyTagLabels(value: unknown) {
+  if (typeof value !== "string") {
+    return value
+  }
+
+  const trimmedValue = value.trim()
+
+  if (!trimmedValue.startsWith("[") || !trimmedValue.endsWith("]")) {
+    return value
+  }
+
+  try {
+    return JSON.parse(trimmedValue)
+  } catch {
+    return parseOuraObjectLiteral(trimmedValue) ?? value
+  }
 }
 
 function getDailyRow(
