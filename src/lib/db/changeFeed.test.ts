@@ -22,8 +22,8 @@ it("tells other tabs after a write transaction commits", async () => {
   const received = vi.fn()
   otherTab(received)
 
-  await db.transaction("rw", db.tagEntries, async () => {
-    await db.tagEntries.put({
+  await db.transaction("rw", ["tagEntries"], async (tx) => {
+    await tx.tagEntries.put({
       id: "a",
       date: "2026-01-01",
       tag: "tea",
@@ -31,7 +31,7 @@ it("tells other tabs after a write transaction commits", async () => {
       sourceUpdatedAt: null,
       syncedAt: "2026-01-01T00:00:00Z"
     })
-    await db.tagEntries.delete("a")
+    await tx.tagEntries.delete("a")
   })
 
   await vi.waitFor(() => expect(received).toHaveBeenCalledTimes(1))
