@@ -47,9 +47,7 @@ function stubFetch(handler: (path: string) => Response) {
 
 it("syncs tags from the enhanced tag collection the mapper reads", async () => {
   const fetchMock = stubFetch((path) =>
-    path in responses
-      ? Response.json({ data: responses[path], next_token: null })
-      : new Response("{}", { status: 404 })
+    Response.json({ data: responses[path] ?? [], next_token: null })
   )
 
   await syncOuraRange("token", "2026-01-01", "2026-01-01")
@@ -82,5 +80,121 @@ it("persists only the status of a failed sync, not Oura's error text", async () 
 
   expect((await db.importRuns.toArray()).map((run) => run.errorMessage)).toEqual([
     "Oura sync failed (HTTP 400)."
+  ])
+})
+
+it("fills every daily metric group the API offers", async () => {
+  const fetchMock = stubFetch((path) =>
+    Response.json({
+      data:
+        {
+          daily_sleep: [{ day: "2026-01-02", score: 70 }],
+          daily_spo2: [
+            {
+              id: "s",
+              day: "2026-01-02",
+              spo2_percentage: { average: 96.5 },
+              breathing_disturbance_index: 3
+            }
+          ],
+          daily_stress: [
+            { id: "t", day: "2026-01-02", stress_high: 1800, recovery_high: 3600 }
+          ],
+          daily_resilience: [
+            {
+              id: "r",
+              day: "2026-01-02",
+              level: "solid",
+              contributors: { sleep_recovery: 60, daytime_recovery: 40, stress: 50 }
+            }
+          ],
+          daily_cardiovascular_age: [
+            { id: "c", day: "2026-01-02", vascular_age: 31, pulse_wave_velocity: 6.4 }
+          ],
+          vO2_max: [
+            { id: "v", day: "2026-01-02", timestamp: "2026-01-02T08:00:00+00:00", vo2_max: 44 }
+          ],
+          workout: [
+            {
+              id: "w",
+              day: "2026-01-02",
+              activity: "running",
+              calories: 300,
+              start_datetime: "2026-01-02T07:00:00+00:00",
+              end_datetime: "2026-01-02T07:45:00+00:00"
+            }
+          ]
+        }[path] ?? [],
+      next_token: null
+    })
+  )
+
+  const result = await syncOuraRange("token", "2026-01-02", "2026-01-02")
+
+  expect(
+    fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname).sort()
+  ).toEqual(
+    [
+      "daily_activity",
+      "daily_cardiovascular_age",
+      "daily_readiness",
+      "daily_resilience",
+      "daily_sleep",
+      "daily_spo2",
+      "daily_stress",
+      "enhanced_tag",
+      "sleep",
+      "vO2_max",
+      "workout"
+    ].map((path) => `/v2/usercollection/${path}`)
+  )
+  expect(result.skippedCollections).toEqual([])
+  expect(await db.dailyMetrics.get("2026-01-02")).toMatchObject({
+    sleepScore: 70,
+    spo2AveragePercentage: 96.5,
+    breathingDisturbanceIndex: 3,
+    stressHighMinutes: 30,
+    recoveryHighMinutes: 60,
+    resilienceLevelScore: 3,
+    cardiovascularAge: 31,
+    pulseWaveVelocity: 6.4,
+    vo2Max: 44,
+    workoutCount: 1,
+    workoutCalories: 300,
+    workoutMinutes: 45
+  })
+})
+
+it("skips collections whose scope was not granted but keeps the rest", async () => {
+  stubFetch((path) =>
+    path === "daily_spo2" || path === "workout"
+      ? Response.json({ detail: "scope" }, { status: 403 })
+      : Response.json({
+          data: path === "daily_sleep" ? [{ day: "2026-01-03", score: 75 }] : [],
+          next_token: null
+        })
+  )
+
+  const result = await syncOuraRange("token", "2026-01-03", "2026-01-03")
+
+  expect([...result.skippedCollections].sort()).toEqual(["daily_spo2", "workout"])
+  expect((await db.dailyMetrics.get("2026-01-03"))?.sleepScore).toBe(75)
+  expect((await db.importRuns.toArray()).map((run) => run.status)).toEqual([
+    "success"
+  ])
+})
+
+it("fails the sync when a required collection is forbidden", async () => {
+  stubFetch((path) =>
+    path === "enhanced_tag"
+      ? Response.json({}, { status: 403 })
+      : Response.json({ data: [], next_token: null })
+  )
+
+  await expect(
+    syncOuraRange("token", "2026-01-03", "2026-01-03")
+  ).rejects.toMatchObject({ status: 403 })
+  expect((await db.importRuns.toArray()).map((run) => run.status)).toEqual([
+    "error"
   ])
 })
