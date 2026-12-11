@@ -1,12 +1,12 @@
 import type { DailyMetricRow, TagEntryRow } from "../db/types"
 
 import type { PrimaryInsightMetric } from "./correlations"
+import { fixedBPValue } from "./fixedB"
 import { fitRidge, selectRidgeLambda } from "./regression"
 import { groupTagsByName } from "./shared"
 import {
   benjaminiHochberg,
   confidenceFromPValue,
-  normalPValueFromZ,
   type ConfidenceLevel
 } from "./stats"
 
@@ -62,6 +62,20 @@ export interface TagEffectsModel {
   // Coefficient covariance on the score-point scale, indexed by the column
   // numbers on TagEffect. Null when the fit did not produce one.
   covariance: number[][] | null
+  // The fit's fixed-b share (see RidgeFit.fixedBShare). Every p-value from
+  // this model's coefficients and covariance goes through modelPValue.
+  // Omitted (in mocks) means 0, the normal test.
+  fixedBShare?: number
+}
+
+// Two-sided p-value of a ratio of this model's coefficients (or a weighted
+// sum of them) over its standard error, at the fixed-b null its Newey-West
+// errors call for.
+export function modelPValue(
+  model: Pick<TagEffectsModel, "fixedBShare">,
+  z: number
+): number | null {
+  return fixedBPValue(z, model.fixedBShare ?? 0)
 }
 
 const MIN_MODELED_DAYS = 60
@@ -74,6 +88,20 @@ const CONFOUNDER_CORRELATION = 0.9
 // has anything to contrast against.
 const MIN_COMPARISON_DAYS = 8
 const MIN_TAG_DAYS = 5
+// Separate runs a streaky column must have in its rarer state (on or off,
+// in sample order) before its coefficient may earn a badge. A tag that
+// comes in long streaks and switches state only a few times holds very
+// little independent evidence against a persistent score: on AR 0.9
+// scores, a tag switching about ten times in 200 days got a false 5% badge
+// about 14% of the time, and no Newey-West window fixed that, since the
+// window already sits at its cap there. Such columns keep their estimate
+// but stay low. Columns whose rarer state comes in single days (a tag on
+// isolated nights) are independent evidence day by day and keep the usual
+// day-count gates.
+const MIN_TAG_EPISODES = 10
+// Average run length of the rarer state from which a column counts as
+// streaky.
+const STREAKY_RUN_LENGTH = 2
 
 // Local calendar shift; src/dashboard/format.ts has the same helper, but the
 // analysis layer must not import from the dashboard layer.
@@ -163,9 +191,39 @@ export function calculateTagEffects(
   // contrast against. Tags that blanket the sample drop their column while
   // the rest of the model still fits; if that leaves nothing, the emptiness
   // check below ends the fit.
-  const sameDayTags: Array<{ tag: string; dates: Set<string>; count: number }> =
-    []
-  const lagTags: Array<{ tag: string; dates: Set<string>; count: number }> = []
+  type Column = {
+    tag: string
+    dates: Set<string>
+    count: number
+    // False when the column comes in few long streaks (see MIN_TAG_EPISODES).
+    enoughEpisodes: boolean
+  }
+  const sameDayTags: Column[] = []
+  const lagTags: Column[] = []
+  // Whether a column has enough separate runs of its rarer state, or comes
+  // in short enough runs that each day is its own evidence.
+  const hasEnoughEpisodes = (isOn: (date: string) => boolean) => {
+    let onRuns = 0
+    let offRuns = 0
+    let onDays = 0
+    let previous: boolean | null = null
+    for (const day of sampleDays) {
+      const on = isOn(day.date)
+      if (on) onDays += 1
+      if (on !== previous) {
+        if (on) onRuns += 1
+        else offRuns += 1
+      }
+      previous = on
+    }
+    const offDays = sampleDays.length - onDays
+    const [rareDays, rareRuns] =
+      onDays <= offDays ? [onDays, onRuns] : [offDays, offRuns]
+    if (rareRuns === 0) return false
+    return (
+      rareRuns >= MIN_TAG_EPISODES || rareDays / rareRuns < STREAKY_RUN_LENGTH
+    )
+  }
   for (const [tag, dates] of datesByTag) {
     let sameDayCount = 0
     let lagCount = 0
@@ -177,13 +235,23 @@ export function calculateTagEffects(
       sameDayCount >= MIN_TAG_DAYS &&
       modeledDays - sameDayCount >= MIN_COMPARISON_DAYS
     ) {
-      sameDayTags.push({ tag, dates, count: sameDayCount })
+      sameDayTags.push({
+        tag,
+        dates,
+        count: sameDayCount,
+        enoughEpisodes: hasEnoughEpisodes((date) => dates.has(date))
+      })
     }
     if (
       lagCount >= MIN_TAG_DAYS &&
       modeledDays - lagCount >= MIN_COMPARISON_DAYS
     ) {
-      lagTags.push({ tag, dates, count: lagCount })
+      lagTags.push({
+        tag,
+        dates,
+        count: lagCount,
+        enoughEpisodes: hasEnoughEpisodes((date) => dates.has(shiftDate(date, -1)))
+      })
     }
   }
   if (sameDayTags.length === 0 && lagTags.length === 0) return null
@@ -294,12 +362,18 @@ export function calculateTagEffects(
   // two corrections.
   // Unidentifiable columns are left out of the family: their p-values
   // would describe an arbitrary split, not evidence.
+  // Columns with too few on/off episodes are left out the same way (see
+  // MIN_TAG_EPISODES).
+  const columnEpisodes = [...sameDayTags, ...lagTags].map(
+    (column) => column.enoughEpisodes
+  )
+  const enoughEpisodes = (index: number) => columnEpisodes[index]
   const coefficientPValues: Array<number | null> = []
   for (let index = 0; index < tagColumnCount; index += 1) {
     const standardError = fit.standardErrors[index]
     coefficientPValues.push(
-      standardError > 0 && identifiable(index)
-        ? normalPValueFromZ(fit.coefficients[index] / standardError)
+      standardError > 0 && identifiable(index) && enoughEpisodes(index)
+        ? fixedBPValue(fit.coefficients[index] / standardError, fit.fixedBShare)
         : null
     )
   }
@@ -369,8 +443,10 @@ export function calculateTagEffects(
     const sum = indices.reduce((total, index) => total + fit.coefficients[index], 0)
     const standardError = usable ? sumStandardError(fit.covariance, indices) : null
     const pValue =
-      standardError !== null && standardError > 0
-        ? normalPValueFromZ(sum / standardError)
+      standardError !== null &&
+      standardError > 0 &&
+      indices.every((index) => enoughEpisodes(index))
+        ? fixedBPValue(sum / standardError, fit.fixedBShare)
         : null
     return { effect, usable, sum, standardError, pValue }
   })
@@ -406,7 +482,8 @@ export function calculateTagEffects(
     modeledDays,
     untaggedDays,
     lambda,
-    covariance: fit.covariance
+    covariance: fit.covariance,
+    fixedBShare: fit.fixedBShare
   }
 }
 

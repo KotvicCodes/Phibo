@@ -627,7 +627,10 @@ export function confidenceFromEffectSe(
   effect: number,
   standardError: number,
   taggedCount: number,
-  untaggedCount: number
+  untaggedCount: number,
+  // The two-sided p-value of effect / standardError. Model errors pass
+  // their fixed-b mapping (tagEffects' modelPValue).
+  pValueFromZ: (z: number) => number | null = normalPValueFromZ
 ): ConfidenceLevel {
   if (!Number.isFinite(effect) || !Number.isFinite(standardError)) return "low"
   if (standardError < 0) return "low"
@@ -646,7 +649,7 @@ export function confidenceFromEffectSe(
   // z-score earns the same level here as anywhere else: z = 1.96 and 1.44,
   // not the looser 2 and 1.3 this used to apply.
   return confidenceFromPValue(
-    normalPValueFromZ(effect / standardError),
+    pValueFromZ(effect / standardError),
     taggedCount,
     untaggedCount
   )

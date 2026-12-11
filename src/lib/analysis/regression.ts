@@ -5,6 +5,14 @@
 // "no signal", not that the grid cut the search short.
 const LAMBDA_CANDIDATES = [0.25, 1, 4, 16, 64, 256, 1024]
 const FALLBACK_LAMBDA = 16
+// The automatic Newey-West window: this multiple of Andrews' AR(1) plug-in,
+// capped at this share of the sample. Wider settings (6x, a third of the
+// sample) were tried against persistent null histories and did not lower
+// the false-positive rate where it is still high (AR 0.9 scores against a
+// tag that switches about ten times in 200 days, where the window already
+// sits at the cap), so they would only cost power.
+const NEWEY_WEST_WINDOW_FACTOR = 3
+const NEWEY_WEST_MAX_SHARE = 0.25
 const MIN_CV_ROWS = 60
 const DEFAULT_FOLDS = 5
 
@@ -91,6 +99,10 @@ export interface RidgeFit {
   // serial-correlation-robust covariance ran with no lags (a residual-
   // weighted, heteroskedasticity-robust estimate).
   neweyWestLags: number
+  // Share b = (lags + 1) / n of the sample the Newey-West window covers, 0
+  // without lags. Test a coefficient (or a sum) over its standard error
+  // with fixedBPValue(z, fixedBShare), not the normal distribution.
+  fixedBShare: number
   // Full coefficient covariance on the raw feature scale, so callers can
   // put a standard error on a SUM of coefficients. Null when standard
   // errors were not requested. Rows and columns of constant (dropped)
@@ -304,6 +316,7 @@ export function fitRidge(
   let covariance: number[][] | null = null
   let varianceInflation: number[] | null = null
   let neweyWestLags = 0
+  let fixedBShare = 0
   if (computeStandardErrors) {
     // Residuals of the standardized fit.
     let rss = 0
@@ -369,23 +382,18 @@ export function fitRidge(
       middle = gram.map((row) => row.map((value) => sigmaSquared * value))
     } else {
       neweyWestLags = lagWindow
-      // Kiefer and Vogelsang's fixed-b correction: with a lag window that is
-      // a sizable share b of the sample, the Bartlett estimate is biased
-      // down and its t-ratios have fatter tails than the normal. Scaling the
-      // variance by (cv(b) / 1.96)^2, with cv(b) their fitted 5% two-sided
-      // critical value, lets the usual normal thresholds keep their level.
-      const share = Math.min(1, (lagWindow + 1) / n)
-      const criticalValue =
-        1.96 + 2.9694 * share + 0.416 * share ** 2 - 0.5324 * share ** 3
-      const fixedBScale = (criticalValue / 1.96) ** 2
+      // With a lag window that is a sizable share b of the sample, the
+      // Bartlett estimate is biased down and its t-ratios have fatter tails
+      // than the normal. That is corrected where the p-value is taken
+      // (fixedBPValue with fixedBShare), at every level, rather than by one
+      // variance rescale that is only right at one level.
+      fixedBShare = lagWindow > 0 ? Math.min(1, (lagWindow + 1) / n) : 0
       middle = neweyWestMiddle(
         columns,
         residuals,
         options.rowDays,
         lagWindow
-      ).map((row) =>
-        row.map((value) => (value * n * fixedBScale) / residualDof)
-      )
+      ).map((row) => row.map((value) => (value * n) / residualDof))
     }
     // M P^-1 for the middle matrix, reused for every row of the product.
     const middleTimesInverse: number[][] = Array.from(
@@ -438,6 +446,7 @@ export function fitRidge(
     covariance,
     varianceInflation,
     neweyWestLags,
+    fixedBShare,
     lambda,
     usedDays: n
   }
@@ -535,8 +544,8 @@ function autoNeweyWestLags(residuals: number[], rowDays: number[] | undefined) {
   if (rho === 0) return 0
   const alpha = (4 * rho * rho) / (1 - rho * rho) ** 2
   return Math.min(
-    Math.floor(n / 4),
-    Math.floor(3 * 1.1447 * Math.cbrt(alpha * n))
+    Math.floor(n * NEWEY_WEST_MAX_SHARE),
+    Math.floor(NEWEY_WEST_WINDOW_FACTOR * 1.1447 * Math.cbrt(alpha * n))
   )
 }
 
