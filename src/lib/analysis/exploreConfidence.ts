@@ -83,11 +83,15 @@ export function calculateExploreConfidence(
       if (day.matches) tagged.push(value)
       else other.push(value)
     }
-    // The impact rows display plain averages, so the test runs on the plain
-    // contrast (fraction 0 turns winsorizing off). A winsorized test could
-    // back a gap of the opposite sign to the number beside the badge. The
-    // calendar blocks still keep streaks from passing as effects (see
-    // blockPermutationTestDelta).
+    // Each badge tests the statistic shown beside it, since a different
+    // estimator could back a gap of the opposite sign to the number next
+    // to the badge. The impact rows display plain averages, so their test
+    // runs on the plain contrast (fraction 0 turns winsorizing off). The
+    // three primary scores are shown in the score panel instead, whose
+    // buildMetricComparison winsorizes each side, so they keep the default
+    // winsorized contrast. The calendar blocks still keep streaks from
+    // passing as effects (see blockPermutationTestDelta).
+    const primary = primaryScoreKeys.has(definition.key)
     const series = buildCalendarSeries(
       days.map((day) => ({
         date: day.date,
@@ -100,14 +104,14 @@ export function calculateExploreConfidence(
     const test =
       tagged.length > 0 && other.length > 0
         ? blockPermutationTestDelta(series.values, series.tagged, {
-            fraction: 0,
+            fraction: primary ? undefined : 0,
             resamples,
             seed: hashSeed(...sortedTags, definition.key, days.length)
           })
         : null
     entries.push({
       key: definition.key,
-      primary: primaryScoreKeys.has(definition.key),
+      primary,
       pValue: test?.pValue ?? null,
       taggedCount: tagged.length,
       otherCount: other.length
