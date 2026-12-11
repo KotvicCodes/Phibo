@@ -23,16 +23,21 @@ export interface ScoreWeekSummary {
 
 // Summarizes a score over calendar windows, not row counts: the current
 // window is the 7 calendar days ending on the latest day with data, and the
-// trend compares it with the 7 calendar days before. Missing days (or days
-// left out of the analysis) shrink a window's sample instead of stretching
-// it across older weeks.
+// trend compares it with the 7 calendar days before. Missing days shrink a
+// window's sample instead of stretching it across older weeks. Callers pass
+// every imported day, not the analysis sample, so "scored" means scored.
 export function summarizeScoreWeek(
   metrics: DailyMetricRow[],
   key: SummaryScoreKey,
   today = formatInputDate(new Date())
 ): ScoreWeekSummary {
+  // Rows with a date but no values at all (an export line with only a day)
+  // carry no data, so they must not move the window past the last real day.
   const anchor = metrics.reduce<string | null>(
-    (latest, day) => (latest === null || day.date > latest ? day.date : latest),
+    (latest, day) =>
+      hasAnyMetricValue(day) && (latest === null || day.date > latest)
+        ? day.date
+        : latest,
     null
   )
 
@@ -78,4 +83,14 @@ export function formatScoreWeekDetail(summary: ScoreWeekSummary) {
   return summary.daysWithValue < windowDays
     ? `${window} · ${summary.daysWithValue} of 7 scored`
     : window
+}
+
+// Whether a stored day holds any measured value. Text fields such as
+// bedtimes and sync timestamps do not count: only numbers come from a
+// metric.
+function hasAnyMetricValue(day: DailyMetricRow) {
+  return Object.entries(day).some(
+    ([key, value]) =>
+      key !== "date" && typeof value === "number" && Number.isFinite(value)
+  )
 }

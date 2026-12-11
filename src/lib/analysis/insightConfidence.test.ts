@@ -4,7 +4,7 @@ import type { DailyMetricRow, TagEntryRow } from "../db/types"
 
 import {
   calculateInsightConfidence,
-  calculateInsightConfidenceMemoized,
+  createInsightConfidenceJob,
   peekInsightConfidence
 } from "./insightConfidence"
 import { createSeededRng } from "./stats"
@@ -111,6 +111,25 @@ describe("calculateInsightConfidence", () => {
     )
   })
 
+  it("tests a separate activity family without touching the Insights one", () => {
+    const { metrics: base, tags } = build({ nullTags: 3 })
+    const rng = createSeededRng(8)
+    const metrics = base.map((day) => ({
+      ...day,
+      activityScore: 70 + (rng() - 0.5) * 16
+    }))
+    const night = calculateInsightConfidence(metrics, tags)
+    const activity = calculateInsightConfidence(metrics, tags, {
+      family: ["activityScore"]
+    })
+    expect([...activity.results.keys()].every((key) => key.endsWith("-activityScore"))).toBe(
+      true
+    )
+    expect(activity.familySize).toBe(3)
+    // Adding activity scores leaves the sleep and readiness family alone.
+    expect(night.results).toEqual(calculateInsightConfidence(base, tags).results)
+  })
+
   it("skips pairs with an empty side", () => {
     const { metrics } = build({})
     // A tag on every single day has no untagged side.
@@ -120,11 +139,48 @@ describe("calculateInsightConfidence", () => {
     expect(model.results.size).toBe(0)
   })
 
-  it("memoizes on input identities", () => {
+  it("memoizes a finished job on input identities", () => {
     const { metrics, tags } = build({ nullTags: 3 })
-    const first = calculateInsightConfidenceMemoized(metrics, tags)
-    expect(calculateInsightConfidenceMemoized(metrics, tags)).toBe(first)
+    const job = createInsightConfidenceJob(metrics, tags)
+    let first = job.run(0)
+    expect(peekInsightConfidence(metrics, tags)).toBeUndefined()
+    while (first === null) first = job.run(0)
     expect(peekInsightConfidence(metrics, tags)).toBe(first)
     expect(peekInsightConfidence([...metrics], tags)).toBeUndefined()
+  })
+
+  it("pauses inside long permutation tests and still matches the one-shot result", () => {
+    // A real effect never stops early, so each of its tests runs the full
+    // budget and must pause at the 200-resample boundaries; a regression
+    // that drained each test synchronously would only pause once per pair.
+    const { metrics, tags } = build({
+      nullTags: 2,
+      boostTag: { name: "real", effect: 12, cadence: 4 }
+    })
+    const job = createInsightConfidenceJob(metrics, tags)
+    let slices = 1
+    let sliced = job.run(0)
+    while (sliced === null) {
+      slices += 1
+      sliced = job.run(0)
+    }
+    const whole = calculateInsightConfidence(metrics, tags)
+    expect(slices).toBeGreaterThan(whole.familySize + 1)
+    expect(sliced).toEqual(whole)
+  })
+
+  it("runs one test per zero-budget slice and matches the one-shot result", () => {
+    const { metrics, tags } = build({ nullTags: 3 })
+    const job = createInsightConfidenceJob(metrics, tags)
+    let slices = 1
+    let sliced = job.run(0)
+    while (sliced === null) {
+      slices += 1
+      sliced = job.run(0)
+    }
+    const whole = calculateInsightConfidence(metrics, tags)
+    // One slice per tested pair, plus the first, which only lists the pairs.
+    expect(slices).toBe(whole.familySize + 1)
+    expect(sliced).toEqual(whole)
   })
 })

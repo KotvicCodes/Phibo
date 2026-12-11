@@ -6,6 +6,12 @@ import {
   type OptimalTarget,
   type ScoreCategory
 } from "../lib/analysis/optimal"
+import {
+  calculateInsightConfidenceMemoized,
+  peekInsightConfidence,
+  type InsightConfidenceModel,
+  type ObservedScoreMetric
+} from "../lib/analysis/insightConfidence"
 import type { ConfidenceLevel } from "../lib/analysis/stats"
 import {
   calculateTagEffectsMemoized,
@@ -51,6 +57,18 @@ const confidenceRank: Record<ConfidenceLevel, number> = {
 type AdjustedModels = Partial<Record<ScoreCategory, TagEffectsModel | null>>
 
 type OptimalDay = ReturnType<typeof calculateOptimalDay>
+type ObservedConfidence = Partial<
+  Record<ScoreCategory, InsightConfidenceModel | null>
+>
+
+const activityObservedFamily: ObservedScoreMetric[] = ["activityScore"]
+
+function combineObserved(
+  night: InsightConfidenceModel,
+  activity: InsightConfidenceModel
+): ObservedConfidence {
+  return { sleepScore: night, readinessScore: night, activityScore: activity }
+}
 type OptimalRow = OptimalDay["contributions"][number]
 
 export interface OptimalViewProps {
@@ -103,6 +121,13 @@ export function createOptimalView(
   // visits apply cached fits synchronously. Null means still computing.
   let adjustedModels: AdjustedModels | null = null
   let modelsToken = 0
+  // Observed permutation tests that let a solid observed gap overrule a
+  // model value pointing the other way, the rule Insights and Explore use.
+  // Sleep and readiness share the Insights family (and its memo); activity
+  // is tested as its own family. Null until the deferred pass lands, which
+  // keeps the guard off meanwhile, as in Insights.
+  let observedConfidence: ObservedConfidence | null = null
+  let observedToken = 0
   let optimalTargetCategories: ScoreCategory[] = []
 
   const getCanonicalTagLabels = memo(buildCanonicalTagLabels)
@@ -114,14 +139,16 @@ export function createOptimalView(
       excludedTags: string[],
       includedTags: string[],
       boundsMetrics: DailyMetricRow[],
-      models: AdjustedModels | null
+      models: AdjustedModels | null,
+      observed: ObservedConfidence | null
     ) =>
       calculateOptimalDay(metrics, entries, {
         target,
         excludedTags,
         includedTags,
         boundsMetrics,
-        adjustedModels: models ?? {}
+        adjustedModels: models ?? {},
+        observedConfidence: observed ?? {}
       })
   )
   // The no-overrides reference only exists for the "vs optimal" diffs, so
@@ -136,13 +163,15 @@ export function createOptimalView(
       entries: TagEntryRow[],
       target: OptimalTarget,
       boundsMetrics: DailyMetricRow[],
-      models: AdjustedModels | null
+      models: AdjustedModels | null,
+      observed: ObservedConfidence | null
     ) =>
       hasOverrides
         ? calculateOptimalDay(metrics, entries, {
             target,
             boundsMetrics,
-            adjustedModels: models ?? {}
+            adjustedModels: models ?? {},
+            observedConfidence: observed ?? {}
           })
         : optimalDay
   )
@@ -184,6 +213,44 @@ export function createOptimalView(
         deferToIdle(() => fitNext(index + 1))
       }
       deferToIdle(() => fitNext(0))
+    }
+  )
+
+  // Cached passes apply synchronously; otherwise each family runs in its
+  // own idle callback and both land together.
+  const scheduleObservedConfidence = memo(
+    // compactCalendar as in the Insights view, which also lets the sleep
+    // and readiness pass come from its memo.
+    (metrics: DailyMetricRow[], entries: TagEntryRow[], compactCalendar: boolean) => {
+      observedToken += 1
+      const token = observedToken
+      const night = peekInsightConfidence(metrics, entries, { compactCalendar })
+      const activity = peekInsightConfidence(metrics, entries, {
+        family: activityObservedFamily,
+        compactCalendar
+      })
+      if (night !== undefined && activity !== undefined) {
+        observedConfidence = combineObserved(night, activity)
+        return
+      }
+      observedConfidence = null
+      deferToIdle(() => {
+        if (token !== observedToken) return
+        const nightModel = calculateInsightConfidenceMemoized(metrics, entries, {
+          compactCalendar
+        })
+        deferToIdle(() => {
+          if (token !== observedToken) return
+          observedConfidence = combineObserved(
+            nightModel,
+            calculateInsightConfidenceMemoized(metrics, entries, {
+              family: activityObservedFamily,
+              compactCalendar
+            })
+          )
+          invalidate()
+        })
+      })
     }
   )
 
@@ -347,6 +414,11 @@ export function createOptimalView(
     }
 
     scheduleOptimalModels(dailyMetrics, analysisEntries)
+    scheduleObservedConfidence(
+      analysisMetrics,
+      analysisEntries,
+      analysisMetrics.length < dailyMetrics.length
+    )
 
     const modelsReady = adjustedModels !== null
     const optimalHasOverrides =
@@ -358,7 +430,8 @@ export function createOptimalView(
       optimalExcludedTags,
       optimalIncludedTags,
       dailyMetrics,
-      adjustedModels
+      adjustedModels,
+      observedConfidence
     )
     const optimalDayFull = getOptimalDayFull(
       optimalHasOverrides,
@@ -367,7 +440,8 @@ export function createOptimalView(
       analysisEntries,
       optimalTarget,
       dailyMetrics,
-      adjustedModels
+      adjustedModels,
+      observedConfidence
     )
     const optimalEstimateDiffs = scoreCategories.reduce(
       (diffs, category) => {
@@ -581,6 +655,7 @@ export function createOptimalView(
     render,
     destroy() {
       modelsToken += 1
+      observedToken += 1
     }
   }
 }
@@ -633,7 +708,7 @@ function methodDetails() {
       h(
         "li",
         null,
-        "The model may refine a tag's effect but never reverse it: when its estimate points against a solid observed difference, the row falls back to the observed averages and dims, so a tag that clearly hurts you can never be recommended for your optimal day."
+        "The model may refine a tag's effect but never reverse it: when its estimate points against an observed difference with a medium or high confidence badge (the same test Insights shows), the row falls back to the observed averages and dims, so a tag that clearly hurts you can never be recommended for your optimal day."
       ),
       " ",
       h(
