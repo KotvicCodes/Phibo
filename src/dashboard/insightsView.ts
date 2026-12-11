@@ -822,7 +822,11 @@ export function createInsightsView(
           pooledSteadyStateConfidence([sleepEffects, readinessEffects])
         )
       : []
-    const summaries = getSummaries(analysisMetrics)
+    // The weekly cards summarize the scores themselves, not a tag contrast,
+    // so they read every imported day: the exclude-untagged setting would
+    // otherwise count excluded days as unscored and anchor the window on
+    // the latest tagged day instead of the latest day with data.
+    const summaries = getSummaries(dailyMetrics)
 
     return [
       h(
