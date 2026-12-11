@@ -1,5 +1,7 @@
 import type { DailyMetricRow, TagEntryRow } from "../db/types"
+import { opposesObserved } from "./conflict"
 import { calculateSupportScore } from "./correlations"
+import type { InsightConfidenceModel } from "./insightConfidence"
 import { average, groupTagsByName, roundToOne, winsorizedMean } from "./shared"
 import {
   confidenceFromPValue,
@@ -14,12 +16,7 @@ import {
 } from "./tagEffects"
 
 export const OPTIMAL_MIN_TAGGED_DAYS = 10
-const OPTIMAL_MIN_UNTAGGED_DAYS = 8
-// Sign-guard thresholds: the observed delta must be this large (points)
-// before it can overrule the model, and a model value must be this large
-// before its direction counts as a claim at all.
-const OBSERVED_CONFLICT_MIN_DELTA = 2
-const ADJUSTED_CONFLICT_MIN_EFFECT = 1.5
+export const OPTIMAL_MIN_UNTAGGED_DAYS = 8
 
 export type ScoreCategory = "activityScore" | "readinessScore" | "sleepScore"
 export type OptimalTarget =
@@ -56,6 +53,9 @@ interface OptimalTagContribution {
 // this module: everything the UI reads is rounded on the way out.
 interface RawWeightedContribution {
   rawWeightedDeltas: Record<ScoreCategory, number>
+  // The tag's offset when it is left out of the optimal day (absent), as
+  // opposed to rawWeightedDeltas when it is in it (present every day).
+  rawAbsentDeltas: Record<ScoreCategory, number>
 }
 
 interface OptimalDayResult {
@@ -144,6 +144,12 @@ export function calculateOptimalDay(
     // shrinks thin coefficients and holds co-occurring tags constant.
     // Categories without a model keep the naive path unchanged.
     adjustedModels?: Partial<Record<ScoreCategory, TagEffectsModel | null>>
+    // Observed permutation tests per category (keyed "tag-metric"), which
+    // decide whether an observed delta is solid enough to overrule a model
+    // value that points the other way: the same rule Insights and Explore
+    // use. A category without one (its deferred pass has not landed) never
+    // declares a conflict, as in Insights.
+    observedConfidence?: Partial<Record<ScoreCategory, InsightConfidenceModel | null>>
   } = {}
 ): OptimalDayResult {
   const target = options.target ?? "total"
@@ -211,6 +217,11 @@ export function calculateOptimalDay(
       const contributionConfidence = mapCategories(
         (): ConfidenceLevel | null => null
       )
+      // What leaving the tag out of the optimal day does to each category:
+      // the baseline already holds the tag at its usual frequency, so
+      // making it absent removes its effect on the days it is logged. Set
+      // by the model path below; other paths derive it from their delta.
+      const modelAbsentDeltas = mapCategories((): number | null => null)
       const deltas = mapCategories((key) => {
         if (!adjustedCategories.has(key)) return observedDeltas[key]
         const model = adjustedModels[key]
@@ -229,12 +240,27 @@ export function calculateOptimalDay(
         // signs, and its own confidence cannot detect that. Both sides
         // must be meaningful before a conflict is declared; a coefficient
         // partialled to near zero is the desired outcome, not a flip.
+        // The direction is taken from the contrast the observed badge
+        // tests (each side winsorized, tagged vs untagged), not from the
+        // delta above: a winsorized tagged mean against the plain overall
+        // mean can point the other way when clamping moves the untagged
+        // side, and the badge would then vouch for a direction it never
+        // tested.
+        const observedLevel = options.observedConfidence?.[key]?.results.get(
+          `${tag}-${key}`
+        )?.level
+        const observedSignificant =
+          observedLevel === "medium" || observedLevel === "high"
+        const taggedTested = winsorizedMean(daysWithTag.map((day) => day[key]))
+        const untaggedTested = winsorizedMean(
+          daysWithoutTag.map((day) => day[key])
+        )
+        const testedContrast =
+          taggedTested === null || untaggedTested === null
+            ? null
+            : taggedTested - untaggedTested
         const opposes = (value: number) =>
-          observed !== null &&
-          Math.abs(observed) >= OBSERVED_CONFLICT_MIN_DELTA &&
-          Math.abs(value) >= ADJUSTED_CONFLICT_MIN_EFFECT &&
-          Math.sign(observed) !== 0 &&
-          Math.sign(value) !== Math.sign(observed)
+          opposesObserved(value, testedContrast, observedSignificant)
         if (guarded && model != null && effect != null) {
           if (opposes(effect.steadyStateEffect ?? 0)) {
             usedObservedFallback[key] = true
@@ -269,6 +295,27 @@ export function calculateOptimalDay(
             weighted === null
               ? null
               : contributionLevel(weighted, assessment as SteadyStateAssessment)
+          // Leaving the tag out removes the same components weighted by how
+          // often they apply now. That offset is assessed on its own: a tag
+          // on every scored day has nothing to add (absence share 0, so its
+          // added contribution cannot be rated), yet its absence still
+          // costs its full effect.
+          const present = weightedSteadyStateEffect(model, tag, {
+            sameDay: 1 - sameDayShare,
+            nextDay: 1 - nextDayShare
+          })
+          const presentLevel =
+            present === null
+              ? null
+              : contributionLevel(present, assessment as SteadyStateAssessment)
+          if (
+            present !== null &&
+            presentLevel !== null &&
+            meetsMediumConfidence(presentLevel) &&
+            !opposes(present.effect)
+          ) {
+            modelAbsentDeltas[key] = -present.effect
+          }
           if (weighted !== null && level !== null && meetsMediumConfidence(level)) {
             if (opposes(weighted.effect)) {
               usedObservedFallback[key] = true
@@ -338,6 +385,25 @@ export function calculateOptimalDay(
         (key) =>
           (deltas[key] ?? 0) * (adjustedCategories.has(key) ? 1 : supportScore)
       )
+      // Observed and naive offsets for leaving the tag out: the untagged
+      // days' average against the same baseline the present offset uses.
+      // Deriving it from the present delta instead (scaled by -p / (1 - p))
+      // only holds when that delta is a plain-mean contrast, and a trimmed
+      // tagged mean against the plain baseline could then make excluding a
+      // tag raise the estimate past every untagged score. A category whose
+      // delta was rejected (null) contributes nothing either way.
+      const rawAbsentDeltas = mapCategories((key) => {
+        const modelAbsent = modelAbsentDeltas[key]
+        if (modelAbsent !== null && !usedObservedFallback[key]) return modelAbsent
+        if (deltas[key] === null) return 0
+        const untaggedAverage = average(daysWithoutTag.map((day) => day[key]))
+        const overallAverage = baselines[key]
+        if (untaggedAverage === null || overallAverage === null) return 0
+        return (
+          (untaggedAverage - overallAverage) *
+          (adjustedCategories.has(key) ? 1 : supportScore)
+        )
+      })
       const weightedDeltas = mapCategories((key) =>
         roundToOne(rawWeightedDeltas[key])
       )
@@ -354,6 +420,12 @@ export function calculateOptimalDay(
         (total, key) => total + rawWeightedDeltas[key],
         0
       )
+      // Including the tag instead of leaving it out, before damping and
+      // saturation: its full effect on the days it applies.
+      const rawTargetToggle = targetCategories.reduce(
+        (total, key) => total + rawWeightedDeltas[key] - rawAbsentDeltas[key],
+        0
+      )
 
       return {
         tag,
@@ -366,6 +438,8 @@ export function calculateOptimalDay(
           return delta === null ? null : roundToOne(delta)
         }),
         rawWeightedDeltas,
+        rawAbsentDeltas,
+        rawTargetToggle,
         weightedDeltas,
         confidences,
         rawTargetContribution,
@@ -451,7 +525,12 @@ export function calculateOptimalDay(
       worstDayAverages,
       adjustedCategories
     )
-    const { daysWithoutTag, rawTargetContribution, ...contribution } = candidate
+    const {
+      daysWithoutTag,
+      rawTargetContribution,
+      rawTargetToggle,
+      ...contribution
+    } = candidate
 
     return {
       ...contribution,
@@ -484,7 +563,12 @@ export function calculateOptimalDay(
       clampScore(
         saturatedEstimate(
           baseline,
-          contributionSum(contributions, key, adjustedCategories.has(key)),
+          contributionSum(
+            eligibleTags,
+            selectedTags,
+            key,
+            adjustedCategories.has(key)
+          ),
           bestDayAverages[key] ?? baseline,
           worstDayAverages[key] ?? baseline
         )
@@ -525,7 +609,7 @@ export function calculateOptimalDay(
 function stripRawWeights<Contribution extends RawWeightedContribution>(
   candidate: Contribution
 ) {
-  const { rawWeightedDeltas, ...contribution } = candidate
+  const { rawWeightedDeltas, rawAbsentDeltas, ...contribution } = candidate
 
   return contribution
 }
@@ -576,6 +660,11 @@ function tailAverage(values: number[], tail: "bottom" | "top") {
   return slice.reduce((total, value) => total + value, 0) / count
 }
 
+// The optimal day has the selected tags on every day and every other
+// eligible tag on none, so selected tags add their present offset and the
+// rest their absent one (excluded tags included: excluding a tag means
+// leaving it out of the day, not keeping it at its usual rate).
+//
 // Naive deltas of selected tags overlap heavily on the same good days, so
 // summing them would double-count. Harmonic rank damping keeps the
 // strongest signal at full weight and gives correlated extras diminishing
@@ -584,12 +673,17 @@ function tailAverage(values: number[], tail: "bottom" | "top") {
 // contribution. Adjusted (ridge) deltas already hold co-occurring tags
 // constant, so they sum plainly; damping them would double-correct.
 function contributionSum(
-  contributions: Array<RawWeightedContribution>,
+  candidates: Array<{ tag: string } & RawWeightedContribution>,
+  selection: Set<string>,
   key: ScoreCategory,
   adjusted: boolean
 ) {
-  const values = contributions
-    .map((contribution) => contribution.rawWeightedDeltas[key])
+  const values = candidates
+    .map((candidate) =>
+      selection.has(candidate.tag)
+        ? candidate.rawWeightedDeltas[key]
+        : candidate.rawAbsentDeltas[key]
+    )
     .filter((value) => value !== 0)
 
   if (adjusted) {
@@ -608,8 +702,8 @@ function dampedSum(values: number[]) {
     .reduce((total, value, index) => total + value / (index + 1), 0)
 }
 
-// Greedy local search over the eligible tags: starting from every tag with
-// a positive raw contribution, repeatedly apply the single add or remove
+// Greedy local search over the eligible tags: starting from every tag whose
+// presence beats its absence before damping, repeatedly apply the single add or remove
 // that most improves the summed target estimate, until no single change
 // helps. This keeps the default set consistent with the nonlinear damped
 // and saturated estimate the cards actually show.
@@ -624,10 +718,6 @@ function selectionTargetScore(
   worstDayAverages: Record<ScoreCategory, number | null>,
   adjustedCategories: Set<ScoreCategory>
 ) {
-  const selected = candidates.filter((candidate) =>
-    selection.has(candidate.tag)
-  )
-
   return targetCategories.reduce((total, key) => {
     const baseline = baselines[key]
 
@@ -640,7 +730,12 @@ function selectionTargetScore(
       clampScore(
         saturatedEstimate(
           baseline,
-          contributionSum(selected, key, adjustedCategories.has(key)),
+          contributionSum(
+            candidates,
+            selection,
+            key,
+            adjustedCategories.has(key)
+          ),
           bestDayAverages[key] ?? baseline,
           worstDayAverages[key] ?? baseline
         )
@@ -651,7 +746,7 @@ function selectionTargetScore(
 
 function optimizeSelection(
   candidates: Array<
-    { tag: string; rawTargetContribution: number } & RawWeightedContribution
+    { tag: string; rawTargetToggle: number } & RawWeightedContribution
   >,
   targetCategories: ScoreCategory[],
   baselines: Record<ScoreCategory, number | null>,
@@ -672,7 +767,7 @@ function optimizeSelection(
 
   const selection = new Set(
     candidates
-      .filter((candidate) => candidate.rawTargetContribution > 0)
+      .filter((candidate) => candidate.rawTargetToggle > 0)
       .map((candidate) => candidate.tag)
   )
   let currentScore = scoreSelection(selection)

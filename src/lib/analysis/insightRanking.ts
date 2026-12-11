@@ -7,6 +7,7 @@ import {
   type TagMetricCorrelation
 } from "./correlations"
 import type { InsightConfidenceModel } from "./insightConfidence"
+import { opposesObserved } from "./conflict"
 import { roundToOne } from "./shared"
 import type { ConfidenceLevel } from "./stats"
 import { pooledSteadyStateConfidence, type TagEffectsModel } from "./tagEffects"
@@ -18,30 +19,6 @@ const primaryMetrics: PrimaryInsightMetric[] = ["sleepScore", "readinessScore"]
 // penalty works on the raw 0/1 scale, so it shrinks tags seen on few days
 // more) and no per-metric weight heuristic.
 const MIN_ADJUSTED_IMPACT = 1.5
-
-// Whether a model value contradicts the observed direction hard enough to
-// be overruled. A model value only makes a directional claim when it is
-// itself meaningful: a coefficient partialled to near zero with the
-// opposite sign is the desired confounding outcome, not a flip.
-//
-// The bar stays a magnitude bar even though the summed standard error is
-// now available. Requiring the model to be SE-significant before a conflict
-// counts would let an imprecise opposing coefficient through, which is the
-// sign flip this guard exists to stop. Precision is not truth: a confounded
-// coefficient can be tightly estimated.
-function opposesObserved(
-  modelValue: number,
-  observedDelta: number | null,
-  observedSignificant: boolean
-) {
-  return (
-    observedSignificant &&
-    observedDelta !== null &&
-    Math.abs(modelValue) >= MIN_ADJUSTED_IMPACT &&
-    Math.sign(observedDelta) !== 0 &&
-    Math.sign(modelValue) !== Math.sign(observedDelta)
-  )
-}
 
 // Ranks the rewarding and concerning insights by the model's guarded
 // steady-state effect (only medium-plus components count), with the
@@ -91,9 +68,19 @@ export function getAdjustedTagInsights(
       // could outrank a larger adjusted one purely through the multiplier.
       // Support still decides which naive insights qualify at all, inside
       // getRankedTagInsights; only the ordering weight is rewritten here.
+      // Like the observed fallbacks of a metric that has a model, a naive
+      // card needs a significant observed contrast: otherwise one score
+      // would show unverified gaps while the other demands evidence. Until
+      // the deferred observed pass lands (null), neither metric shows them.
       candidates.push(
         ...[...naive.rewarding, ...naive.concerning]
-          .filter((insight) => insight.metric === metric)
+          .filter((insight) => {
+            if (insight.metric !== metric) return false
+            const level = observedConfidence?.results.get(
+              `${insight.tag}-${metric}`
+            )?.level
+            return level === "medium" || level === "high"
+          })
           .map((insight) => ({
             ...insight,
             supportScore: 1,
