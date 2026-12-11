@@ -208,8 +208,10 @@ export function calculateTagEffects(
     // Annual seasonality (one sine and cosine over the year), so a tag
     // logged mostly in one season is not credited with that season's
     // baseline shift (winter sleep, summer activity). On short spans these
-    // columns are nearly collinear with the trend term; ridge splits such
-    // overlap harmlessly instead of blowing up.
+    // columns are nearly collinear with the trend term. They are not
+    // penalized, but that only makes the split between the controls
+    // arbitrary: the tag coefficients depend on the span of the controls,
+    // not on how it is divided among them.
     const yearAngle = (2 * Math.PI * dayNumber(day.date)) / 365.25
     row.push(Math.sin(yearAngle))
     row.push(Math.cos(yearAngle))
@@ -218,7 +220,13 @@ export function calculateTagEffects(
     outcomes.push(day[metric] as number)
   }
 
-  const lambda = selectRidgeLambda(rows, outcomes)
+  // Only the tag columns are shrunk. The weekday, season and trend columns
+  // are there to be held constant; shrinking them would hold them only
+  // partly constant, and a tag concentrated on weekends (or in one season)
+  // would absorb part of that weekday's effect.
+  const tagColumnCount = sameDayTags.length + lagTags.length
+  const penalized = rows[0].map((_, index) => index < tagColumnCount)
+  const lambda = selectRidgeLambda(rows, outcomes, { penalized })
   // Serial-correlation-robust errors over calendar lags: persistent scores
   // and streaky tags otherwise pass for many independent observations.
   // Whole calendar days from the date fields: local-noon timestamps shift
@@ -229,11 +237,11 @@ export function calculateTagEffects(
   const fit = fitRidge(rows, outcomes, {
     lambda,
     neweyWestLags: "auto",
+    penalized,
     rowDays
   })
   if (fit === null) return null
 
-  const tagColumnCount = sameDayTags.length + lagTags.length
   const columnLabels = [
     ...sameDayTags.map((column) => column.tag),
     ...lagTags.map((column) => `${column.tag} (the day before)`),
