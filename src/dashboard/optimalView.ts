@@ -219,15 +219,16 @@ export function createOptimalView(
   // Cached passes apply synchronously; otherwise each family runs in its
   // own idle callback and both land together.
   const scheduleObservedConfidence = memo(
-    (metrics: DailyMetricRow[], entries: TagEntryRow[]) => {
+    // compactCalendar as in the Insights view, which also lets the sleep
+    // and readiness pass come from its memo.
+    (metrics: DailyMetricRow[], entries: TagEntryRow[], compactCalendar: boolean) => {
       observedToken += 1
       const token = observedToken
-      const night = peekInsightConfidence(metrics, entries)
-      const activity = peekInsightConfidence(
-        metrics,
-        entries,
-        activityObservedFamily
-      )
+      const night = peekInsightConfidence(metrics, entries, { compactCalendar })
+      const activity = peekInsightConfidence(metrics, entries, {
+        family: activityObservedFamily,
+        compactCalendar
+      })
       if (night !== undefined && activity !== undefined) {
         observedConfidence = combineObserved(night, activity)
         return
@@ -235,16 +236,17 @@ export function createOptimalView(
       observedConfidence = null
       deferToIdle(() => {
         if (token !== observedToken) return
-        const nightModel = calculateInsightConfidenceMemoized(metrics, entries)
+        const nightModel = calculateInsightConfidenceMemoized(metrics, entries, {
+          compactCalendar
+        })
         deferToIdle(() => {
           if (token !== observedToken) return
           observedConfidence = combineObserved(
             nightModel,
-            calculateInsightConfidenceMemoized(
-              metrics,
-              entries,
-              activityObservedFamily
-            )
+            calculateInsightConfidenceMemoized(metrics, entries, {
+              family: activityObservedFamily,
+              compactCalendar
+            })
           )
           invalidate()
         })
@@ -412,7 +414,11 @@ export function createOptimalView(
     }
 
     scheduleOptimalModels(dailyMetrics, analysisEntries)
-    scheduleObservedConfidence(analysisMetrics, analysisEntries)
+    scheduleObservedConfidence(
+      analysisMetrics,
+      analysisEntries,
+      analysisMetrics.length < dailyMetrics.length
+    )
 
     const modelsReady = adjustedModels !== null
     const optimalHasOverrides =

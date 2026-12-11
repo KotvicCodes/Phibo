@@ -119,7 +119,9 @@ describe("calculateInsightConfidence", () => {
       activityScore: 70 + (rng() - 0.5) * 16
     }))
     const night = calculateInsightConfidence(metrics, tags)
-    const activity = calculateInsightConfidence(metrics, tags, ["activityScore"])
+    const activity = calculateInsightConfidence(metrics, tags, {
+      family: ["activityScore"]
+    })
     expect([...activity.results.keys()].every((key) => key.endsWith("-activityScore"))).toBe(
       true
     )

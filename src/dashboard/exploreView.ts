@@ -396,7 +396,8 @@ export function createExploreView(
   // computations run in an idle callback, and the token discards stale
   // runs when the selection changes mid-flight.
   const scheduleExploreConfidence = memo(
-    (days: ExploreDay[], tags: string[]) => {
+    // compactCalendar: see the Insights view.
+    (days: ExploreDay[], tags: string[], compactCalendar: boolean) => {
       exploreConfidenceToken += 1
       const token = exploreConfidenceToken
       if (tags.length === 0 || !days.some((day) => day.matches)) {
@@ -407,7 +408,8 @@ export function createExploreView(
       const cached = peekExploreConfidence(
         props.analysisMetrics,
         props.analysisEntries,
-        tags
+        tags,
+        compactCalendar
       )
       if (cached !== undefined) {
         exploreConfidence = cached
@@ -421,7 +423,8 @@ export function createExploreView(
           props.analysisMetrics,
           props.analysisEntries,
           days,
-          tags
+          tags,
+          compactCalendar
         )
         exploreConfidenceReady = true
         invalidate()
@@ -888,7 +891,11 @@ export function createExploreView(
     )
     const exploreImpacts = getExploreImpacts(exploreDays)
 
-    scheduleExploreConfidence(exploreDays, selectedExploreTags)
+    scheduleExploreConfidence(
+      exploreDays,
+      selectedExploreTags,
+      props.analysisMetrics.length < props.dailyMetrics.length
+    )
 
     const impactConfidence = exploreConfidenceReady ? exploreConfidence : null
     const groupedExploreImpacts = getGroupedImpacts(
