@@ -858,3 +858,38 @@ describe("unpenalized controls (#58) and the lambda grid (#59)", () => {
     expect(atTop / runs).toBeLessThan(0.1)
   })
 })
+
+describe("streaky tags with few episodes (#49)", () => {
+  it("keeps a tag that switches about ten times in 200 days from false badges", () => {
+    // AR(0.9) score and a tag that keeps its state with probability 0.95,
+    // independent by construction, plus an unrelated random tag. Without the
+    // episode gate about 14% of these fits had a steady-state p below 0.05.
+    let falseBadges = 0
+    let fitted = 0
+    for (let run = 0; run < 150; run += 1) {
+      const rng = createSeededRng(run * 7 + 3)
+      const metrics: DailyMetricRow[] = []
+      const tags: TagEntryRow[] = []
+      let noise = gaussian(rng)
+      let on = rng() < 0.3
+      for (let index = 0; index < 200; index += 1) {
+        noise = 0.9 * noise + Math.sqrt(1 - 0.81) * gaussian(rng)
+        if (rng() > 0.95) on = !on
+        const date = isoDate(index)
+        metrics.push(sleepDay(date, 75 + 7 * noise))
+        if (on || index === 0 || index === 199) tags.push(tagRow(date, "streak"))
+        if (rng() < 0.2) tags.push(tagRow(date, "random"))
+      }
+      const effect = calculateTagEffects(metrics, tags, "sleepScore")?.effects.get(
+        "streak"
+      )
+      if (effect?.steadyStateEffect == null) continue
+      fitted += 1
+      if ((effect.steadyStatePValue ?? 1) < 0.05) falseBadges += 1
+      // The estimate itself is still reported.
+      expect(Number.isFinite(effect.steadyStateEffect)).toBe(true)
+    }
+    expect(fitted).toBeGreaterThan(100)
+    expect(falseBadges / fitted).toBeLessThan(0.05)
+  })
+})
