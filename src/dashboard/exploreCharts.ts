@@ -187,5 +187,5 @@ export function formatExploreDelta(row: ExploreMetricImpact) {
     return `${row.delta >= 0 ? "+" : "-"}${formatHoursMinutes(Math.abs(row.delta))}`
   }
 
-  return `${formatDelta(row.delta)} ${row.metric.unit}`
+  return `${formatDelta(row.delta, row.metric.deltaDecimals ?? 1)} ${row.metric.unit}`
 }

@@ -50,6 +50,25 @@ export interface PermutationResult {
 // matters for the badge.
 const STOP_AFTER_HITS = 20
 
+export interface BlockPermutationOptions {
+  blockLength?: number
+  fraction?: number
+  resamples?: number
+  seed?: number
+  stopAfterHits?: number
+  // Test seam: receives each resample's two groups and the contrast the
+  // test computed for them, so a test can check the fast path against a
+  // plain recomputation. Building the groups costs O(days), so it only
+  // happens when a callback is given. It is only called for draws that
+  // leave scores on both sides, so it can run fewer times than
+  // `resamples`.
+  inspectResample?: (sample: {
+    tagged: number[]
+    untagged: number[]
+    delta: number
+  }) => void
+}
+
 // Permutation test of a tag's observed contrast on calendar-ordered daily
 // data that respects serial dependence.
 //
@@ -65,8 +84,11 @@ const STOP_AFTER_HITS = 20
 // alignment with the scores is broken. The block length grows with the
 // joint persistence of the tag and the score (see estimateBlockLength);
 // with no persistence it is one day, which is the ordinary permutation
-// test. Missing days (no score, or left out of the analysis) stay as gaps
-// in the calendar, so blocks never close a gap.
+// test. Unscored days stay as gaps in the calendar, so blocks never close a
+// gap. Days left out of the analysis should not be laid out at all (see
+// buildCalendarSeries' `compact`): the tag can never fall on them, so
+// letting the shuffled tag land there only drops tagged values from the
+// resamples and widens the null distribution.
 //
 // `values` and `tagged` hold one entry per calendar day; a missing score is
 // NaN. A resample costs O(tagged days + winsorized tail), plus one draw per
@@ -77,25 +99,28 @@ const STOP_AFTER_HITS = 20
 export function blockPermutationTestDelta(
   values: number[],
   tagged: boolean[],
-  options?: {
-    blockLength?: number
-    fraction?: number
-    resamples?: number
-    seed?: number
-    stopAfterHits?: number
-    // Test seam: receives each resample's two groups and the contrast the
-    // test computed for them, so a test can check the fast path against a
-    // plain recomputation. Building the groups costs O(days), so it only
-    // happens when a callback is given. It is only called for draws that
-    // leave scores on both sides, so it can run fewer times than
-    // `resamples`.
-    inspectResample?: (sample: {
-      tagged: number[]
-      untagged: number[]
-      delta: number
-    }) => void
-  }
+  options?: BlockPermutationOptions
 ): PermutationResult | null {
+  const steps = blockPermutationTestSteps(values, tagged, options)
+  let step = steps.next()
+  while (!step.done) step = steps.next()
+  return step.value
+}
+
+// Resamples between yields of blockPermutationTestSteps: small enough that
+// a slice stays a few milliseconds on long histories, large enough that
+// the generator overhead does not show.
+const RESAMPLES_PER_STEP = 200
+
+// The same test as blockPermutationTestDelta, pausing every
+// RESAMPLES_PER_STEP resamples so a caller can spread one long test over
+// several idle callbacks. Draws, early stopping and the result are
+// identical to the one-shot call.
+export function* blockPermutationTestSteps(
+  values: number[],
+  tagged: boolean[],
+  options?: BlockPermutationOptions
+): Generator<void, PermutationResult | null, void> {
   const n = Math.min(values.length, tagged.length)
   const fraction = options?.fraction ?? WINSORIZE_FRACTION
   const present: number[] = []
@@ -174,6 +199,7 @@ export function blockPermutationTestDelta(
   let drawn = 0
 
   for (let resample = 0; resample < resamples; resample += 1) {
+    if (resample > 0 && resample % RESAMPLES_PER_STEP === 0) yield
     const offset = Math.floor(rng() * n)
     let blockedSpan = blockCount * blockLength
     let cutCount = 0
@@ -253,35 +279,39 @@ export function blockPermutationTestDelta(
       markedRanks.push(rank)
     }
 
-    drawn += 1
     const majorityCount = sortedValues.length - minorityValues.length
-    let isHit = true
 
-    if (minorityValues.length > 0 && majorityCount > 0) {
-      const minorityMean = winsorizedMeanOfFinite(
-        minorityValues,
-        fraction
-      ) as number
-      const majorityMean = walkWinsorizedMean(
-        sortedValues,
-        marked,
-        majorityCount,
-        total - minoritySum,
-        fraction
-      )
-      const shuffledDelta = minorityIsTagged
-        ? minorityMean - majorityMean
-        : majorityMean - minorityMean
-      isHit = Math.abs(shuffledDelta) >= observedMagnitude - tolerance
+    // A draw that leaves either side without scores has no contrast. It is
+    // left out rather than counted as a hit, which would inflate p.
+    if (minorityValues.length === 0 || majorityCount === 0) {
+      for (const rank of markedRanks) marked[rank] = 0
+      continue
+    }
 
-      if (options?.inspectResample) {
-        const majority = sortedValues.filter((_, rank) => !marked[rank])
-        options.inspectResample({
-          tagged: minorityIsTagged ? [...minorityValues] : majority,
-          untagged: minorityIsTagged ? majority : [...minorityValues],
-          delta: shuffledDelta
-        })
-      }
+    drawn += 1
+    const minorityMean = winsorizedMeanOfFinite(
+      minorityValues,
+      fraction
+    ) as number
+    const majorityMean = walkWinsorizedMean(
+      sortedValues,
+      marked,
+      majorityCount,
+      total - minoritySum,
+      fraction
+    )
+    const shuffledDelta = minorityIsTagged
+      ? minorityMean - majorityMean
+      : majorityMean - minorityMean
+    const isHit = Math.abs(shuffledDelta) >= observedMagnitude - tolerance
+
+    if (options?.inspectResample) {
+      const majority = sortedValues.filter((_, rank) => !marked[rank])
+      options.inspectResample({
+        tagged: minorityIsTagged ? [...minorityValues] : majority,
+        untagged: minorityIsTagged ? majority : [...minorityValues],
+        delta: shuffledDelta
+      })
     }
 
     for (const rank of markedRanks) marked[rank] = 0
@@ -508,9 +538,16 @@ const MAX_CALENDAR_GAP_DAYS = 366
 // those inside the rows' span become tagged gaps, adding no score and not
 // widening the calendar. Empty stretches longer than MAX_CALENDAR_GAP_DAYS
 // are shortened to it.
+//
+// `compact` is for samples that dropped days on purpose (the "exclude
+// untagged days" setting): days without a row are then not in the sample
+// rather than unscored, so they get no slot and the known days sit next
+// to each other in calendar order. Rows with a missing value and tag days
+// without a row still become gaps, since the tag can fall on those.
 export function buildCalendarSeries(
   rows: Array<{ date: string; value: number | null | undefined; tagged: boolean }>,
-  taggedDates?: Iterable<string>
+  taggedDates?: Iterable<string>,
+  options?: { compact?: boolean }
 ) {
   const dayNumber = (date: string) => {
     const [year, month, day] = date.split("-").map(Number)
@@ -536,7 +573,9 @@ export function buildCalendarSeries(
   let slot = 0
   known.forEach((number, index) => {
     if (index > 0) {
-      slot += Math.min(number - known[index - 1], MAX_CALENDAR_GAP_DAYS + 1)
+      slot += options?.compact
+        ? 1
+        : Math.min(number - known[index - 1], MAX_CALENDAR_GAP_DAYS + 1)
     }
     slotOf.set(number, slot)
   })
@@ -657,7 +696,9 @@ export function confidenceFromEffectSe(
       untaggedCount
     )
   }
-  // The same two-sided p cuts (0.05 and 0.15) every other badge uses.
+  // The same two-sided p cuts (0.05 and 0.15) every other badge uses, so a
+  // z-score earns the same level here as anywhere else: z = 1.96 and 1.44,
+  // not the looser 2 and 1.3 this used to apply.
   return confidenceFromPValue(
     pValueFromZ(effect / standardError),
     taggedCount,

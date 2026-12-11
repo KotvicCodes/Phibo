@@ -1,4 +1,9 @@
-const LAMBDA_CANDIDATES = [1, 4, 16, 64]
+// Both ends saturate for every sample the model accepts (60+ rows, and a
+// standardized column's Gram diagonal is n): 0.25 shrinks a coefficient by
+// under 0.5%, effectively least squares, and 1024 keeps under 10% of it at
+// n = 90, effectively zero. So a pick at either end means "no shrinkage" or
+// "no signal", not that the grid cut the search short.
+const LAMBDA_CANDIDATES = [0.25, 1, 4, 16, 64, 256, 1024]
 const FALLBACK_LAMBDA = 16
 // The automatic Newey-West window: this multiple of Andrews' AR(1) plug-in,
 // capped at this share of the sample. Wider settings (6x, a third of the
@@ -216,17 +221,33 @@ interface RidgeSolution {
   penalizedFactor: number[][]
 }
 
+// Diagonal shift of an unpenalized column, relative to its Gram entry: just
+// enough to keep the Cholesky factor defined if controls are (nearly)
+// collinear with each other, far too small to shrink anything.
+const UNPENALIZED_JITTER = 1e-9
+
 // The cheap, per-lambda half: shift the Gram diagonal, factor, solve, and
-// map the coefficients back to the raw feature scale.
+// map the coefficients back to the raw feature scale. `penalized[j]` false
+// leaves column j unshrunk (a control the model must hold fully constant);
+// omitted, every column is penalized. Constant columns are all zeros after
+// standardization and always take lambda, which keeps their diagonal
+// positive.
 function solvePrepared(
   prepared: RidgePrepared,
-  lambda: number
+  lambda: number,
+  penalized?: boolean[]
 ): RidgeSolution | null {
   const { featureCount, gram, zty, yMean, means, scales, constant } = prepared
-  const penalized = gram.map((row, index) =>
-    row.map((value, col) => (index === col ? value + lambda : value))
+  const penalizedGram = gram.map((row, index) =>
+    row.map((value, col) => {
+      if (index !== col) return value
+      if (constant[index] || penalized === undefined || penalized[index]) {
+        return value + lambda
+      }
+      return value * (1 + UNPENALIZED_JITTER)
+    })
   )
-  const penalizedFactor = choleskyDecompose(penalized)
+  const penalizedFactor = choleskyDecompose(penalizedGram)
   if (penalizedFactor === null) return null
   const standardizedCoefficients = choleskySolve(penalizedFactor, zty)
 
@@ -245,7 +266,9 @@ function solvePrepared(
 // errors are mapped back to the raw feature scale, so with binary tag
 // features a coefficient reads directly in outcome units (score points).
 //
-// Standard errors use the sandwich P^-1 S P^-1 with P = Z'Z + lambda I.
+// Standard errors use the sandwich P^-1 S P^-1 with P = Z'Z + lambda D,
+// where D is diagonal with 1 for penalized columns and 0 for unpenalized
+// ones (`penalized`, default all).
 // With independent errors S = sigma^2 Z'Z. The noise variance divides the
 // RSS by ridge's residual degrees of freedom, n - 1 - 2 df + df2 with
 // df = trace(H) and df2 = trace(H'H) for the smoother H (the intercept takes
@@ -267,6 +290,7 @@ export function fitRidge(
     lambda: number
     computeStandardErrors?: boolean
     neweyWestLags?: number | "auto"
+    penalized?: boolean[]
     rowDays?: number[]
   }
 ): RidgeFit | null {
@@ -281,7 +305,7 @@ export function fitRidge(
 
   const prepared = prepareRidge(rows, outcomes)
   if (prepared === null) return null
-  const solved = solvePrepared(prepared, lambda)
+  const solved = solvePrepared(prepared, lambda, options.penalized)
   if (solved === null) return null
   const { n, featureCount, columns, centeredY, scales, constant, gram } =
     prepared
@@ -552,7 +576,7 @@ function varianceInflationFactors(gram: number[][], constant: boolean[]) {
 export function selectRidgeLambda(
   rows: number[][],
   outcomes: number[],
-  options?: { candidates?: number[]; folds?: number }
+  options?: { candidates?: number[]; folds?: number; penalized?: boolean[] }
 ): number {
   const candidates = options?.candidates ?? LAMBDA_CANDIDATES
   const folds = options?.folds ?? DEFAULT_FOLDS
@@ -574,7 +598,11 @@ export function selectRidgeLambda(
     const prepared = prepareRidge(trainRows, trainOutcomes)
     if (prepared === null) continue
     for (let index = 0; index < candidates.length; index += 1) {
-      const solution = solvePrepared(prepared, candidates[index])
+      const solution = solvePrepared(
+        prepared,
+        candidates[index],
+        options?.penalized
+      )
       if (solution === null) continue
       let squared = 0
       for (let i = 0; i < testRows.length; i += 1) {

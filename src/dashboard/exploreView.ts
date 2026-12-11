@@ -16,6 +16,7 @@ import {
   confidenceFromEffectSe,
   type ConfidenceLevel
 } from "../lib/analysis/stats"
+import { opposesObserved } from "../lib/analysis/conflict"
 import {
   calculateTagEffectsMemoized,
   combinedGuardedSameDayEffectWithSe,
@@ -161,10 +162,6 @@ interface AdjustedScoreEntry {
   confidence: ConfidenceLevel | null
 }
 
-// A model value must be meaningful before its direction counts as a
-// claim, mirroring the guards in the insight ranking and Optimal.
-const scoreConflictMinEffect = 1.5
-
 // The guarded sum may refine the observed comparison shown right above
 // it, but it must not contradict its direction: when the model points
 // against a significant observed delta, the row shows n/a and a note
@@ -185,11 +182,9 @@ function buildAdjustedScoreEntry(
     null
   const level = confidence?.get(metric)?.level
   const significant = level === "medium" || level === "high"
-  const opposing =
-    observed !== null &&
-    Math.abs(guarded.effect) >= scoreConflictMinEffect &&
-    Math.sign(observed) !== 0 &&
-    Math.sign(guarded.effect) !== Math.sign(observed)
+  // The shared rule Insights and Optimal use; significance is applied
+  // below so a pending observed pass can hold the row back first.
+  const opposing = opposesObserved(guarded.effect, observed, true)
   // A cached fit can arrive before the observed confidence pass. Do not
   // briefly show a contradiction that the pending pass may reject.
   if (opposing && confidence === null) {
@@ -403,7 +398,8 @@ export function createExploreView(
   // computations run in an idle callback, and the token discards stale
   // runs when the selection changes mid-flight.
   const scheduleExploreConfidence = memo(
-    (days: ExploreDay[], tags: string[]) => {
+    // compactCalendar: see the Insights view.
+    (days: ExploreDay[], tags: string[], compactCalendar: boolean) => {
       exploreConfidenceToken += 1
       const token = exploreConfidenceToken
       if (tags.length === 0 || !days.some((day) => day.matches)) {
@@ -414,7 +410,8 @@ export function createExploreView(
       const cached = peekExploreConfidence(
         props.analysisMetrics,
         props.analysisEntries,
-        tags
+        tags,
+        compactCalendar
       )
       if (cached !== undefined) {
         exploreConfidence = cached
@@ -428,7 +425,8 @@ export function createExploreView(
           props.analysisMetrics,
           props.analysisEntries,
           days,
-          tags
+          tags,
+          compactCalendar
         )
         exploreConfidenceReady = true
         invalidate()
@@ -895,7 +893,11 @@ export function createExploreView(
     )
     const exploreImpacts = getExploreImpacts(exploreDays)
 
-    scheduleExploreConfidence(exploreDays, selectedExploreTags)
+    scheduleExploreConfidence(
+      exploreDays,
+      selectedExploreTags,
+      props.analysisMetrics.length < props.dailyMetrics.length
+    )
 
     const impactConfidence = exploreConfidenceReady ? exploreConfidence : null
     const groupedExploreImpacts = getGroupedImpacts(
