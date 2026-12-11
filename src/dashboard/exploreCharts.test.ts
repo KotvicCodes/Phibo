@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { exploreMetricDefinitions } from "../lib/analysis/correlations"
 import {
+  formatExploreDelta,
   getVisibleExploreMetricKeys,
   normalizeHiddenExploreMetrics,
   pickVisibleExploreMetric
@@ -98,5 +99,28 @@ describe("restoring hidden Explore metrics", () => {
     const hidden = all.filter((key) => key !== "steps")
 
     expect(normalizeHiddenExploreMetrics(hidden)).toBe(hidden)
+  })
+})
+
+describe("Explore delta precision", () => {
+  const metric = (key: string) =>
+    exploreMetricDefinitions.find((definition) => definition.key === key)!
+  const row = (key: string, delta: number) => ({
+    delta,
+    effectSize: null,
+    metric: metric(key),
+    otherAverage: null,
+    otherCount: 0,
+    taggedAverage: null,
+    taggedCount: 0,
+    toneDelta: null
+  })
+
+  it("shows two decimals for metrics whose spread is below one unit", () => {
+    expect(formatExploreDelta(row("averageMetMinutes", 0.04))).toBe("+0.04 MET")
+  })
+
+  it("keeps one decimal elsewhere", () => {
+    expect(formatExploreDelta(row("averageHrv", 2.3))).toBe("+2.3 ms")
   })
 })
