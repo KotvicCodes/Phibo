@@ -327,10 +327,40 @@ describe("getAdjustedTagInsights", () => {
     const adjusted = getAdjustedTagInsights(
       { sleepScore: mockModel([]), readinessScore: null },
       correlations,
-      null
+      mockObserved({ "sauna-readinessScore": "high" })
     )
     const sauna = adjusted.rewarding.find((insight) => insight.tag === "sauna")
     expect(sauna?.metric).toBe("readinessScore")
+  })
+
+  it("requires a significant observed contrast for the naive fallback too", () => {
+    const rng = createSeededRng(9)
+    const metrics: DailyMetricRow[] = []
+    const tags: TagEntryRow[] = []
+    for (let i = 0; i < 200; i += 1) {
+      const date = isoDate(i)
+      const sauna = i % 5 === 0
+      if (sauna) tags.push(tagRow(date, "sauna"))
+      metrics.push({
+        date,
+        sleepScore: 70 + (rng() - 0.5) * 5,
+        readinessScore: 70 + (sauna ? 7 : 0) + (rng() - 0.5) * 5,
+        activityScore: null
+      } as DailyMetricRow)
+    }
+    const correlations = calculateTagCorrelations(metrics, tags)
+    const models = { sleepScore: mockModel([]), readinessScore: null }
+    for (const observed of [
+      null,
+      mockObserved({ "sauna-readinessScore": "low" })
+    ]) {
+      const adjusted = getAdjustedTagInsights(models, correlations, observed)
+      expect(
+        [...adjusted.rewarding, ...adjusted.concerning].some(
+          (insight) => insight.tag === "sauna"
+        )
+      ).toBe(false)
+    }
   })
 
   it("property: a candidate never opposes a significant observed direction", () => {
@@ -422,7 +452,7 @@ describe("getAdjustedTagInsights mixed-mode ranking", () => {
     const adjusted = getAdjustedTagInsights(
       { sleepScore: null, readinessScore: readinessModel },
       correlations,
-      null
+      mockObserved({ "sauna-sleepScore": "high" })
     )
 
     const sauna = adjusted.rewarding.find((insight) => insight.tag === "sauna")

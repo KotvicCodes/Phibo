@@ -9,7 +9,7 @@ import {
   getDiscoveryImpact
 } from "../lib/analysis/insightRanking"
 import {
-  calculateInsightConfidenceMemoized,
+  createInsightConfidenceJob,
   peekInsightConfidence,
   type InsightConfidenceModel,
   type InsightPairConfidence
@@ -141,7 +141,9 @@ export function createInsightsView(
   // and corrects across it (Benjamini-Hochberg), because the displayed
   // insights are picked for having extreme deltas and raw p-values on the
   // winners would be optimistic. Testing every tag is too heavy to run
-  // synchronously while rendering, so it runs deferred like the model fits.
+  // synchronously while rendering, so it runs deferred like the model fits,
+  // in slices of about this many milliseconds.
+  const INSIGHT_CONFIDENCE_SLICE_MS = 40
   let insightConfidenceModel: InsightConfidenceModel | null = null
   let insightConfidenceToken = 0
   let insightFamilySize = 0
@@ -196,23 +198,35 @@ export function createInsightsView(
   )
 
   const scheduleInsightConfidence = memo(
-    (metrics: DailyMetricRow[], entries: TagEntryRow[]) => {
+    // compactCalendar: the exclude-untagged setting dropped days, so the
+    // permutation calendar skips missing days instead of treating them as
+    // unscored gaps.
+    (metrics: DailyMetricRow[], entries: TagEntryRow[], compactCalendar: boolean) => {
       insightConfidenceToken += 1
       const token = insightConfidenceToken
-      const cached = peekInsightConfidence(metrics, entries)
+      const cached = peekInsightConfidence(metrics, entries, { compactCalendar })
       if (cached !== undefined) {
         insightConfidenceModel = cached
         return
       }
       insightConfidenceModel = null
-      deferToIdle(() => {
+      // One test per tag and score, run in slices across idle callbacks so
+      // a long history with many real effects cannot freeze the page. The
+      // job starts in the first slice, so a view closed before it does no
+      // work at all.
+      let job: ReturnType<typeof createInsightConfidenceJob> | null = null
+      const runSlice = () => {
         if (token !== insightConfidenceToken) return
-        insightConfidenceModel = calculateInsightConfidenceMemoized(
-          metrics,
-          entries
-        )
+        job ??= createInsightConfidenceJob(metrics, entries, { compactCalendar })
+        const result = job.run(INSIGHT_CONFIDENCE_SLICE_MS)
+        if (result === null) {
+          deferToIdle(runSlice)
+          return
+        }
+        insightConfidenceModel = result
         invalidate()
-      })
+      }
+      deferToIdle(runSlice)
     }
   )
 
@@ -740,7 +754,13 @@ export function createInsightsView(
     const { analysisMetrics, analysisEntries, dailyMetrics } = props
 
     correlations = getCorrelations(analysisMetrics, analysisEntries)
-    scheduleInsightConfidence(analysisMetrics, analysisEntries)
+    // Fewer analysis days than imported days means the exclude-untagged
+    // setting dropped some.
+    scheduleInsightConfidence(
+      analysisMetrics,
+      analysisEntries,
+      analysisMetrics.length < dailyMetrics.length
+    )
     scheduleTagEffects(dailyMetrics, analysisEntries)
 
     // Cards rank by the model's guarded adjusted effects once BOTH deferred

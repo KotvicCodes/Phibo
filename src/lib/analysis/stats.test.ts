@@ -7,6 +7,7 @@ import {
   createSeededRng,
   hashSeed,
   blockPermutationTestDelta,
+  blockPermutationTestSteps,
   buildCalendarSeries,
   estimateBlockLength,
   normalPValueFromZ
@@ -577,6 +578,15 @@ describe("confidence mapping", () => {
     expect(confidenceFromEffectSe(Number.NaN, 2, 10, 20)).toBe("low")
   })
 
+  it("uses the same p cuts as confidenceFromPValue", () => {
+    // z = 1.97 and 1.95 straddle p = 0.05; z = 1.45 and 1.42 straddle 0.15.
+    expect(confidenceFromEffectSe(1.97, 1, 10, 20)).toBe("high")
+    expect(confidenceFromEffectSe(1.95, 1, 10, 20)).toBe("medium")
+    expect(confidenceFromEffectSe(1.45, 1, 10, 20)).toBe("medium")
+    // The old z > 1.3 cut called this medium although p is about 0.17.
+    expect(confidenceFromEffectSe(1.35, 1, 10, 20)).toBe("low")
+  })
+
   it("promotes a pinned-down effect (zero SE) instead of downgrading it", () => {
     // A non-zero effect with zero standard error is maximally significant,
     // the same direction the p-value path takes as p approaches zero.
@@ -588,5 +598,113 @@ describe("confidence mapping", () => {
     // (nonsensical) standard error stays low.
     expect(confidenceFromEffectSe(0, 0, 10, 20)).toBe("low")
     expect(confidenceFromEffectSe(5, -1, 10, 20)).toBe("low")
+  })
+})
+
+describe("blockPermutationTestSteps", () => {
+  it("pauses during long tests and returns the one-shot result", () => {
+    const rng = createSeededRng(21)
+    const values = Array.from({ length: 400 }, () => 70 + rng() * 10)
+    const tagged = values.map((_, index) => index % 3 === 0)
+    // A real gap, so early stopping does not end the test after a few draws.
+    tagged.forEach((isTagged, index) => {
+      if (isTagged) values[index] += 4
+    })
+    const options = { resamples: 1000, seed: 5 }
+    const steps = blockPermutationTestSteps(values, tagged, options)
+    let pauses = 0
+    let step = steps.next()
+    while (!step.done) {
+      pauses += 1
+      step = steps.next()
+    }
+    expect(pauses).toBeGreaterThanOrEqual(4)
+    expect(step.value).toEqual(blockPermutationTestDelta(values, tagged, options))
+  })
+})
+
+describe("excluded untagged days (#56)", () => {
+  // Year-long history where only some days carry any tag; with the
+  // exclude-untagged setting those are the only rows. The tested tag is on
+  // 40% of them.
+  function simulate(seed: number, effect: number, anyTagShare: number) {
+    const rng = createSeededRng(seed)
+    const rows: Array<{ date: string; value: number; tagged: boolean }> = []
+    const start = Date.UTC(2025, 0, 1)
+    for (let day = 0; day < 365; day += 1) {
+      if (rng() >= anyTagShare) continue
+      const tagged = rng() < 0.4
+      // Box-Muller normal noise, SD 7.
+      const noise =
+        Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng()) * 7
+      rows.push({
+        date: new Date(start + day * 86_400_000).toISOString().slice(0, 10),
+        value: 80 + noise + (tagged ? effect : 0),
+        tagged
+      })
+    }
+    return rows
+  }
+
+  function rejectionRate(effect: number, compact: boolean, runs: number) {
+    let rejected = 0
+    for (let run = 0; run < runs; run += 1) {
+      const series = buildCalendarSeries(simulate(run + 1, effect, 0.3), undefined, {
+        compact
+      })
+      const test = blockPermutationTestDelta(series.values, series.tagged, {
+        resamples: 400,
+        seed: run + 1
+      })
+      if (test && test.pValue < 0.05) rejected += 1
+    }
+    return rejected / runs
+  }
+
+  it("keeps the nominal null rate when excluded days are left off the calendar", () => {
+    expect(rejectionRate(0, true, 150)).toBeLessThan(0.1)
+  })
+
+  it("recovers the power that gaps for excluded days drained", () => {
+    const gaps = rejectionRate(-4, false, 60)
+    const compact = rejectionRate(-4, true, 60)
+    expect(compact).toBeGreaterThan(0.65)
+    expect(compact).toBeGreaterThan(gaps + 0.2)
+  })
+
+  it("lays known days side by side and keeps unscored rows as gaps", () => {
+    const series = buildCalendarSeries(
+      [
+        { date: "2026-01-01", value: 1, tagged: true },
+        { date: "2026-01-05", value: null, tagged: false },
+        { date: "2026-01-09", value: 3, tagged: false }
+      ],
+      ["2026-01-07"],
+      { compact: true }
+    )
+    expect(series.values.map((value) => (Number.isNaN(value) ? null : value))).toEqual([
+      1,
+      null,
+      null,
+      3
+    ])
+    expect(series.tagged).toEqual([true, false, true, false])
+  })
+
+  it("does not count a draw with no scored tagged day as a hit", () => {
+    // Only the first ten calendar days are scored; the tag sits on five of
+    // them with a large gap. Most rotations move every tagged day onto the
+    // unscored stretch, which used to count as hits and push p toward 1.
+    const values = Array.from({ length: 200 }, (_, index) =>
+      index < 10 ? (index < 5 ? 90 : 70) + (index % 2) : Number.NaN
+    )
+    const tagged = values.map((_, index) => index < 5)
+    const test = blockPermutationTestDelta(values, tagged, {
+      blockLength: 1,
+      resamples: 2000,
+      seed: 3
+    })!
+    expect(test.resamples).toBeLessThan(2000)
+    expect(test.pValue).toBeLessThan(0.05)
   })
 })
