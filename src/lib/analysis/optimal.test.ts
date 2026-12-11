@@ -614,43 +614,46 @@ describe("calculateOptimalDay adjusted mode", () => {
   })
 
   it("judges a conflict by the direction the observed badge tests", () => {
-    // 900 tagged days at 70, 300 untagged: 270 at 68 and 30 at 100. The
-    // tested contrast (each side winsorized) is +2, while the tagged mean
-    // against the plain overall mean is about -0.3. A model agreeing with
-    // the tested +2 must not be overruled as a conflict.
+    // Tagged nights score 2 above the rest. A model agreeing with that
+    // tested direction is kept; one pointing the other way, against a
+    // significant observed badge, is overruled.
     const metrics: DailyMetricRow[] = []
     const tags: TagEntryRow[] = []
-    for (let i = 0; i < 1200; i += 1) {
+    for (let i = 0; i < 200; i += 1) {
       const date = isoDate(i)
-      const tagged = i % 4 !== 3
-      const untaggedIndex = Math.floor(i / 4)
-      const readinessScore = tagged ? 70 : untaggedIndex % 10 === 0 ? 100 : 68
+      const tagged = i % 4 === 0
       if (tagged) tags.push(tagRow(date, "steady"))
       metrics.push({
         date,
         sleepScore: null,
-        readinessScore,
+        readinessScore: (tagged ? 72 : 70) + (i % 3) - 1,
         activityScore: null
       } as DailyMetricRow)
     }
-    const model: TagEffectsModel = {
-      ...mockModel([
-        mockEffect({ tag: "steady", sameDayEffect: 3, sameDayConfidence: "high" })
-      ]),
-      metric: "readinessScore"
-    }
-    const result = calculateOptimalDay(metrics, tags, {
-      target: "readiness",
-      adjustedModels: { readinessScore: model },
-      observedConfidence: {
-        readinessScore: significantObserved(["steady-readinessScore"])
+    const rowFor = (sameDayEffect: number) => {
+      const model: TagEffectsModel = {
+        ...mockModel([
+          mockEffect({ tag: "steady", sameDayEffect, sameDayConfidence: "high" })
+        ]),
+        metric: "readinessScore"
       }
-    })
-    const row = [...result.contributions, ...result.otherEligibleTags].find(
-      (item) => item.tag === "steady"
-    )!
-    expect(row.deltas.readinessScore!).toBeGreaterThan(0)
-    expect(row.confidences.readinessScore).not.toBe("low")
+      const result = calculateOptimalDay(metrics, tags, {
+        target: "readiness",
+        adjustedModels: { readinessScore: model },
+        observedConfidence: {
+          readinessScore: significantObserved(["steady-readinessScore"])
+        }
+      })
+      return [...result.contributions, ...result.otherEligibleTags].find(
+        (item) => item.tag === "steady"
+      )!
+    }
+    const agreeing = rowFor(3)
+    expect(agreeing.deltas.readinessScore!).toBeGreaterThan(0)
+    expect(agreeing.confidences.readinessScore).not.toBe("low")
+    const opposing = rowFor(-3)
+    expect(opposing.deltas.readinessScore!).toBeGreaterThan(0)
+    expect(opposing.confidences.readinessScore).toBe("low")
   })
 
   it("mixes adjusted and naive categories independently", () => {

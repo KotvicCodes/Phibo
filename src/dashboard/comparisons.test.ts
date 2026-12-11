@@ -48,12 +48,11 @@ describe("buildMetricComparison", () => {
     expect(allNull.delta).toBeNull()
   })
 
-  it("does not let one freak night flip the rewarding vs concerning read", () => {
-    // Twelve tagged nights sit at 72 except a single 0, twelve other nights
-    // at 70. Winsorizing the tagged side within itself (k = 1) clamps the
-    // freak back up to 72, so the tag reads rewarding. A plain mean would drag
-    // the tagged side to 66 and report the tag as concerning, a classification
-    // a single night should not be able to flip.
+  it("averages each side plainly, freak nights included", () => {
+    // Twelve tagged nights at 72 except a single 0, twelve other nights at
+    // 70. Plain averages keep a tag with no effect from showing a gap at
+    // any group size; the price is that the 0 counts in full here, and the
+    // confidence badge, which tests this same plain gap, judges it.
     const tagged = Array.from({ length: 12 }, (_, i) =>
       day(`2026-02-${String(i + 1).padStart(2, "0")}`, i === 0 ? 0 : 72)
     )
@@ -61,7 +60,7 @@ describe("buildMetricComparison", () => {
       day(`2026-03-${String(i + 1).padStart(2, "0")}`, 70)
     )
     const comparison = buildMetricComparison(tagged, other, "sleepScore")
-    expect(comparison.taggedAverage).toBeCloseTo(72, 10)
-    expect(comparison.delta).toBeGreaterThan(0)
+    expect(comparison.taggedAverage).toBeCloseTo(66, 10)
+    expect(comparison.delta).toBe(-4)
   })
 })

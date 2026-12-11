@@ -12,7 +12,14 @@ import {
   estimateBlockLength,
   normalPValueFromZ
 } from "./stats"
-import { winsorizedMean } from "./shared"
+// The displayed contrast: the plain difference of means.
+function plainDelta(tagged: number[], untagged: number[]) {
+  return plainMean(tagged) - plainMean(untagged)
+}
+
+function plainMean(values: number[]) {
+  return values.reduce((sum, value) => sum + value, 0) / values.length
+}
 
 describe("createSeededRng", () => {
   it("is deterministic for the same seed", () => {
@@ -134,49 +141,33 @@ describe("blockPermutationTestDelta", () => {
     expect(test([80, 90], [60, 70], { resamples: 50 })?.delta).toBe(20)
   })
 
-  it("tests the per-group winsorized contrast the views display (#7)", () => {
+  it("tests the plain contrast the views display (#7, #46)", () => {
     // Twelve tagged values at 72 except one 0, twelve untagged at 70: the
-    // displayed winsorized delta is +2, while a plain mean would read -4.
+    // views show the plain gap, -4, and the test reports that same number.
     const tagged = Array.from({ length: 12 }, (_, i) => (i === 0 ? 0 : 72))
     const untagged = Array.from({ length: 12 }, () => 70)
     const result = test(tagged, untagged, { resamples: 200 })
-    expect(result?.delta).toBeCloseTo(
-      (winsorizedMean(tagged) as number) - (winsorizedMean(untagged) as number),
-      10
-    )
-    expect(result?.delta).toBeCloseTo(2, 10)
+    expect(result?.delta).toBeCloseTo(plainDelta(tagged, untagged), 10)
+    expect(result?.delta).toBeCloseTo(-4, 10)
   })
 
-  it("cannot rate a displayed delta by evidence for the opposite raw contrast (#7)", () => {
-    // The issue's reproduction: displayed +2 (winsorized), raw -3.2. The
-    // reported delta is the displayed one, so the badge describes it.
-    const tagged = [...Array(10).fill(0), ...Array(90).fill(52)]
-    const untagged = Array(100).fill(50)
-    const result = test(tagged, untagged, { resamples: 400, seed: 1 })
-    expect(result?.delta).toBeCloseTo(2, 10)
-  })
-
-  it("judges significance on the winsorized contrast, not the raw gap (#7)", () => {
-    // Ten crashed nights make the raw gap -5, but winsorizing pulls them in
-    // to 50, so the displayed gap is 0. Every reshuffle matches a zero gap,
-    // so only a test of the raw contrast could find anything here.
+  it("tests a cluster of crashed tagged nights as the gap it is", () => {
+    // Ten crashed nights make the plain gap -5; a shuffle only matches it
+    // when all ten zeros land on the tagged side, so the gap is significant.
     const tagged = [...Array(10).fill(0), ...Array(90).fill(50)]
     const untagged = Array(100).fill(50)
     const result = test(tagged, untagged, { resamples: 400, seed: 1, blockLength: 1 })
-    expect(result?.delta).toBe(0)
-    expect(result?.pValue).toBe(1)
+    expect(result?.delta).toBeCloseTo(-5, 10)
+    expect(result?.pValue).toBeLessThan(0.05)
   })
 
-  it("matches the walked winsorized mean of the larger group", () => {
+  it("reports the plain delta when the tag is the majority", () => {
     // A tag on most days makes the untagged side the mapped minority, so
-    // the tagged side's mean comes from the presorted walk.
+    // the tagged side's mean comes from the remaining total.
     const tagged = noise(5, 80, 75, 30)
     const untagged = noise(6, 20, 70, 30)
     const result = test(tagged, untagged, { resamples: 100, blockLength: 1 })
-    expect(result?.delta).toBeCloseTo(
-      (winsorizedMean(tagged) as number) - (winsorizedMean(untagged) as number),
-      10
-    )
+    expect(result?.delta).toBeCloseTo(plainDelta(tagged, untagged), 10)
   })
 
   it("does not flag a no-effect dataset as significant", () => {
@@ -328,11 +319,8 @@ describe("blockPermutationTestDelta", () => {
           expect(taggedSide.length + untagged.length).toBe(
             values.filter(Number.isFinite).length
           )
-          expect(delta).toBeCloseTo(
-            (winsorizedMean(taggedSide) as number) -
-              (winsorizedMean(untagged) as number),
-            9
-          )
+          // Every resample compares plain means of the two groups.
+          expect(delta).toBeCloseTo(plainMean(taggedSide) - plainMean(untagged), 9)
         }
       })
       expect(checked).toBe(300)

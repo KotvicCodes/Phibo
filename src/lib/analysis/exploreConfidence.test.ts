@@ -9,7 +9,6 @@ import {
   datesWithAllTags,
   peekExploreConfidence
 } from "./exploreConfidence"
-import { winsorizedMean } from "./shared"
 import { createSeededRng } from "./stats"
 import { isoDate } from "./testHelpers"
 
@@ -171,45 +170,7 @@ describe("calculateExploreConfidence", () => {
     expect(mirrored.get("averageHrv")!.pValue!).toBeLessThan(0.01)
   })
 
-  it("tests the winsorized gap the score panel displays for primary scores", () => {
-    // Fourteen tagged nights sit near 80 and one crashed night at 50 pulls
-    // the plain tagged average back onto the untagged 78. The score panel
-    // winsorizes each side, clamps that night, and shows about +2, so the
-    // badge beside it has to test that gap rather than the plain one.
-    const rng = createSeededRng(17)
-    const days: ExploreDay[] = []
-    let taggedSeen = 0
-    for (let i = 0; i < 150; i += 1) {
-      const matches = i % 10 === 0
-      let sleepScore = 78 + (rng() - 0.5) * 2
-      if (matches) {
-        sleepScore = taggedSeen === 7 ? 50 : 80 + (rng() - 0.5) * 2
-        taggedSeen += 1
-      }
-      const metric = {
-        date: isoDate(i),
-        sleepScore,
-        readinessScore: null,
-        activityScore: null
-      } as DailyMetricRow
-      days.push({ date: metric.date, matches, metric, tags: [] })
-    }
-    const tagged = days.filter((day) => day.matches).map((day) => day.metric)
-    const other = days.filter((day) => !day.matches).map((day) => day.metric)
-    // The score panel's buildMetricComparison: each side winsorized.
-    const shown =
-      (winsorizedMean(tagged.map((day) => day.sleepScore)) as number) -
-      (winsorizedMean(other.map((day) => day.sleepScore)) as number)
-    const plain = calculateExploreMetricImpacts(days).find(
-      (impact) => impact.metric.key === "sleepScore"
-    )!.delta
-    expect(shown).toBeGreaterThan(1.5)
-    expect(Math.abs(plain as number)).toBeLessThan(0.5)
-    const sleep = calculateExploreConfidence(days, ["x"]).get("sleepScore")!
-    expect(sleep.pValue!).toBeLessThan(0.05)
-  })
-
-  it("tests the plain gap the impact row displays, not a winsorized one", () => {
+  it("tests the plain gap the impact row and score panel display", () => {
     // Tagged HRV sits 5 above the rest except for five crashed nights at 0,
     // which pull its plain average back onto the untagged one. Winsorizing
     // would clamp exactly those five nights and test a +5 gap, so a high

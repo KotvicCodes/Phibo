@@ -2,8 +2,7 @@ import type { DailyMetricRow, TagEntryRow } from "../db/types"
 import {
   average,
   groupTagsByName,
-  roundToOne,
-  winsorizedMean
+  roundToOne
 } from "./shared"
 import type { ConfidenceLevel } from "./stats"
 
@@ -1054,14 +1053,10 @@ function calculateMetricDeltas(
 ) {
   return metricKeys.reduce(
     (deltas, key) => {
-      // Each side winsorized within itself so one freak night cannot flip a
-      // tag's rewarding vs concerning classification. Per group, not pooled:
-      // pooling would clamp a concentrated real effect (a tag whose nights all
-      // sit in the distribution's tail) back toward the middle.
-      const taggedAverage = winsorizedMean(daysWithTag.map((day) => day[key]))
-      const untaggedAverage = winsorizedMean(
-        daysWithoutTag.map((day) => day[key])
-      )
+      // Plain averages, so a tag with no effect shows no gap whatever the
+      // group sizes (see the note in shared.ts).
+      const taggedAverage = average(daysWithTag.map((day) => day[key]))
+      const untaggedAverage = average(daysWithoutTag.map((day) => day[key]))
 
       deltas[key] =
         taggedAverage === null || untaggedAverage === null
