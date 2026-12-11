@@ -9,6 +9,7 @@ import {
   calculateTagCorrelations,
   getRankedTagInsights
 } from "./correlations"
+import { createSeededRng } from "./stats"
 import { isoDate, tagRow } from "./testHelpers"
 
 // Builds explore days carrying a single populated metric (sleep score), so
@@ -189,5 +190,38 @@ describe("naive insight ranking support weighting", () => {
 
     const ranked = getRankedTagInsights(correlations)
     expect(ranked.rewarding[0]?.tag).toBe("alpha")
+  })
+})
+
+describe("observed deltas for a tag with no effect (#46)", () => {
+  it("show no gap on lumpy scores whatever the tag's size", () => {
+    // Scores of exactly 60 on 12% of nights and 82 otherwise. Trimming each
+    // group within itself gave a 5 to 15 night tag about +0.5 points here.
+    const rng = createSeededRng(46)
+    for (const taggedNights of [5, 9, 15]) {
+      let total = 0
+      const runs = 1500
+      for (let run = 0; run < runs; run += 1) {
+        const metrics: DailyMetricRow[] = []
+        const tags: TagEntryRow[] = []
+        for (let index = 0; index < 300 + taggedNights; index += 1) {
+          const date = isoDate(index)
+          metrics.push({
+            date,
+            sleepScore: rng() < 0.12 ? 60 : 82,
+            readinessScore: null,
+            activityScore: null
+          } as DailyMetricRow)
+          if (index < taggedNights) tags.push(tagRow(date, "null"))
+          else tags.push(tagRow(date, "other"))
+        }
+        const delta = calculateTagCorrelations(metrics, tags).find(
+          (correlation) => correlation.tag === "null"
+        )?.deltas.sleepScore
+        total += delta ?? 0
+      }
+      // Each delta is rounded to 0.1, so allow that much on the average.
+      expect(Math.abs(total / runs)).toBeLessThan(0.2)
+    }
   })
 })
