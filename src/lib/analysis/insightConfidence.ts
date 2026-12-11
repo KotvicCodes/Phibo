@@ -1,6 +1,5 @@
 import type { DailyMetricRow, TagEntryRow } from "../db/types"
 
-import type { PrimaryInsightMetric } from "./correlations"
 import { groupTagsByName } from "./shared"
 import {
   benjaminiHochberg,
@@ -25,7 +24,17 @@ export interface InsightConfidenceModel {
   familySize: number
 }
 
-const primaryMetrics: PrimaryInsightMetric[] = ["sleepScore", "readinessScore"]
+// Scores whose observed contrasts can be tested. Insights tests sleep and
+// readiness as one family (its cards are searched from both); Optimal adds
+// activity as a family of its own, so the Insights q-values do not change.
+export type ObservedScoreMetric = keyof Pick<
+  DailyMetricRow,
+  "activityScore" | "readinessScore" | "sleepScore"
+>
+export const insightObservedFamily: ObservedScoreMetric[] = [
+  "sleepScore",
+  "readinessScore"
+]
 
 // The ranked insights are chosen BECAUSE their deltas are extreme, so a raw
 // per-tag p-value is optimistic: the top delta among N candidates clears
@@ -41,24 +50,32 @@ const primaryMetrics: PrimaryInsightMetric[] = ["sleepScore", "readinessScore"]
 const MIN_RESAMPLES = 2000
 const RESAMPLES_PER_FAMILY_MEMBER = 25
 
-// `compactCalendar`: the metrics are a sample that dropped days on purpose
-// (untagged days excluded), so days without a row are left off the
-// permutation calendar instead of becoming gaps (see buildCalendarSeries).
+export interface InsightConfidenceOptions {
+  // The scores tested as one Benjamini-Hochberg family (default: sleep and
+  // readiness, the Insights family).
+  family?: ObservedScoreMetric[]
+  // The metrics are a sample that dropped days on purpose (untagged days
+  // excluded), so days without a row are left off the permutation calendar
+  // instead of becoming gaps (see buildCalendarSeries).
+  compactCalendar?: boolean
+}
+
 export function calculateInsightConfidence(
   metrics: DailyMetricRow[],
   entries: TagEntryRow[],
-  options?: { compactCalendar?: boolean }
+  options: InsightConfidenceOptions = {}
 ): InsightConfidenceModel {
   const pairs: Array<{
     key: string
     tag: string
-    metric: PrimaryInsightMetric
+    metric: ObservedScoreMetric
     dates: Set<string>
     taggedCount: number
     untaggedCount: number
   }> = []
+  const family = options.family ?? insightObservedFamily
   for (const [tag, dates] of groupTagsByName(entries)) {
-    for (const metric of primaryMetrics) {
+    for (const metric of family) {
       let taggedCount = 0
       let untaggedCount = 0
       for (const day of metrics) {
@@ -98,7 +115,7 @@ export function calculateInsightConfidence(
         tagged: pair.dates.has(day.date)
       })),
       pair.dates,
-      { compact: options?.compactCalendar }
+      { compact: options.compactCalendar }
     )
     const test = blockPermutationTestDelta(series.values, series.tagged, {
       resamples,
@@ -125,41 +142,49 @@ export function calculateInsightConfidence(
   return { results, familySize }
 }
 
-// InsightsView is destroyed on every view switch, so the memo lives at
-// module scope, keyed on the input array identities like the model memo.
-let memo: {
-  metrics: DailyMetricRow[]
-  entries: TagEntryRow[]
-  compactCalendar: boolean
-  result: InsightConfidenceModel
-} | null = null
+// InsightsView and OptimalView are destroyed on every view switch, so the
+// memo lives at module scope, one entry per family, keyed on the input
+// array identities and the calendar mode like the model memo.
+const memo = new Map<
+  string,
+  {
+    metrics: DailyMetricRow[]
+    entries: TagEntryRow[]
+    compactCalendar: boolean
+    result: InsightConfidenceModel
+  }
+>()
 
 export function calculateInsightConfidenceMemoized(
   metrics: DailyMetricRow[],
   entries: TagEntryRow[],
-  compactCalendar = false
+  options: InsightConfidenceOptions = {}
 ): InsightConfidenceModel {
-  const cached = peekInsightConfidence(metrics, entries, compactCalendar)
+  const cached = peekInsightConfidence(metrics, entries, options)
   if (cached !== undefined) return cached
-  const result = calculateInsightConfidence(metrics, entries, {
-    compactCalendar
+  const result = calculateInsightConfidence(metrics, entries, options)
+  memo.set((options.family ?? insightObservedFamily).join(","), {
+    metrics,
+    entries,
+    compactCalendar: options.compactCalendar ?? false,
+    result
   })
-  memo = { metrics, entries, compactCalendar, result }
   return result
 }
 
 export function peekInsightConfidence(
   metrics: DailyMetricRow[],
   entries: TagEntryRow[],
-  compactCalendar = false
+  options: InsightConfidenceOptions = {}
 ): InsightConfidenceModel | undefined {
+  const cached = memo.get((options.family ?? insightObservedFamily).join(","))
   if (
-    memo &&
-    memo.metrics === metrics &&
-    memo.entries === entries &&
-    memo.compactCalendar === compactCalendar
+    cached &&
+    cached.metrics === metrics &&
+    cached.entries === entries &&
+    cached.compactCalendar === (options.compactCalendar ?? false)
   ) {
-    return memo.result
+    return cached.result
   }
   return undefined
 }

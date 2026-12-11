@@ -202,7 +202,7 @@ export function createInsightsView(
     (metrics: DailyMetricRow[], entries: TagEntryRow[], compactCalendar: boolean) => {
       insightConfidenceToken += 1
       const token = insightConfidenceToken
-      const cached = peekInsightConfidence(metrics, entries, compactCalendar)
+      const cached = peekInsightConfidence(metrics, entries, { compactCalendar })
       if (cached !== undefined) {
         insightConfidenceModel = cached
         return
@@ -213,7 +213,7 @@ export function createInsightsView(
         insightConfidenceModel = calculateInsightConfidenceMemoized(
           metrics,
           entries,
-          compactCalendar
+          { compactCalendar }
         )
         invalidate()
       })
