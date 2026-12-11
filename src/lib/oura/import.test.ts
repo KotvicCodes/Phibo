@@ -319,6 +319,34 @@ describe("stable source records", () => {
     })
   })
 
+  it("stores zero workouts inside the workout file's span only when one was read", async () => {
+    await importOuraFiles([
+      jsonFile("workout.json", [
+        workout,
+        { ...workout, id: "workout-3", day: "2026-01-03" }
+      ]),
+      jsonFile("dailysleep.json", [
+        { day: "2026-01-01", score: 80 },
+        { day: "2026-01-02", score: 70 },
+        { day: "2026-01-04", score: 72 }
+      ])
+    ])
+    expect(await db.dailyMetrics.get("2026-01-02")).toMatchObject({
+      workoutCalories: 0,
+      workoutCount: 0,
+      workoutMinutes: 0
+    })
+    // Past the last workout the file says nothing.
+    expect((await db.dailyMetrics.get("2026-01-04"))?.workoutCount).toBeNull()
+
+    await importOuraFiles([
+      jsonFile("dailysleep.json", [{ day: "2026-01-05", score: 75 }])
+    ])
+    expect((await db.dailyMetrics.get("2026-01-05"))?.workoutCount).toBeNull()
+    // A later import without workouts keeps the stored zeros.
+    expect((await db.dailyMetrics.get("2026-01-02"))?.workoutCount).toBe(0)
+  })
+
   it("keeps distinct same-day workouts and naps", () => {
     const [row] = mergeDailyMetrics({
       cardiovascularAge: [],

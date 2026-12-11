@@ -175,6 +175,10 @@ export async function importOuraFiles(files: File[]) {
       // arguments overflows the call stack.
       const target = file.kind === "tags" ? tags : metricInput[file.kind]
 
+      if (file.kind === "workouts") {
+        metricInput.workoutsCovered = true
+      }
+
       for (const row of rows) {
         target.push(row)
       }
