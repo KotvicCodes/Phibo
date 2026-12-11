@@ -16,7 +16,7 @@ import {
 } from "./tagEffects"
 
 export const OPTIMAL_MIN_TAGGED_DAYS = 10
-const OPTIMAL_MIN_UNTAGGED_DAYS = 8
+export const OPTIMAL_MIN_UNTAGGED_DAYS = 8
 
 export type ScoreCategory = "activityScore" | "readinessScore" | "sleepScore"
 export type OptimalTarget =
@@ -294,18 +294,33 @@ export function calculateOptimalDay(
             weighted === null
               ? null
               : contributionLevel(weighted, assessment as SteadyStateAssessment)
+          // Leaving the tag out removes the same components weighted by how
+          // often they apply now. That offset is assessed on its own: a tag
+          // on every scored day has nothing to add (absence share 0, so its
+          // added contribution cannot be rated), yet its absence still
+          // costs its full effect.
+          const present = weightedSteadyStateEffect(model, tag, {
+            sameDay: 1 - sameDayShare,
+            nextDay: 1 - nextDayShare
+          })
+          const presentLevel =
+            present === null
+              ? null
+              : contributionLevel(present, assessment as SteadyStateAssessment)
+          if (
+            present !== null &&
+            presentLevel !== null &&
+            meetsMediumConfidence(presentLevel) &&
+            !opposes(present.effect)
+          ) {
+            modelAbsentDeltas[key] = -present.effect
+          }
           if (weighted !== null && level !== null && meetsMediumConfidence(level)) {
             if (opposes(weighted.effect)) {
               usedObservedFallback[key] = true
               return observed
             }
             contributionConfidence[key] = level
-            // The same components weighted by how often they apply now.
-            const present = weightedSteadyStateEffect(model, tag, {
-              sameDay: 1 - sameDayShare,
-              nextDay: 1 - nextDayShare
-            })
-            modelAbsentDeltas[key] = present === null ? 0 : -present.effect
             return weighted.effect
           }
           // The model cannot attest the contribution it would add: treat
@@ -369,22 +384,22 @@ export function calculateOptimalDay(
         (key) =>
           (deltas[key] ?? 0) * (adjustedCategories.has(key) ? 1 : supportScore)
       )
-      // Observed and naive deltas are tagged minus overall, which for a tag
-      // on share p of the scored days is (1 - p) times its tagged minus
-      // untagged contrast; its absence costs p times that contrast, so
-      // -p / (1 - p) times the delta. The eligibility gate keeps 1 - p
-      // away from zero.
+      // Observed and naive offsets for leaving the tag out: the untagged
+      // days' average against the same baseline the present offset uses.
+      // Deriving it from the present delta instead (scaled by -p / (1 - p))
+      // only holds when that delta is a plain-mean contrast, and a trimmed
+      // tagged mean against the plain baseline could then make excluding a
+      // tag raise the estimate past every untagged score. A category whose
+      // delta was rejected (null) contributes nothing either way.
       const rawAbsentDeltas = mapCategories((key) => {
         const modelAbsent = modelAbsentDeltas[key]
-        if (modelAbsent !== null) return modelAbsent
-        const scored = metrics.filter((day) => day[key] != null)
-        const taggedScored = scored.filter((day) => taggedDates.has(day.date))
-        const untaggedShare =
-          scored.length === 0 ? 0 : 1 - taggedScored.length / scored.length
-        if (untaggedShare <= 0) return 0
+        if (modelAbsent !== null && !usedObservedFallback[key]) return modelAbsent
+        if (deltas[key] === null) return 0
+        const untaggedAverage = average(daysWithoutTag.map((day) => day[key]))
+        const overallAverage = baselines[key]
+        if (untaggedAverage === null || overallAverage === null) return 0
         return (
-          (-(1 - untaggedShare) / untaggedShare) *
-          (deltas[key] ?? 0) *
+          (untaggedAverage - overallAverage) *
           (adjustedCategories.has(key) ? 1 : supportScore)
         )
       })
