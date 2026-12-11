@@ -25,6 +25,19 @@ describe("weekly score summary (#22)", () => {
     expect(formatScoreWeekDetail(summary)).toBe("last 7 days · 1 of 7 scored")
   })
 
+  it("anchors on the latest day with data, not a dated empty row", () => {
+    // An export line with only a date is stored as an all-null row; it must
+    // not push the window past the last scored night.
+    const metrics = [
+      day("2026-01-01", 80),
+      { date: "2026-01-10", sleepScore: null, readinessScore: null } as DailyMetricRow
+    ]
+    const summary = summarizeScoreWeek(metrics, "sleepScore", "2026-01-10")
+
+    expect(summary.anchor).toBe("2026-01-01")
+    expect(summary.value).toBe(80)
+  })
+
   it("compares two adjacent 7-day windows", () => {
     const metrics = Array.from({ length: 14 }, (_, index) =>
       day(shiftDate("2026-03-01", index), index < 7 ? 70 : 80)
@@ -56,9 +69,11 @@ describe("weekly score summary (#22)", () => {
   })
 
   it("names the window when none of its days have this score", () => {
-    const metrics = Array.from({ length: 7 }, (_, index) =>
-      day(shiftDate("2026-11-22", index), null)
-    )
+    // Days with other data (readiness) but no sleep score.
+    const metrics = Array.from({ length: 7 }, (_, index) => ({
+      ...day(shiftDate("2026-11-22", index), null),
+      readinessScore: 70
+    }))
     const summary = summarizeScoreWeek(metrics, "sleepScore", "2026-11-28")
 
     expect(summary.value).toBeNull()

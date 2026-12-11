@@ -5,7 +5,7 @@ import {
   benjaminiHochberg,
   confidenceFromPValue,
   hashSeed,
-  blockPermutationTestDelta,
+  blockPermutationTestSteps,
   buildCalendarSeries,
   type ConfidenceLevel
 } from "./stats"
@@ -65,6 +65,24 @@ export function calculateInsightConfidence(
   entries: TagEntryRow[],
   options: InsightConfidenceOptions = {}
 ): InsightConfidenceModel {
+  const steps = insightConfidenceSteps(metrics, entries, options)
+  let step = steps.next()
+  while (!step.done) step = steps.next()
+  return step.value
+}
+
+// The same pass in small steps (a slice of one permutation test each, see
+// blockPermutationTestSteps), so a caller can spread it
+// over several idle callbacks instead of freezing the page for seconds on a
+// long history where most tags have real effects (early stopping never
+// triggers then). Every pair keeps its seed and the shared resample budget,
+// and the q-values are only computed once all p-values exist, so the result
+// is identical to the one-shot call.
+export function* insightConfidenceSteps(
+  metrics: DailyMetricRow[],
+  entries: TagEntryRow[],
+  options: InsightConfidenceOptions = {}
+): Generator<void, InsightConfidenceModel, void> {
   const pairs: Array<{
     key: string
     tag: string
@@ -107,7 +125,9 @@ export function calculateInsightConfidence(
   // Each calendar is built when its test runs, so only one is held at a
   // time. Tag days without a metric row still mark it, so a streak is not
   // broken where no metrics were synced.
-  const pValues = pairs.map((pair) => {
+  const pValues: Array<number | null> = []
+  for (const pair of pairs) {
+    yield
     const series = buildCalendarSeries(
       metrics.map((day) => ({
         date: day.date,
@@ -117,12 +137,16 @@ export function calculateInsightConfidence(
       pair.dates,
       { compact: options.compactCalendar }
     )
-    const test = blockPermutationTestDelta(series.values, series.tagged, {
-      resamples,
-      seed: hashSeed(pair.tag, pair.metric, metrics.length)
-    })
-    return test?.pValue ?? null
-  })
+    const test = yield* blockPermutationTestSteps(
+      series.values,
+      series.tagged,
+      {
+        resamples,
+        seed: hashSeed(pair.tag, pair.metric, metrics.length)
+      }
+    )
+    pValues.push(test?.pValue ?? null)
+  }
   const qValues = benjaminiHochberg(pValues)
 
   const results = new Map<string, InsightPairConfidence>()
@@ -155,6 +179,20 @@ const memo = new Map<
   }
 >()
 
+function remember(
+  metrics: DailyMetricRow[],
+  entries: TagEntryRow[],
+  options: InsightConfidenceOptions,
+  result: InsightConfidenceModel
+) {
+  memo.set((options.family ?? insightObservedFamily).join(","), {
+    metrics,
+    entries,
+    compactCalendar: options.compactCalendar ?? false,
+    result
+  })
+}
+
 export function calculateInsightConfidenceMemoized(
   metrics: DailyMetricRow[],
   entries: TagEntryRow[],
@@ -163,13 +201,40 @@ export function calculateInsightConfidenceMemoized(
   const cached = peekInsightConfidence(metrics, entries, options)
   if (cached !== undefined) return cached
   const result = calculateInsightConfidence(metrics, entries, options)
-  memo.set((options.family ?? insightObservedFamily).join(","), {
-    metrics,
-    entries,
-    compactCalendar: options.compactCalendar ?? false,
-    result
-  })
+  remember(metrics, entries, options, result)
   return result
+}
+
+// Runs the pass in slices of about `budgetMs`: each call does at least one
+// step and stops before a further step would likely overrun the budget
+// (judged by the slowest step so far). Returns the model once the last
+// test ran, null while work remains. The finished model fills the same
+// memo as calculateInsightConfidenceMemoized.
+export function createInsightConfidenceJob(
+  metrics: DailyMetricRow[],
+  entries: TagEntryRow[],
+  options: InsightConfidenceOptions = {}
+) {
+  const steps = insightConfidenceSteps(metrics, entries, options)
+  let slowest = 0
+  return {
+    run(budgetMs: number): InsightConfidenceModel | null {
+      const start = performance.now()
+      let elapsed = 0
+      do {
+        const before = performance.now()
+        const step = steps.next()
+        if (step.done) {
+          remember(metrics, entries, options, step.value)
+          return step.value
+        }
+        const after = performance.now()
+        slowest = Math.max(slowest, after - before)
+        elapsed = after - start
+      } while (elapsed + slowest <= budgetMs)
+      return null
+    }
+  }
 }
 
 export function peekInsightConfidence(

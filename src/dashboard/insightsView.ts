@@ -9,7 +9,7 @@ import {
   getDiscoveryImpact
 } from "../lib/analysis/insightRanking"
 import {
-  calculateInsightConfidenceMemoized,
+  createInsightConfidenceJob,
   peekInsightConfidence,
   type InsightConfidenceModel,
   type InsightPairConfidence
@@ -141,7 +141,9 @@ export function createInsightsView(
   // and corrects across it (Benjamini-Hochberg), because the displayed
   // insights are picked for having extreme deltas and raw p-values on the
   // winners would be optimistic. Testing every tag is too heavy to run
-  // synchronously while rendering, so it runs deferred like the model fits.
+  // synchronously while rendering, so it runs deferred like the model fits,
+  // in slices of about this many milliseconds.
+  const INSIGHT_CONFIDENCE_SLICE_MS = 40
   let insightConfidenceModel: InsightConfidenceModel | null = null
   let insightConfidenceToken = 0
   let insightFamilySize = 0
@@ -208,15 +210,23 @@ export function createInsightsView(
         return
       }
       insightConfidenceModel = null
-      deferToIdle(() => {
+      // One test per tag and score, run in slices across idle callbacks so
+      // a long history with many real effects cannot freeze the page. The
+      // job starts in the first slice, so a view closed before it does no
+      // work at all.
+      let job: ReturnType<typeof createInsightConfidenceJob> | null = null
+      const runSlice = () => {
         if (token !== insightConfidenceToken) return
-        insightConfidenceModel = calculateInsightConfidenceMemoized(
-          metrics,
-          entries,
-          { compactCalendar }
-        )
+        job ??= createInsightConfidenceJob(metrics, entries, { compactCalendar })
+        const result = job.run(INSIGHT_CONFIDENCE_SLICE_MS)
+        if (result === null) {
+          deferToIdle(runSlice)
+          return
+        }
+        insightConfidenceModel = result
         invalidate()
-      })
+      }
+      deferToIdle(runSlice)
     }
   )
 
@@ -812,7 +822,11 @@ export function createInsightsView(
           pooledSteadyStateConfidence([sleepEffects, readinessEffects])
         )
       : []
-    const summaries = getSummaries(analysisMetrics)
+    // The weekly cards summarize the scores themselves, not a tag contrast,
+    // so they read every imported day: the exclude-untagged setting would
+    // otherwise count excluded days as unscored and anchor the window on
+    // the latest tagged day instead of the latest day with data.
+    const summaries = getSummaries(dailyMetrics)
 
     return [
       h(

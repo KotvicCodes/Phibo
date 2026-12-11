@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from "vitest"
 import { calculateExploreConfidenceMemoized } from "../lib/analysis/exploreConfidence"
-import { calculateInsightConfidenceMemoized } from "../lib/analysis/insightConfidence"
+import {
+  calculateInsightConfidenceMemoized,
+  createInsightConfidenceJob
+} from "../lib/analysis/insightConfidence"
 import { calculateTagEffectsMemoized } from "../lib/analysis/tagEffects"
 import type { DailyMetricRow, TagEntryRow } from "../lib/db/types"
 import { createExploreView } from "./exploreView"
@@ -21,7 +24,9 @@ vi.mock("../lib/analysis/exploreConfidence", async (original) => ({
 }))
 vi.mock("../lib/analysis/insightConfidence", async (original) => ({
   ...await original<typeof import("../lib/analysis/insightConfidence")>(),
-  peekInsightConfidence: () => undefined, calculateInsightConfidenceMemoized: vi.fn(() => null)
+  peekInsightConfidence: () => undefined,
+  createInsightConfidenceJob: vi.fn(() => ({ run: () => ({ results: new Map(), familySize: 0 }) })),
+  calculateInsightConfidenceMemoized: vi.fn(() => ({ results: new Map(), familySize: 0 }))
 }))
 
 const metrics: DailyMetricRow[] = ["2025-01-01", "2025-01-02"].map((date) => ({
@@ -70,6 +75,7 @@ it.each(views.flatMap((name) => [false, true].map((started) => ({ name, started 
   while (idle.length) idle.shift()!()
   expect(calculateTagEffectsMemoized).not.toHaveBeenCalled()
   expect(calculateExploreConfidenceMemoized).not.toHaveBeenCalled()
+  expect(createInsightConfidenceJob).not.toHaveBeenCalled()
   expect(calculateInsightConfidenceMemoized).not.toHaveBeenCalled()
   expect(invalidate).not.toHaveBeenCalled()
 })
