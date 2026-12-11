@@ -46,6 +46,34 @@ function sleepImpact(days: ExploreDay[]) {
 }
 
 describe("calculateExploreMetricImpacts effect size", () => {
+  it("uses the unrounded gap on small-scale metrics", () => {
+    // Avg MET: tagged mean 1.54, other mean 1.50, both with sample sd 0.15.
+    // Rounding the gap to 0.1 first used to turn d = 0.27 into 0.
+    const spread = [-0.15, 0.15]
+    const days: ExploreDay[] = []
+    const push = (value: number, matches: boolean) => {
+      days.push({
+        date: isoDate(days.length),
+        matches,
+        metric: {
+          date: isoDate(days.length),
+          averageMetMinutes: value
+        } as DailyMetricRow,
+        tags: []
+      })
+    }
+    for (let i = 0; i < 20; i += 1) {
+      push(1.54 + spread[i % 2], true)
+      push(1.5 + spread[i % 2], false)
+    }
+    const impact = calculateExploreMetricImpacts(days).find(
+      (row) => row.metric.key === "averageMetMinutes"
+    )!
+
+    expect(impact.delta).toBe(0.04)
+    expect(impact.effectSize).toBeCloseTo(0.04 / Math.sqrt(0.0225 * 20 / 19), 2)
+  })
+
   it("divides the delta by the within-group spread", () => {
     // Both groups spread by the same sample sd of sqrt(20/3) = 2.582, and the
     // group means sit 10 points apart, so Cohen's d is 10 / 2.582 = 3.87.

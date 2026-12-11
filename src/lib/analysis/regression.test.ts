@@ -115,6 +115,36 @@ describe("fitRidge", () => {
     expect(shifted.coefficients[1]).toBeCloseTo(base.coefficients[1], 8)
   })
 
+  it("leaves unpenalized columns unshrunk while penalizing the rest", () => {
+    // Column 0 is a tag, column 1 a control; both carry real effects. A huge
+    // lambda shrinks the tag toward zero but must leave the control at its
+    // least-squares value, so the control is held fully constant.
+    const { rows, outcomes } = synthetic(12, 300, [5, -4], 70, 0)
+    const ols = fitRidge(rows, outcomes, { lambda: 1e-9 })!
+    const fit = fitRidge(rows, outcomes, {
+      lambda: 1e4,
+      penalized: [true, false]
+    })!
+    expect(Math.abs(fit.coefficients[0])).toBeLessThan(0.5)
+    // The control only absorbs what the shrunk tag gives up through their
+    // small sample correlation, so it stays at the noiseless -4.
+    expect(ols.coefficients[1]).toBeCloseTo(-4, 6)
+    expect(fit.coefficients[1]).toBeCloseTo(-4, 0)
+    expect(fit.standardErrors.every((value) => Number.isFinite(value))).toBe(true)
+  })
+
+  it("fits exactly collinear unpenalized controls without failing", () => {
+    const { rows, outcomes } = synthetic(13, 120, [5, 2], 70, 2)
+    const withTwin = rows.map((row) => [...row, row[1]])
+    const fit = fitRidge(withTwin, outcomes, {
+      lambda: 4,
+      penalized: [true, false, false]
+    })
+    expect(fit).not.toBeNull()
+    expect(fit!.coefficients[1] + fit!.coefficients[2]).toBeCloseTo(2, 0)
+    expect(Number.isFinite(fit!.coefficients[0])).toBe(true)
+  })
+
   it("gives a constant column a zero coefficient without NaN", () => {
     const { rows, outcomes } = synthetic(6, 100, [5], 70, 2)
     const withConstant = rows.map((row) => [...row, 1])

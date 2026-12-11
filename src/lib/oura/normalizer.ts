@@ -63,6 +63,10 @@ export interface OuraMetricInput {
   smoothedCardiovascularAge: OuraDailySummary[]
   vo2Max: OuraDailySummary[]
   workouts: OuraRecord[]
+  // True when the input includes a workout source, so days without a
+  // workout record inside the source's span mean zero workouts rather than
+  // unknown.
+  workoutsCovered?: boolean
 }
 
 const resilienceLevelScores = new Map([
@@ -366,6 +370,7 @@ export function mergeDailyMetrics(input: OuraMetricInput) {
       getWeightedSessionAverage(sessions, "average_hrv", "AverageHrv") ??
       row.averageHrv
     row.sleepEfficiency =
+      getCombinedSleepEfficiency(sessions) ??
       getWeightedSessionAverage(sessions, "efficiency", "Efficiency") ??
       row.sleepEfficiency
     row.awakeMinutes =
@@ -411,6 +416,39 @@ export function mergeDailyMetrics(input: OuraMetricInput) {
       getString(mainSession, "updated_at", "UpdatedAt", "InsertedDate") ??
       row.sourceUpdatedAt
   })
+
+  if (input.workoutsCovered) {
+    // A workout source lists every workout in the span it covers, so a day
+    // inside that span without one had none. Without the zeros, workout
+    // averages would only compare workout days with workout days ("per
+    // workout day" rather than "per day"). The span runs from the first to
+    // the last workout in the source: days outside it (or every day, for a
+    // source with no workouts) stay unknown, so an older or partial workout
+    // file never overwrites stored totals with zeros. Days that do have a
+    // workout keep null minutes or calories when the records lack them;
+    // those are unknown, not zero.
+    let firstWorkoutDay: string | null = null
+    let lastWorkoutDay: string | null = null
+    for (const record of input.workouts) {
+      const day = getRecordDay(record)
+      if (!day) continue
+      if (firstWorkoutDay === null || day < firstWorkoutDay) firstWorkoutDay = day
+      if (lastWorkoutDay === null || day > lastWorkoutDay) lastWorkoutDay = day
+    }
+    if (firstWorkoutDay !== null && lastWorkoutDay !== null) {
+      for (const row of rowsByDate.values()) {
+        if (
+          row.workoutCount == null &&
+          row.date >= firstWorkoutDay &&
+          row.date <= lastWorkoutDay
+        ) {
+          row.workoutCount = 0
+          row.workoutMinutes = 0
+          row.workoutCalories = 0
+        }
+      }
+    }
+  }
 
   return Array.from(rowsByDate.values()).sort((left, right) =>
     left.date.localeCompare(right.date)
@@ -741,6 +779,38 @@ function getSessionMin(
     .filter((value): value is number => value !== null)
 
   return values.length > 0 ? Math.min(...values) : null
+}
+
+// Efficiency is a ratio (sleep / time in bed), so several sessions combine
+// as total sleep over total time in bed. Averaging the per-session ratios
+// weighted by sleep time would overweight the efficient sessions. A single
+// session keeps Oura's own value; days where a session lacks either
+// duration fall back to the weighted average.
+function getCombinedSleepEfficiency(sessions: OuraRecord[]) {
+  if (sessions.length < 2) {
+    return null
+  }
+
+  let sleepTotal = 0
+  let bedTotal = 0
+
+  for (const session of sessions) {
+    const sleep = getNumber(
+      session,
+      "total_sleep_duration",
+      "TotalSleepDuration"
+    )
+    const bed = getNumber(session, "time_in_bed", "TimeInBed")
+
+    if (sleep === null || bed === null || bed <= 0 || sleep < 0) {
+      return null
+    }
+
+    sleepTotal += sleep
+    bedTotal += bed
+  }
+
+  return Math.round(Math.min(sleepTotal / bedTotal, 1) * 1000) / 10
 }
 
 function getWeightedSessionAverage(
