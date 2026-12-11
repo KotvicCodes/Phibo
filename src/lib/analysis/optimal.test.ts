@@ -373,6 +373,115 @@ describe("calculateOptimalDay adjusted mode", () => {
     expect(row.deltas.sleepScore).toBeCloseTo(0.5, 1)
   })
 
+  it("credits leaving a harmful tag out of the optimal day (#47)", () => {
+    // A -5 tag on every 3rd day is never selected. The baseline carries its
+    // -5/3, which the optimal day (where it is absent) should win back.
+    const { metrics, tags } = build({ tagEvery: { alcohol: 3 }, noiseSpread: 16 })
+    const model = mockModel([
+      mockEffect({ tag: "alcohol", sameDayEffect: -5, sameDayConfidence: "high" })
+    ])
+    const result = calculateOptimalDay(metrics, tags, {
+      target: "sleep",
+      adjustedModels: { sleepScore: model }
+    })
+    const alcohol = result.otherEligibleTags.find((item) => item.tag === "alcohol")!
+    expect(result.contributions.some((item) => item.tag === "alcohol")).toBe(false)
+    expect(result.estimateDeltas.sleepScore as number).toBeGreaterThan(1)
+    // Adding it back costs its whole effect, not just (1 - p) of it.
+    expect(alcohol.targetImpact).toBeLessThan(-4)
+  })
+
+  it("charges the full effect for excluding a near-daily habit (#47)", () => {
+    const days = 120
+    const { metrics } = build({ days, noiseSpread: 16 })
+    const tags: TagEntryRow[] = []
+    for (let i = 0; i < days - 10; i += 1) tags.push(tagRow(isoDate(i), "daily"))
+    const model = mockModel([
+      mockEffect({ tag: "daily", sameDayEffect: 6, sameDayConfidence: "high" })
+    ])
+    const options = { target: "sleep" as const, adjustedModels: { sleepScore: model } }
+    const kept = calculateOptimalDay(metrics, tags, options)
+    const dropped = calculateOptimalDay(metrics, tags, {
+      ...options,
+      excludedTags: ["daily"]
+    })
+    // Kept it adds 6 * 10/120 = 0.5 over the baseline; dropped it removes
+    // 6 * 110/120 = 5.5 (before saturation), instead of leaving the
+    // estimate at the baseline.
+    expect(
+      (kept.estimates.sleepScore as number) - (dropped.estimates.sleepScore as number)
+    ).toBeGreaterThan(4)
+  })
+
+  it("never lets excluding a tag lift the estimate past its untagged days (#47 review)", () => {
+    // 40 tagged days (36 at 70, 4 at 100) and 8 untagged days at 69. The
+    // present delta compares a trimmed tagged mean with the plain baseline,
+    // so deriving the absent offset from it gave +11.7 points for leaving
+    // the tag out, although every untagged day scores below the baseline.
+    const metrics: DailyMetricRow[] = []
+    const tags: TagEntryRow[] = []
+    for (let i = 0; i < 48; i += 1) {
+      const date = isoDate(i)
+      const tagged = i < 40
+      if (tagged) tags.push(tagRow(date, "habit"))
+      metrics.push({
+        date,
+        sleepScore: tagged ? (i < 36 ? 70 : 100) : 69,
+        readinessScore: null,
+        activityScore: null
+      } as DailyMetricRow)
+    }
+    const dropped = calculateOptimalDay(metrics, tags, {
+      target: "sleep",
+      excludedTags: ["habit"]
+    })
+    const baseline = (36 * 70 + 4 * 100 + 8 * 69) / 48
+    expect(dropped.estimates.sleepScore as number).toBeLessThanOrEqual(
+      Math.round(baseline * 10) / 10
+    )
+  })
+
+  it("charges a tag on every scored day its full effect when excluded (#47 review)", () => {
+    // The tag is on all 100 days with a sleep score; 20 more days carry
+    // only readiness, so the tag is eligible but its absence share among
+    // scored days is 0. Its added contribution cannot be rated, yet leaving
+    // it out must still remove its same-day effect.
+    const metrics: DailyMetricRow[] = []
+    const tags: TagEntryRow[] = []
+    const rng = createSeededRng(4)
+    for (let i = 0; i < 120; i += 1) {
+      const date = isoDate(i)
+      const scored = i < 100
+      if (scored) tags.push(tagRow(date, "daily"))
+      metrics.push({
+        date,
+        sleepScore: scored ? 70 + (rng() - 0.5) * 16 : null,
+        readinessScore: 70,
+        activityScore: null
+      } as DailyMetricRow)
+    }
+    const model: TagEffectsModel = {
+      ...mockModel([
+        mockEffect({
+          tag: "daily",
+          sameDayEffect: 6,
+          sameDayConfidence: "high",
+          sameDayIndex: 0
+        })
+      ]),
+      covariance: [[1]]
+    }
+    const options = { target: "sleep" as const, adjustedModels: { sleepScore: model } }
+    const kept = calculateOptimalDay(metrics, tags, options)
+    const dropped = calculateOptimalDay(metrics, tags, {
+      ...options,
+      excludedTags: ["daily"]
+    })
+    expect(
+      (kept.estimates.sleepScore as number) - (dropped.estimates.sleepScore as number)
+    ).toBeGreaterThan(3)
+  })
+
   it("sums adjusted deltas plainly instead of damping them", () => {
     // Two disjoint tags, boost 6 each, p = 1/4, no noise. The naive delta
     // for each tag is 3 (the other tag lifts the shared baseline by 1.5,
