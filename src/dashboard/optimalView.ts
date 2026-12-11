@@ -1,6 +1,7 @@
 import {
   calculateOptimalDay,
   OPTIMAL_MIN_TAGGED_DAYS,
+  OPTIMAL_MIN_UNTAGGED_DAYS,
   optimalTargets,
   scoreCategories,
   type OptimalTarget,
@@ -690,7 +691,7 @@ function methodDetails() {
       h(
         "li",
         null,
-        "The optimal day has its tags on every day and every other tag on none. A tag you already log on most days adds little when kept, because the baseline already includes it, but leaving it out costs its effect on all the days you do log it. Likewise a harmful tag that is left out wins back what it costs you now."
+        `The optimal day has its tags on every day and every other eligible tag on none; tags with fewer than ${OPTIMAL_MIN_TAGGED_DAYS} tagged or ${OPTIMAL_MIN_UNTAGGED_DAYS} untagged nights are kept at their usual rate. A tag you already log on most days adds little when kept, because the baseline already includes it, but leaving it out costs its effect on all the days you do log it. Likewise a harmful tag that is left out wins back what it costs you now.`
       ),
       " ",
       h(
