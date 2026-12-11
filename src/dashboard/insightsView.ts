@@ -198,10 +198,13 @@ export function createInsightsView(
   )
 
   const scheduleInsightConfidence = memo(
-    (metrics: DailyMetricRow[], entries: TagEntryRow[]) => {
+    // compactCalendar: the exclude-untagged setting dropped days, so the
+    // permutation calendar skips missing days instead of treating them as
+    // unscored gaps.
+    (metrics: DailyMetricRow[], entries: TagEntryRow[], compactCalendar: boolean) => {
       insightConfidenceToken += 1
       const token = insightConfidenceToken
-      const cached = peekInsightConfidence(metrics, entries)
+      const cached = peekInsightConfidence(metrics, entries, { compactCalendar })
       if (cached !== undefined) {
         insightConfidenceModel = cached
         return
@@ -214,7 +217,7 @@ export function createInsightsView(
       let job: ReturnType<typeof createInsightConfidenceJob> | null = null
       const runSlice = () => {
         if (token !== insightConfidenceToken) return
-        job ??= createInsightConfidenceJob(metrics, entries)
+        job ??= createInsightConfidenceJob(metrics, entries, { compactCalendar })
         const result = job.run(INSIGHT_CONFIDENCE_SLICE_MS)
         if (result === null) {
           deferToIdle(runSlice)
@@ -751,7 +754,13 @@ export function createInsightsView(
     const { analysisMetrics, analysisEntries, dailyMetrics } = props
 
     correlations = getCorrelations(analysisMetrics, analysisEntries)
-    scheduleInsightConfidence(analysisMetrics, analysisEntries)
+    // Fewer analysis days than imported days means the exclude-untagged
+    // setting dropped some.
+    scheduleInsightConfidence(
+      analysisMetrics,
+      analysisEntries,
+      analysisMetrics.length < dailyMetrics.length
+    )
     scheduleTagEffects(dailyMetrics, analysisEntries)
 
     // Cards rank by the model's guarded adjusted effects once BOTH deferred

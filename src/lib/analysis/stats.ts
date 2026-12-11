@@ -84,8 +84,11 @@ export interface BlockPermutationOptions {
 // alignment with the scores is broken. The block length grows with the
 // joint persistence of the tag and the score (see estimateBlockLength);
 // with no persistence it is one day, which is the ordinary permutation
-// test. Missing days (no score, or left out of the analysis) stay as gaps
-// in the calendar, so blocks never close a gap.
+// test. Unscored days stay as gaps in the calendar, so blocks never close a
+// gap. Days left out of the analysis should not be laid out at all (see
+// buildCalendarSeries' `compact`): the tag can never fall on them, so
+// letting the shuffled tag land there only drops tagged values from the
+// resamples and widens the null distribution.
 //
 // `values` and `tagged` hold one entry per calendar day; a missing score is
 // NaN. A resample costs O(tagged days + winsorized tail), plus one draw per
@@ -276,35 +279,39 @@ export function* blockPermutationTestSteps(
       markedRanks.push(rank)
     }
 
-    drawn += 1
     const majorityCount = sortedValues.length - minorityValues.length
-    let isHit = true
 
-    if (minorityValues.length > 0 && majorityCount > 0) {
-      const minorityMean = winsorizedMeanOfFinite(
-        minorityValues,
-        fraction
-      ) as number
-      const majorityMean = walkWinsorizedMean(
-        sortedValues,
-        marked,
-        majorityCount,
-        total - minoritySum,
-        fraction
-      )
-      const shuffledDelta = minorityIsTagged
-        ? minorityMean - majorityMean
-        : majorityMean - minorityMean
-      isHit = Math.abs(shuffledDelta) >= observedMagnitude - tolerance
+    // A draw that leaves either side without scores has no contrast. It is
+    // left out rather than counted as a hit, which would inflate p.
+    if (minorityValues.length === 0 || majorityCount === 0) {
+      for (const rank of markedRanks) marked[rank] = 0
+      continue
+    }
 
-      if (options?.inspectResample) {
-        const majority = sortedValues.filter((_, rank) => !marked[rank])
-        options.inspectResample({
-          tagged: minorityIsTagged ? [...minorityValues] : majority,
-          untagged: minorityIsTagged ? majority : [...minorityValues],
-          delta: shuffledDelta
-        })
-      }
+    drawn += 1
+    const minorityMean = winsorizedMeanOfFinite(
+      minorityValues,
+      fraction
+    ) as number
+    const majorityMean = walkWinsorizedMean(
+      sortedValues,
+      marked,
+      majorityCount,
+      total - minoritySum,
+      fraction
+    )
+    const shuffledDelta = minorityIsTagged
+      ? minorityMean - majorityMean
+      : majorityMean - minorityMean
+    const isHit = Math.abs(shuffledDelta) >= observedMagnitude - tolerance
+
+    if (options?.inspectResample) {
+      const majority = sortedValues.filter((_, rank) => !marked[rank])
+      options.inspectResample({
+        tagged: minorityIsTagged ? [...minorityValues] : majority,
+        untagged: minorityIsTagged ? majority : [...minorityValues],
+        delta: shuffledDelta
+      })
     }
 
     for (const rank of markedRanks) marked[rank] = 0
@@ -531,9 +538,16 @@ const MAX_CALENDAR_GAP_DAYS = 366
 // those inside the rows' span become tagged gaps, adding no score and not
 // widening the calendar. Empty stretches longer than MAX_CALENDAR_GAP_DAYS
 // are shortened to it.
+//
+// `compact` is for samples that dropped days on purpose (the "exclude
+// untagged days" setting): days without a row are then not in the sample
+// rather than unscored, so they get no slot and the known days sit next
+// to each other in calendar order. Rows with a missing value and tag days
+// without a row still become gaps, since the tag can fall on those.
 export function buildCalendarSeries(
   rows: Array<{ date: string; value: number | null | undefined; tagged: boolean }>,
-  taggedDates?: Iterable<string>
+  taggedDates?: Iterable<string>,
+  options?: { compact?: boolean }
 ) {
   const dayNumber = (date: string) => {
     const [year, month, day] = date.split("-").map(Number)
@@ -559,7 +573,9 @@ export function buildCalendarSeries(
   let slot = 0
   known.forEach((number, index) => {
     if (index > 0) {
-      slot += Math.min(number - known[index - 1], MAX_CALENDAR_GAP_DAYS + 1)
+      slot += options?.compact
+        ? 1
+        : Math.min(number - known[index - 1], MAX_CALENDAR_GAP_DAYS + 1)
     }
     slotOf.set(number, slot)
   })
@@ -670,12 +686,19 @@ export function confidenceFromEffectSe(
   // non-zero effect is maximally significant (infinite ratio), mirroring the
   // p-value path where p approaching zero reads high, not low. Only a zero
   // effect with zero error is genuinely uninformative.
-  const ratio =
-    standardError === 0
-      ? effect === 0
-        ? 0
-        : Number.POSITIVE_INFINITY
-      : Math.abs(effect) / standardError
-  const strength = ratio > 2 ? "high" : ratio > 1.3 ? "medium" : "none"
-  return confidenceFromCounts(strength, taggedCount, untaggedCount)
+  if (standardError === 0) {
+    return confidenceFromCounts(
+      effect === 0 ? "none" : "high",
+      taggedCount,
+      untaggedCount
+    )
+  }
+  // The same two-sided p cuts (0.05 and 0.15) every other badge uses, so a
+  // z-score earns the same level here as anywhere else: z = 1.96 and 1.44,
+  // not the looser 2 and 1.3 this used to apply.
+  return confidenceFromPValue(
+    normalPValueFromZ(effect / standardError),
+    taggedCount,
+    untaggedCount
+  )
 }

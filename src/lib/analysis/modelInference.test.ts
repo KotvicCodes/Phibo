@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest"
 
 import type { DailyMetricRow, TagEntryRow } from "../db/types"
 import { calculateTagCorrelations } from "./correlations"
-import { calculateInsightConfidence } from "./insightConfidence"
+import {
+  calculateInsightConfidence,
+  type InsightConfidenceModel
+} from "./insightConfidence"
 import { getAdjustedTagInsights, getDiscoveryImpact } from "./insightRanking"
 import { calculateOptimalDay } from "./optimal"
 import { createSeededRng } from "./stats"
@@ -26,6 +29,20 @@ function gaussian(rng: () => number) {
 
 function sleepDay(date: string, sleepScore: number | null): DailyMetricRow {
   return { date, sleepScore, readinessScore: null, activityScore: null } as DailyMetricRow
+}
+
+// An observed-confidence result marking the given "tag-metric" pairs as
+// significant, for the Optimal conflict guard.
+function significantObserved(keys: string[]): InsightConfidenceModel {
+  return {
+    results: new Map(
+      keys.map((key) => [
+        key,
+        { level: "high", pValue: 0.001, qValue: 0.01, taggedCount: 30, untaggedCount: 90 }
+      ])
+    ),
+    familySize: keys.length
+  }
 }
 
 describe("unidentifiable contrasts (#11)", () => {
@@ -425,7 +442,8 @@ describe("second review follow-ups", () => {
     const result = calculateOptimalDay(metrics, tags, {
       target: "sleep",
       includedTags: ["tea"],
-      adjustedModels: { sleepScore: model }
+      adjustedModels: { sleepScore: model },
+      observedConfidence: { sleepScore: significantObserved(["tea-sleepScore"]) }
     })
     const row = [...result.contributions, ...result.otherEligibleTags].find(
       (candidate) => candidate.tag === "tea"
@@ -734,5 +752,73 @@ describe("third review follow-ups", () => {
 
     expect(row?.deltas.sleepScore).toBeCloseTo(2, 5)
     expect(row?.confidences.sleepScore).toBe("high")
+  })
+})
+
+describe("unpenalized controls (#58) and the lambda grid (#59)", () => {
+  function weekday(date: string) {
+    return new Date(`${date}T12:00:00`).getDay()
+  }
+
+  it("does not credit a weekend-heavy null tag with the weekend dip", () => {
+    // Weekends score 5 lower; the tag has no effect but is logged on 70% of
+    // weekend days and 10% of weekdays. Penalized weekday columns used to
+    // hand it about -0.8 points and a medium+ badge in about 30% of fits.
+    let total = 0
+    let mediumOrHigh = 0
+    const runs = 60
+    for (let run = 0; run < runs; run += 1) {
+      const rng = createSeededRng(run + 7)
+      const metrics: DailyMetricRow[] = []
+      const tags: TagEntryRow[] = []
+      for (let index = 0; index < 180; index += 1) {
+        const date = isoDate(index)
+        const weekend = weekday(date) === 0 || weekday(date) === 6
+        metrics.push(sleepDay(date, 75 - (weekend ? 5 : 0) + 5 * gaussian(rng)))
+        if (rng() < (weekend ? 0.7 : 0.1)) tags.push(tagRow(date, "weekend"))
+        if (rng() < 0.2) tags.push(tagRow(date, "other"))
+      }
+      const effect = calculateTagEffects(metrics, tags, "sleepScore")!.effects.get(
+        "weekend"
+      )!
+      total += effect.sameDayEffect ?? 0
+      if (
+        effect.sameDayConfidence === "medium" ||
+        effect.sameDayConfidence === "high"
+      ) {
+        mediumOrHigh += 1
+      }
+    }
+    expect(Math.abs(total / runs)).toBeLessThan(0.3)
+    expect(mediumOrHigh / runs).toBeLessThan(0.15)
+  })
+
+  it("lets cross-validation settle inside the grid on clear effects", () => {
+    // Tag A (30% of days, -6) and B (20%, +4), noise SD 7, one year. The old
+    // grid, [1, 4, 16, 64] with penalized controls, picked 64 in 98 of 100
+    // fits, so the grid edge decided, not the data.
+    let atOldTop = 0
+    let atTop = 0
+    const runs = 40
+    for (let run = 0; run < runs; run += 1) {
+      const rng = createSeededRng(run + 99)
+      const metrics: DailyMetricRow[] = []
+      const tags: TagEntryRow[] = []
+      for (let index = 0; index < 365; index += 1) {
+        const date = isoDate(index)
+        const a = rng() < 0.3
+        const b = rng() < 0.2
+        metrics.push(
+          sleepDay(date, 75 + (a ? -6 : 0) + (b ? 4 : 0) + 7 * gaussian(rng))
+        )
+        if (a) tags.push(tagRow(date, "A"))
+        if (b) tags.push(tagRow(date, "B"))
+      }
+      const model = calculateTagEffects(metrics, tags, "sleepScore")!
+      if (model.lambda >= 64) atOldTop += 1
+      if (model.lambda >= 1024) atTop += 1
+    }
+    expect(atOldTop / runs).toBeLessThan(0.5)
+    expect(atTop / runs).toBeLessThan(0.1)
   })
 })
