@@ -1,4 +1,3 @@
-import { WINSORIZE_FRACTION, winsorizedMeanOfFinite } from "./shared"
 
 export type ConfidenceLevel = "high" | "medium" | "low"
 
@@ -34,8 +33,8 @@ export function hashSeed(...parts: Array<string | number>): number {
 }
 
 export interface PermutationResult {
-  // The observed tagged-minus-untagged contrast of per-group winsorized
-  // means: the same statistic the views display.
+  // The observed tagged-minus-untagged contrast of plain means: the same
+  // statistic the views display.
   delta: number
   pValue: number
   // Resamples actually drawn; fewer than requested when the test stopped
@@ -52,7 +51,6 @@ const STOP_AFTER_HITS = 20
 
 export interface BlockPermutationOptions {
   blockLength?: number
-  fraction?: number
   resamples?: number
   seed?: number
   stopAfterHits?: number
@@ -72,9 +70,9 @@ export interface BlockPermutationOptions {
 // Permutation test of a tag's observed contrast on calendar-ordered daily
 // data that respects serial dependence.
 //
-// The statistic is the difference of per-group winsorized means
-// (winsorizedMeanOfFinite on each side), exactly what the Insights and
-// Explore deltas show, so the badge tests the number on screen.
+// The statistic is the difference of the two groups' plain means, exactly
+// what the Insights and Explore deltas show, so the badge tests the number
+// on screen.
 //
 // Shuffling single days assumes they are exchangeable, which fails for
 // persistent scores and habits: a tag that runs in streaks lined up against
@@ -91,11 +89,9 @@ export interface BlockPermutationOptions {
 // resamples and widens the null distribution.
 //
 // `values` and `tagged` hold one entry per calendar day; a missing score is
-// NaN. A resample costs O(tagged days + winsorized tail), plus one draw per
-// block when blocks span several days, not O(days): the smaller group's
-// mapped values are winsorized directly and the larger group's winsorized
-// mean comes from walking a presorted value list past the smaller group's
-// members.
+// NaN. A resample costs O(tagged days), plus one draw per block when
+// blocks span several days, not O(days): only the smaller group's values
+// are mapped, and the larger group's mean comes from the remaining total.
 export function blockPermutationTestDelta(
   values: number[],
   tagged: boolean[],
@@ -122,7 +118,6 @@ export function* blockPermutationTestSteps(
   options?: BlockPermutationOptions
 ): Generator<void, PermutationResult | null, void> {
   const n = Math.min(values.length, tagged.length)
-  const fraction = options?.fraction ?? WINSORIZE_FRACTION
   const present: number[] = []
   const taggedValues: number[] = []
   const untaggedValues: number[] = []
@@ -141,9 +136,7 @@ export function* blockPermutationTestSteps(
 
   if (taggedValues.length === 0 || untaggedValues.length === 0) return null
 
-  const delta =
-    (winsorizedMeanOfFinite(taggedValues, fraction) as number) -
-    (winsorizedMeanOfFinite(untaggedValues, fraction) as number)
+  const delta = mean(taggedValues) - mean(untaggedValues)
   const observedMagnitude = Math.abs(delta)
   const tolerance = 1e-9 * Math.max(1, observedMagnitude)
   const blockLength = Math.max(
@@ -156,7 +149,8 @@ export function* blockPermutationTestSteps(
     return { delta, pValue: 1, resamples: 0, blockLength }
   }
 
-  // Ranks of the present values, for the larger group's walk.
+  // Ranks of the present values: a mapped position without one has no
+  // score, and the test seam rebuilds the larger group from them.
   const order = [...present].sort(
     (left, right) => values[left] - values[right] || left - right
   )
@@ -289,17 +283,8 @@ export function* blockPermutationTestSteps(
     }
 
     drawn += 1
-    const minorityMean = winsorizedMeanOfFinite(
-      minorityValues,
-      fraction
-    ) as number
-    const majorityMean = walkWinsorizedMean(
-      sortedValues,
-      marked,
-      majorityCount,
-      total - minoritySum,
-      fraction
-    )
+    const minorityMean = minoritySum / minorityValues.length
+    const majorityMean = (total - minoritySum) / majorityCount
     const shuffledDelta = minorityIsTagged
       ? minorityMean - majorityMean
       : majorityMean - minorityMean
@@ -334,46 +319,10 @@ export function* blockPermutationTestSteps(
   }
 }
 
-// Winsorized mean of the unmarked values in `sortedValues` (ascending),
-// given their count and sum: the k lowest and k highest are clamped to the
-// next value inward, matching winsorizedMeanOfFinite.
-function walkWinsorizedMean(
-  sortedValues: number[],
-  marked: Uint8Array,
-  count: number,
-  sum: number,
-  fraction: number
-) {
-  const k = Math.floor(fraction * count)
-  if (k === 0) return sum / count
-
-  let lowSum = 0
-  let low = 0
-  let seen = 0
-  for (let index = 0; index < sortedValues.length; index += 1) {
-    if (marked[index]) continue
-    if (seen === k) {
-      low = sortedValues[index]
-      break
-    }
-    lowSum += sortedValues[index]
-    seen += 1
-  }
-
-  let highSum = 0
-  let high = 0
-  seen = 0
-  for (let index = sortedValues.length - 1; index >= 0; index -= 1) {
-    if (marked[index]) continue
-    if (seen === k) {
-      high = sortedValues[index]
-      break
-    }
-    highSum += sortedValues[index]
-    seen += 1
-  }
-
-  return (sum - lowSum + k * low - highSum + k * high) / count
+function mean(values: number[]) {
+  let sum = 0
+  for (const value of values) sum += value
+  return sum / values.length
 }
 
 // Block length for blockPermutationTestDelta. The variance of a mean

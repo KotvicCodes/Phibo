@@ -1,4 +1,4 @@
-import { winsorizedMean } from "../lib/analysis/shared"
+import { average } from "../lib/analysis/shared"
 import type { DailyMetricRow } from "../lib/db/types"
 
 export type InsightComparisonMetric = keyof Pick<
@@ -28,17 +28,16 @@ export const insightComparisonMetrics: Array<
 
 // The tagged-vs-other average comparison behind the Insights detail bars
 // and the Explore score panel; both views split the days their own way and
-// share the averaging and delta rounding here. Each side is winsorized
-// within itself so a single extreme night cannot swing the delta (and its
-// rewarding vs concerning read) far. Winsorizing per group, not against the
-// pooled extremes, keeps a genuinely strong effect from being clamped away.
+// share the averaging and delta rounding here. Both sides are plain
+// averages, so a tag with no effect shows no gap whatever the group sizes
+// (see the note in lib/analysis/shared.ts).
 export function buildMetricComparison(
   taggedDays: DailyMetricRow[],
   otherDays: DailyMetricRow[],
   metric: InsightComparisonMetric
 ): MetricComparison {
-  const taggedAverage = winsorizedMean(taggedDays.map((day) => day[metric]))
-  const baselineAverage = winsorizedMean(otherDays.map((day) => day[metric]))
+  const taggedAverage = average(taggedDays.map((day) => day[metric]))
+  const baselineAverage = average(otherDays.map((day) => day[metric]))
 
   return {
     baselineAverage,
