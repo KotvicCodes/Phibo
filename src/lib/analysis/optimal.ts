@@ -43,6 +43,11 @@ interface OptimalTagContribution {
   // rated by the covariance-aware standard error of its summed effect, the
   // same rule Insights uses. All null in naive mode.
   confidences: Record<ScoreCategory, ConfidenceLevel | null>
+  // Adjusted categories where the model estimated the tag but could not
+  // attest either its added or its removed contribution, so the tag counts
+  // as 0 there. That 0 means "not enough evidence", not "no effect", and
+  // the view must not show it as a measured zero (#103).
+  unattested: Record<ScoreCategory, boolean>
   targetContribution: number
   // Marginal effect on the summed target estimate of toggling this tag
   // against the current selection: for selected tags the cost of removing
@@ -425,6 +430,12 @@ export function calculateOptimalDay(
       const weightedDeltas = mapCategories((key) =>
         roundToOne(rawWeightedDeltas[key])
       )
+      const unattested = mapCategories(
+        (key) =>
+          adjustedCategories.has(key) &&
+          deltas[key] === null &&
+          rawAbsentDeltas[key] === 0
+      )
       const confidences = mapCategories((key) => {
         if (!adjustedCategories.has(key)) return null
         if (usedObservedFallback[key]) return "low"
@@ -460,6 +471,7 @@ export function calculateOptimalDay(
         rawTargetToggle,
         weightedDeltas,
         confidences,
+        unattested,
         rawTargetContribution,
         targetContribution: roundToOne(rawTargetContribution)
       }
