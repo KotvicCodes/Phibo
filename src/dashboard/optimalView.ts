@@ -709,7 +709,7 @@ function methodDetails() {
       h(
         "li",
         null,
-        "The model may refine a tag's effect but never reverse it: when its estimate points against an observed difference with a medium or high confidence badge (the same test Insights shows), the row falls back to the observed averages and dims, so a tag that clearly hurts you can never be recommended for your optimal day."
+        "The model may refine a tag's effect but never reverse it: when its estimate points against an observed difference with a medium or high confidence badge (the same test Insights shows), the row falls back to the observed averages and dims, so a tag that clearly hurts you can never be recommended for your optimal day. The same observed averages stand in, dimmed, when the model points the same way as such a difference but cannot confirm the size, for example for a tag that comes in a few long stretches like an illness."
       ),
       " ",
       h(

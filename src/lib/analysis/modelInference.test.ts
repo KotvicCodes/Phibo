@@ -927,3 +927,52 @@ describe("streaky tags with few episodes (#49)", () => {
     expect(falseBadges / fitted).toBeLessThan(0.05)
   })
 })
+
+describe("streaky tags in Optimal (#105)", () => {
+  it("counts a large streaky effect the episode gate leaves without a model badge", () => {
+    // A year of AR(0.6) sleep and an illness tag on about 5% of days in
+    // runs of about four days that costs 8 points, plus an unrelated tag.
+    // The illness tag has too few episodes for a model p-value, so before
+    // the observed fallback Optimal counted it as 0 although its observed
+    // gap carried a medium or high badge.
+    let gated = 0
+    for (let run = 0; run < 12; run += 1) {
+      const rng = createSeededRng(4100 + run)
+      const metrics: DailyMetricRow[] = []
+      const tags: TagEntryRow[] = []
+      let noise = 0
+      let sick = false
+      for (let index = 0; index < 365; index += 1) {
+        noise = 0.6 * noise + 5 * gaussian(rng)
+        if (sick ? rng() < 0.25 : rng() < 0.05 / 0.95 / 4) sick = !sick
+        const date = isoDate(index)
+        metrics.push(sleepDay(date, 78 + noise + (sick ? -8 : 0)))
+        if (sick) tags.push(tagRow(date, "sick"))
+        if (rng() < 0.3) tags.push(tagRow(date, "coffee"))
+      }
+      const model = calculateTagEffects(metrics, tags, "sleepScore")
+      const effect = model?.effects.get("sick")
+      if (!model || !effect || effect.steadyStateEffect === null) continue
+      if (effect.steadyStatePValue !== null) continue
+      const observed = calculateInsightConfidence(metrics, tags, {
+        family: ["sleepScore"]
+      })
+      const level = observed.results.get("sick-sleepScore")?.level
+      if (level !== "medium" && level !== "high") continue
+      if (Math.abs(effect.steadyStateEffect) < 1.5) continue
+      gated += 1
+      const result = calculateOptimalDay(metrics, tags, {
+        target: "sleep",
+        adjustedModels: { sleepScore: model },
+        observedConfidence: { sleepScore: observed }
+      })
+      const row = [...result.contributions, ...result.otherEligibleTags].find(
+        (item) => item.tag === "sick"
+      )
+      if (row === undefined) continue
+      expect(row.confidences.sleepScore).toBe("low")
+      expect(row.targetImpact).toBeLessThan(-3)
+    }
+    expect(gated).toBeGreaterThan(2)
+  })
+})

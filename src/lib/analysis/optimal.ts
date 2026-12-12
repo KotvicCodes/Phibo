@@ -1,5 +1,5 @@
 import type { DailyMetricRow, TagEntryRow } from "../db/types"
-import { opposesObserved } from "./conflict"
+import { MODEL_CONFLICT_MIN_EFFECT, opposesObserved } from "./conflict"
 import { calculateSupportScore } from "./correlations"
 import type { InsightConfidenceModel } from "./insightConfidence"
 import { average, groupTagsByName, roundToOne } from "./shared"
@@ -360,10 +360,24 @@ export function calculateOptimalDay(
             usedObservedFallback[key] = true
             return observed
           }
-          // Only low-confidence components and no conflict: contribute
-          // nothing. Unlike the Insights lists, Optimal SUMS contributions,
-          // so falling back to observed bundles here would double-count
-          // co-occurring tags whose adjusted coefficients are also summed.
+          // The model estimated the tag but cannot attest it. When it
+          // agrees in direction, with a meaningful size, with an observed
+          // gap whose own badge is medium or high, the observed delta
+          // stands in (dimmed), the same rule the Insights cards use. The
+          // model's size requirement keeps a tag that only rides along with
+          // another out: its coefficient is partialled toward zero, so its
+          // observed bundle never gets summed next to the real tag's. Any
+          // other low-confidence estimate contributes nothing.
+          if (
+            observedSignificant &&
+            observed !== null &&
+            testedContrast !== null &&
+            Math.abs(rawSum) >= MODEL_CONFLICT_MIN_EFFECT &&
+            Math.sign(rawSum) === Math.sign(testedContrast)
+          ) {
+            usedObservedFallback[key] = true
+            return observed
+          }
           return null
         }
         // No model estimate for this tag at all: the observed delta keeps

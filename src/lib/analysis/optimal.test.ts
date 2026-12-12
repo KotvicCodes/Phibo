@@ -668,6 +668,59 @@ describe("calculateOptimalDay adjusted mode", () => {
     expect(row.weightedDeltas.sleepScore).toBe(0)
   })
 
+  it("uses a significant observed gap the model agrees with but cannot attest (#104, #105)", () => {
+    // Sleep -6 on every 4th day. The model estimates -5 in the same
+    // direction but cannot attest it (low, as for a streaky tag whose
+    // p-value the episode gate removed), while the observed badge is high.
+    const { metrics, tags } = build({
+      tagEvery: { sick: 4 },
+      sleepBoost: { sick: -6 },
+      noiseSpread: 2
+    })
+    const model = mockModel([
+      mockEffect({ tag: "sick", sameDayEffect: -5, sameDayConfidence: "low" })
+    ])
+    const result = calculateOptimalDay(metrics, tags, {
+      target: "sleep",
+      adjustedModels: { sleepScore: model },
+      observedConfidence: { sleepScore: significantObserved(["sick-sleepScore"]) }
+    })
+    const row = [...result.contributions, ...result.otherEligibleTags].find(
+      (item) => item.tag === "sick"
+    )!
+    // Observed tagged minus overall: about -6 * 3/4.
+    expect(row.deltas.sleepScore as number).toBeLessThan(-4)
+    expect(row.confidences.sleepScore).toBe("low")
+    // Leaving it out of the optimal day wins its cost back (adding it
+    // costs several points, capped by the worst-days floor of this
+    // low-noise history).
+    expect(result.contributions.some((item) => item.tag === "sick")).toBe(false)
+    expect(row.targetImpact).toBeLessThan(-3)
+  })
+
+  it("keeps the observed gap out when the model partials the tag toward zero", () => {
+    // The observed gap belongs to another tag: the model gives this one
+    // only -0.5, under the size a directional claim needs.
+    const { metrics, tags } = build({
+      tagEvery: { rider: 4 },
+      sleepBoost: { rider: -6 },
+      noiseSpread: 2
+    })
+    const model = mockModel([
+      mockEffect({ tag: "rider", sameDayEffect: -0.5, sameDayConfidence: "low" })
+    ])
+    const result = calculateOptimalDay(metrics, tags, {
+      target: "sleep",
+      adjustedModels: { sleepScore: model },
+      observedConfidence: { sleepScore: significantObserved(["rider-sleepScore"]) }
+    })
+    const row = [...result.contributions, ...result.otherEligibleTags].find(
+      (item) => item.tag === "rider"
+    )!
+    expect(row.deltas.sleepScore).toBeNull()
+    expect(row.targetImpact).toBe(0)
+  })
+
   it("never lets a flipped model recommend a harmful tag (Beer scenario)", () => {
     // Beer every 8th day with a strong observed negative readiness effect;
     // the model reports a flipped positive with a low-confidence chaser.
