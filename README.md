@@ -128,7 +128,7 @@ npm run package
 Before shipping code changes, run:
 
 ```sh
-npx tsc --noEmit --skipLibCheck
+npm run typecheck
 npm run audit:css
 npm run build
 ```
@@ -140,6 +140,17 @@ Run the test suite (the analysis math is heavily covered):
 ```sh
 npm test
 ```
+
+GitHub Actions runs the entire test suite on Node.js 22, 24, and 26 for every
+pull request and push to `main`, and can also be started manually. A separate
+Node.js 24 job runs the type check, CSS audit, production build, version
+consistency check, and extension packaging. Its verified Chrome extension ZIP
+is available as the `phibo-chrome-mv3` workflow artifact for seven days.
+Tests use synthetic fixtures, mocked API responses, and isolated IndexedDB;
+CI does not need an Oura account, API key, or personal health data.
+
+The loaded-extension scenarios in [TESTING.md](TESTING.md), including browser
+download dialogs and extension reloads, still need manual verification.
 
 For changes that need extension reload testing, also run the dev server until it prints `Extension re-packaged`, then stop it:
 
