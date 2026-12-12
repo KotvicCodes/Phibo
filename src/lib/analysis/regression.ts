@@ -17,6 +17,9 @@ const NEWEY_WEST_WINDOW_FACTOR = 3
 const NEWEY_WEST_MAX_SHARE = 0.25
 const MIN_CV_ROWS = 60
 const DEFAULT_FOLDS = 5
+// Rows per cross-validation block. Blocks are dealt to the folds in turn,
+// so every fold is spread across the whole history (see selectRidgeLambda).
+const CV_BLOCK_ROWS = 7
 
 // Cholesky factorization of a symmetric positive definite A into L L'.
 // Returns null when A is not positive definite (or numerically singular).
@@ -591,9 +594,20 @@ function varianceInflationFactors(gram: number[][], constant: boolean[]) {
   )
 }
 
-// Picks lambda by blocked k-fold cross-validation: folds are contiguous in
-// the given row order (rows must arrive date-sorted), which respects the
-// autocorrelation of daily health data. Ties break toward the larger lambda.
+// Picks lambda by blocked k-fold cross-validation. Rows (which must arrive
+// date-sorted) are cut into short blocks of CV_BLOCK_ROWS consecutive days,
+// and block b is held out in fold b mod k. Each held-out block keeps most of
+// the autocorrelation of daily health data away from its training days,
+// while every fold still spans the whole history.
+//
+// Folds that were one contiguous fifth of the history made the unpenalized
+// season and trend controls, nearly collinear over short spans, extrapolate
+// across the gap. Their held-out error then swamped the comparison between
+// lambdas, and the pick jumped erratically, often to the top of the grid,
+// where every tag effect is shrunk to almost nothing (#101). With short
+// interleaved blocks the controls only interpolate.
+//
+// Ties break toward the larger lambda.
 export function selectRidgeLambda(
   rows: number[][],
   outcomes: number[],
@@ -609,16 +623,23 @@ export function selectRidgeLambda(
   const n = rows.length
   if (n < MIN_CV_ROWS || candidates.length === 0) return FALLBACK_LAMBDA
 
-  const foldSize = Math.floor(n / folds)
   const totals = new Array<number>(candidates.length).fill(0)
   const scored = new Array<number>(candidates.length).fill(0)
   for (let fold = 0; fold < folds; fold += 1) {
-    const start = fold * foldSize
-    const end = fold === folds - 1 ? n : start + foldSize
-    const trainRows = [...rows.slice(0, start), ...rows.slice(end)]
-    const trainOutcomes = [...outcomes.slice(0, start), ...outcomes.slice(end)]
-    const testRows = rows.slice(start, end)
-    const testOutcomes = outcomes.slice(start, end)
+    const trainRows: number[][] = []
+    const trainOutcomes: number[] = []
+    const testRows: number[][] = []
+    const testOutcomes: number[] = []
+    for (let i = 0; i < n; i += 1) {
+      if (cvFoldOf(i, folds) === fold) {
+        testRows.push(rows[i])
+        testOutcomes.push(outcomes[i])
+      } else {
+        trainRows.push(rows[i])
+        trainOutcomes.push(outcomes[i])
+      }
+    }
+    if (testRows.length === 0) continue
     // One preparation per fold serves every lambda candidate, since lambda
     // only shifts the Gram diagonal.
     const prepared = prepareRidge(trainRows, trainOutcomes)
@@ -655,4 +676,10 @@ export function selectRidgeLambda(
     }
   }
   return bestLambda
+}
+
+// The cross-validation fold of row i: its block of CV_BLOCK_ROWS rows,
+// dealt to the folds in turn.
+export function cvFoldOf(index: number, folds: number) {
+  return Math.floor(index / CV_BLOCK_ROWS) % folds
 }

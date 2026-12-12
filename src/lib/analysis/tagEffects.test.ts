@@ -296,6 +296,46 @@ describe("annual seasonality controls", () => {
   })
 })
 
+describe("ridge penalty selection on short persistent histories", () => {
+  // 120 days of AR(1) sleep (phi 0.6, innovation SD 5) with one tag on a
+  // random 15% of nights that costs 6 points. Cross-validation over one
+  // contiguous fifth at a time made the unpenalized season and trend
+  // columns extrapolate across the gap, and it picked the top of the grid
+  // (lambda 1024, which keeps about 4% of the effect) in about a quarter of
+  // such histories (#101).
+  function buildPersistent(seed: number) {
+    const rng = createSeededRng(seed)
+    const gauss = () =>
+      Math.sqrt(-2 * Math.log(Math.max(rng(), 1e-12))) *
+      Math.cos(2 * Math.PI * rng())
+    const metrics: DailyMetricRow[] = []
+    const tags: TagEntryRow[] = []
+    let noise = 0
+    for (let i = 0; i < 120; i += 1) {
+      const date = isoDate(i)
+      noise = 0.6 * noise + 5 * gauss()
+      const tagged = rng() < 0.15
+      if (tagged) tags.push(tagRow(date, "alcohol"))
+      metrics.push(metricRow(date, 78 + noise + (tagged ? -6 : 0)))
+    }
+    return { metrics, tags }
+  }
+
+  it("keeps a strong effect instead of shrinking it away", () => {
+    let topOfGrid = 0
+    let total = 0
+    const runs = 40
+    for (let seed = 1; seed <= runs; seed += 1) {
+      const { metrics, tags } = buildPersistent(seed)
+      const model = calculateTagEffects(metrics, tags, "sleepScore")!
+      if (model.lambda === 1024) topOfGrid += 1
+      total += model.effects.get("alcohol")!.sameDayEffect!
+    }
+    expect(topOfGrid).toBeLessThanOrEqual(2)
+    expect(total / runs).toBeLessThan(-4)
+  })
+})
+
 describe("activity metric support", () => {
   it("recovers an injected activity effect", () => {
     const { metrics, tags } = build({ tagEvery: { gym: 4 } })
