@@ -120,6 +120,39 @@ describe("calculateOptimalDay naive behavior (characterization)", () => {
     expect(row.deltas.sleepScore).toBeCloseTo(0.5, 1)
   })
 
+  it("gives null tags no systematic offset on skewed scores (#46)", () => {
+    // Sleep is left-skewed: 88% N(82, 5), 12% N(60, 8). The tag has no
+    // effect. A winsorized tagged mean against the plain overall mean used
+    // to hand it about +0.4 points at 15 tagged nights.
+    const rng = createSeededRng(46)
+    const normal = () =>
+      Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng())
+    let total = 0
+    const runs = 2500
+    for (let run = 0; run < runs; run += 1) {
+      const metrics: DailyMetricRow[] = []
+      const tags: TagEntryRow[] = []
+      for (let index = 0; index < 315; index += 1) {
+        const date = isoDate(index)
+        const sleepScore =
+          rng() < 0.88 ? 82 + 5 * normal() : 60 + 8 * normal()
+        metrics.push({
+          date,
+          sleepScore,
+          readinessScore: null,
+          activityScore: null
+        } as DailyMetricRow)
+        if (index % 21 === 0) tags.push(tagRow(date, "null"))
+      }
+      const result = calculateOptimalDay(metrics, tags, { target: "sleep" })
+      const row = [...result.contributions, ...result.otherEligibleTags].find(
+        (item) => item.tag === "null"
+      )!
+      total += row.deltas.sleepScore as number
+    }
+    expect(Math.abs(total / runs)).toBeLessThan(0.2)
+  })
+
   it("gives every eligible tag a support score of one", () => {
     // The 10-tagged / 8-untagged gate sits at or above both knees of
     // calculateSupportScore, so the weighting is inert for eligible tags.
@@ -338,6 +371,145 @@ describe("calculateOptimalDay adjusted mode", () => {
     )!
     // 6 * (10 / 120) = 0.5
     expect(row.deltas.sleepScore).toBeCloseTo(0.5, 1)
+  })
+
+  it("credits leaving a harmful tag out of the optimal day (#47)", () => {
+    // A -5 tag on every 3rd day is never selected. The baseline carries its
+    // -5/3, which the optimal day (where it is absent) should win back.
+    const { metrics, tags } = build({ tagEvery: { alcohol: 3 }, noiseSpread: 16 })
+    const model = mockModel([
+      mockEffect({ tag: "alcohol", sameDayEffect: -5, sameDayConfidence: "high" })
+    ])
+    const result = calculateOptimalDay(metrics, tags, {
+      target: "sleep",
+      adjustedModels: { sleepScore: model }
+    })
+    const alcohol = result.otherEligibleTags.find((item) => item.tag === "alcohol")!
+    expect(result.contributions.some((item) => item.tag === "alcohol")).toBe(false)
+    expect(result.estimateDeltas.sleepScore as number).toBeGreaterThan(1)
+    // Adding it back costs its whole effect, not just (1 - p) of it.
+    expect(alcohol.targetImpact).toBeLessThan(-4)
+  })
+
+  it("charges the full effect for excluding a near-daily habit (#47)", () => {
+    const days = 120
+    const { metrics } = build({ days, noiseSpread: 16 })
+    const tags: TagEntryRow[] = []
+    for (let i = 0; i < days - 10; i += 1) tags.push(tagRow(isoDate(i), "daily"))
+    const model = mockModel([
+      mockEffect({ tag: "daily", sameDayEffect: 6, sameDayConfidence: "high" })
+    ])
+    const options = { target: "sleep" as const, adjustedModels: { sleepScore: model } }
+    const kept = calculateOptimalDay(metrics, tags, options)
+    const dropped = calculateOptimalDay(metrics, tags, {
+      ...options,
+      excludedTags: ["daily"]
+    })
+    // Kept it adds 6 * 10/120 = 0.5 over the baseline; dropped it removes
+    // 6 * 110/120 = 5.5 (before saturation), instead of leaving the
+    // estimate at the baseline.
+    expect(
+      (kept.estimates.sleepScore as number) - (dropped.estimates.sleepScore as number)
+    ).toBeGreaterThan(4)
+  })
+
+  it("never lets excluding a tag lift the estimate past its untagged days (#47 review)", () => {
+    // 40 tagged days (36 at 70, 4 at 100) and 8 untagged days at 69. The
+    // present delta compares a trimmed tagged mean with the plain baseline,
+    // so deriving the absent offset from it gave +11.7 points for leaving
+    // the tag out, although every untagged day scores below the baseline.
+    const metrics: DailyMetricRow[] = []
+    const tags: TagEntryRow[] = []
+    for (let i = 0; i < 48; i += 1) {
+      const date = isoDate(i)
+      const tagged = i < 40
+      if (tagged) tags.push(tagRow(date, "habit"))
+      metrics.push({
+        date,
+        sleepScore: tagged ? (i < 36 ? 70 : 100) : 69,
+        readinessScore: null,
+        activityScore: null
+      } as DailyMetricRow)
+    }
+    const dropped = calculateOptimalDay(metrics, tags, {
+      target: "sleep",
+      excludedTags: ["habit"]
+    })
+    const baseline = (36 * 70 + 4 * 100 + 8 * 69) / 48
+    expect(dropped.estimates.sleepScore as number).toBeLessThanOrEqual(
+      Math.round(baseline * 10) / 10
+    )
+  })
+
+  it("charges a tag on every scored day its full effect when excluded (#47 review)", () => {
+    // The tag is on all 100 days with a sleep score; 20 more days carry
+    // only readiness, so the tag is eligible but its absence share among
+    // scored days is 0. Its added contribution cannot be rated, yet leaving
+    // it out must still remove its same-day effect.
+    const metrics: DailyMetricRow[] = []
+    const tags: TagEntryRow[] = []
+    const rng = createSeededRng(4)
+    for (let i = 0; i < 120; i += 1) {
+      const date = isoDate(i)
+      const scored = i < 100
+      if (scored) tags.push(tagRow(date, "daily"))
+      metrics.push({
+        date,
+        sleepScore: scored ? 70 + (rng() - 0.5) * 16 : null,
+        readinessScore: 70,
+        activityScore: null
+      } as DailyMetricRow)
+    }
+    const model: TagEffectsModel = {
+      ...mockModel([
+        mockEffect({
+          tag: "daily",
+          sameDayEffect: 6,
+          sameDayConfidence: "high",
+          sameDayIndex: 0
+        })
+      ]),
+      covariance: [[1]]
+    }
+    const options = { target: "sleep" as const, adjustedModels: { sleepScore: model } }
+    const kept = calculateOptimalDay(metrics, tags, options)
+    const dropped = calculateOptimalDay(metrics, tags, {
+      ...options,
+      excludedTags: ["daily"]
+    })
+    expect(
+      (kept.estimates.sleepScore as number) - (dropped.estimates.sleepScore as number)
+    ).toBeGreaterThan(3)
+  })
+
+  it("never rates a contribution whose test points the other way (#43 review)", () => {
+    // The shrunk coefficient shown is +4 but the unshrunk test value is
+    // -4: a badge would vouch for the opposite direction of the number.
+    const { metrics, tags } = build({ tagEvery: { flip: 3 }, noiseSpread: 0 })
+    const rowFor = (sameDayTestEffect: number) => {
+      const model: TagEffectsModel = {
+        ...mockModel([
+          mockEffect({
+            tag: "flip",
+            sameDayEffect: 4,
+            sameDayTestEffect,
+            sameDayConfidence: "high",
+            sameDayIndex: 0
+          })
+        ]),
+        covariance: [[1]]
+      }
+      const result = calculateOptimalDay(metrics, tags, {
+        target: "sleep",
+        adjustedModels: { sleepScore: model }
+      })
+      return [...result.contributions, ...result.otherEligibleTags].find(
+        (item) => item.tag === "flip"
+      )!
+    }
+    expect(rowFor(4).confidences.sleepScore).toBe("high")
+    expect(rowFor(-4).confidences.sleepScore).not.toBe("high")
+    expect(rowFor(-4).confidences.sleepScore).not.toBe("medium")
   })
 
   it("sums adjusted deltas plainly instead of damping them", () => {
@@ -581,43 +753,46 @@ describe("calculateOptimalDay adjusted mode", () => {
   })
 
   it("judges a conflict by the direction the observed badge tests", () => {
-    // 900 tagged days at 70, 300 untagged: 270 at 68 and 30 at 100. The
-    // tested contrast (each side winsorized) is +2, while the tagged mean
-    // against the plain overall mean is about -0.3. A model agreeing with
-    // the tested +2 must not be overruled as a conflict.
+    // Tagged nights score 2 above the rest. A model agreeing with that
+    // tested direction is kept; one pointing the other way, against a
+    // significant observed badge, is overruled.
     const metrics: DailyMetricRow[] = []
     const tags: TagEntryRow[] = []
-    for (let i = 0; i < 1200; i += 1) {
+    for (let i = 0; i < 200; i += 1) {
       const date = isoDate(i)
-      const tagged = i % 4 !== 3
-      const untaggedIndex = Math.floor(i / 4)
-      const readinessScore = tagged ? 70 : untaggedIndex % 10 === 0 ? 100 : 68
+      const tagged = i % 4 === 0
       if (tagged) tags.push(tagRow(date, "steady"))
       metrics.push({
         date,
         sleepScore: null,
-        readinessScore,
+        readinessScore: (tagged ? 72 : 70) + (i % 3) - 1,
         activityScore: null
       } as DailyMetricRow)
     }
-    const model: TagEffectsModel = {
-      ...mockModel([
-        mockEffect({ tag: "steady", sameDayEffect: 3, sameDayConfidence: "high" })
-      ]),
-      metric: "readinessScore"
-    }
-    const result = calculateOptimalDay(metrics, tags, {
-      target: "readiness",
-      adjustedModels: { readinessScore: model },
-      observedConfidence: {
-        readinessScore: significantObserved(["steady-readinessScore"])
+    const rowFor = (sameDayEffect: number) => {
+      const model: TagEffectsModel = {
+        ...mockModel([
+          mockEffect({ tag: "steady", sameDayEffect, sameDayConfidence: "high" })
+        ]),
+        metric: "readinessScore"
       }
-    })
-    const row = [...result.contributions, ...result.otherEligibleTags].find(
-      (item) => item.tag === "steady"
-    )!
-    expect(row.deltas.readinessScore!).toBeGreaterThan(0)
-    expect(row.confidences.readinessScore).not.toBe("low")
+      const result = calculateOptimalDay(metrics, tags, {
+        target: "readiness",
+        adjustedModels: { readinessScore: model },
+        observedConfidence: {
+          readinessScore: significantObserved(["steady-readinessScore"])
+        }
+      })
+      return [...result.contributions, ...result.otherEligibleTags].find(
+        (item) => item.tag === "steady"
+      )!
+    }
+    const agreeing = rowFor(3)
+    expect(agreeing.deltas.readinessScore!).toBeGreaterThan(0)
+    expect(agreeing.confidences.readinessScore).not.toBe("low")
+    const opposing = rowFor(-3)
+    expect(opposing.deltas.readinessScore!).toBeGreaterThan(0)
+    expect(opposing.confidences.readinessScore).toBe("low")
   })
 
   it("mixes adjusted and naive categories independently", () => {

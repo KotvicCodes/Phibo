@@ -1035,7 +1035,7 @@ function methodology() {
       "p",
       null,
       h("strong", null, "Observed"),
-      " is the gap between tagged and untagged nights in your current analysis sample, the one shown in the Effect row. Each side's average pulls its most extreme nights in to their neighbours first, so one unusual night cannot dominate it. It can blame a tag for something a co-occurring tag did."
+      " is the gap between tagged and untagged nights in your current analysis sample, the one shown in the Effect row. Both sides are plain averages, so a tag with no effect shows no gap however many nights it has; an unusual night counts in full, and the confidence badge tests this same gap, so it tells you when a few nights may be behind it. It can blame a tag for something a co-occurring tag did."
     ),
     " ",
     h(

@@ -1,6 +1,7 @@
 import {
   calculateOptimalDay,
   OPTIMAL_MIN_TAGGED_DAYS,
+  OPTIMAL_MIN_UNTAGGED_DAYS,
   optimalTargets,
   scoreCategories,
   type OptimalTarget,
@@ -580,7 +581,7 @@ export function createOptimalView(
             h(
               "p",
               { class: "optimal-mode-note" },
-              `${fallbackCategoryLabels} estimates use observed averages until the model has 60 days of history with at least 8 untagged nights.`
+              `${fallbackCategoryLabels} estimates use observed averages until the model can fit: it needs 60 days with that score between your first tag and the day after your last one, and at least one tag logged on 5 or more of those days and absent on at least 8.`
             ),
           " ",
           h(
@@ -669,7 +670,11 @@ function methodDetails() {
     h(
       "ul",
       null,
-      h("li", null, "Baseline is your average score across all imported days."),
+      h(
+        "li",
+        null,
+        "Baseline is your average score across the days in the analysis. When untagged days are excluded in Settings, they are left out of the baseline too."
+      ),
       " ",
       h(
         "li",
@@ -686,7 +691,7 @@ function methodDetails() {
       h(
         "li",
         null,
-        "A tag you already log on most days adds little: the baseline already includes it, so only the missing days leave room for improvement."
+        `The optimal day has its tags on every day and every other eligible tag on none; tags with fewer than ${OPTIMAL_MIN_TAGGED_DAYS} tagged or ${OPTIMAL_MIN_UNTAGGED_DAYS} untagged nights are kept at their usual rate. A tag you already log on most days adds little when kept, because the baseline already includes it, but leaving it out costs its effect on all the days you do log it. Likewise a harmful tag that is left out wins back what it costs you now.`
       ),
       " ",
       h(
@@ -698,7 +703,7 @@ function methodDetails() {
       h(
         "li",
         null,
-        "Each tag's badge shows how sure the model is about its effect; faded rows mean low confidence, not no effect. Two tags that always appear together cannot be told apart: the model splits their shared effect between them, so each shows about half."
+        "Each tag's badge shows how sure the model is about its effect; faded rows mean low confidence, not no effect. Where the model is used, two tags that always appear together cannot be told apart, so neither one adds anything to the estimate, and the Insights detail names the tag it cannot be separated from. A category still on observed averages counts each of them with its own observed difference."
       ),
       " ",
       h(
@@ -710,13 +715,13 @@ function methodDetails() {
       h(
         "li",
         null,
-        "Remove tags you cannot realistically use, or add other tags from the list below. The cards then show how far your adjusted day sits from the most optimal one."
+        "Remove tags you cannot realistically use, or add other tags from the list below. A removed tag is treated as absent from the day. The cards then show how far your adjusted day sits from the most optimal one."
       ),
       " ",
       h(
         "li",
         null,
-        "Each tag's bar and number show what toggling it would do to the target estimate right now: for included tags the points lost by removing them, for the others the effect of adding them. A tag that looks good on its own can still show a negative number, when it mostly repeats what stronger tags already cover."
+        "Each tag's bar and number show what toggling it would do to the target estimate right now: for included tags the points lost by removing them from the day, for the others the effect of adding them to it. A tag that looks good on its own can still show a negative number, when it mostly repeats what stronger tags already cover."
       ),
       " ",
       h(

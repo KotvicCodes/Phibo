@@ -119,7 +119,7 @@ export function* insightConfidenceSteps(
     MIN_RESAMPLES,
     familySize * RESAMPLES_PER_FAMILY_MEMBER
   )
-  // Tests the same per-group winsorized contrast the cards display, with
+  // Tests the same plain contrast the cards display, with
   // calendar blocks so streaky tags against persistent scores are not
   // mistaken for effects.
   // Each calendar is built when its test runs, so only one is held at a

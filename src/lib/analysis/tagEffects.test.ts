@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import type { DailyMetricRow, TagEntryRow } from "../db/types"
 
 import {
+  sameDirection,
   adjustedHeadlineEffect,
   adjustedHeadlineEffectWithSe,
   calculateTagEffects,
@@ -619,6 +620,7 @@ describe("standard errors for summed effects", () => {
 
     expect(combinedGuardedSameDayEffectWithSe(without, ["alpha"])).toEqual({
       effect: combinedGuardedSameDayEffect(model, ["alpha"]),
+      testEffect: model.effects.get("alpha")!.sameDayTestEffect,
       standardError: null
     })
   })
@@ -647,7 +649,7 @@ describe("coefficient confidence multiplicity", () => {
     // Insights cards and the Optimal sums as a real finding.
     const uncorrected = effects.map((effect) =>
       confidenceFromEffectSe(
-        effect.sameDayEffect ?? 0,
+        effect.sameDayTestEffect ?? 0,
         effect.sameDayStandardError ?? 0,
         effect.daysWithTag,
         model.modeledDays - effect.daysWithTag
@@ -788,5 +790,14 @@ describe("comparison-day gating", () => {
     }
 
     expect(calculateTagEffects(metrics, tags, "sleepScore")).toBeNull()
+  })
+})
+
+describe("sameDirection", () => {
+  it("requires the shown and tested values to share a nonzero sign", () => {
+    expect(sameDirection(2, 5)).toBe(true)
+    expect(sameDirection(-2, -0.1)).toBe(true)
+    expect(sameDirection(2, -5)).toBe(false)
+    expect(sameDirection(0, 5)).toBe(false)
   })
 })

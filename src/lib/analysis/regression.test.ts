@@ -133,6 +133,38 @@ describe("fitRidge", () => {
     expect(fit.standardErrors.every((value) => Number.isFinite(value))).toBe(true)
   })
 
+  it("shrinks a rare tag more than a common one on the raw scale (#44)", () => {
+    // Noise-free, true effect 5 on both tags. Standardized penalties shrink
+    // every 0/1 column by n / (n + lambda) whatever its frequency; on the
+    // raw scale the rare tag, backed by few days, is shrunk more.
+    const rows: number[][] = []
+    const outcomes: number[] = []
+    for (let i = 0; i < 200; i += 1) {
+      const rare = i % 20 === 0 ? 1 : 0
+      const common = i % 2 === 1 ? 1 : 0
+      rows.push([rare, common])
+      outcomes.push(70 + 5 * rare + 5 * common)
+    }
+    const standardized = fitRidge(rows, outcomes, {
+      lambda: 16,
+      computeStandardErrors: false
+    })!
+    const raw = fitRidge(rows, outcomes, {
+      lambda: 16,
+      computeStandardErrors: false,
+      rawScale: true
+    })!
+    expect(standardized.coefficients[0]).toBeCloseTo(
+      standardized.coefficients[1],
+      0
+    )
+    expect(raw.coefficients[0]).toBeLessThan(raw.coefficients[1] - 1)
+    // m = n p (1 - p): 9.5 for the rare tag, 50 for the common one.
+    // Approximately, since the two columns are not exactly orthogonal.
+    expect(Math.abs(raw.coefficients[0] / 5 - 9.5 / (9.5 + 16))).toBeLessThan(0.1)
+    expect(Math.abs(raw.coefficients[1] / 5 - 50 / (50 + 16))).toBeLessThan(0.1)
+  })
+
   it("fits exactly collinear unpenalized controls without failing", () => {
     const { rows, outcomes } = synthetic(13, 120, [5, 2], 70, 2)
     const withTwin = rows.map((row) => [...row, row[1]])

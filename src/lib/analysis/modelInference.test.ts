@@ -130,6 +130,42 @@ describe("serially correlated errors (#12)", () => {
   })
 })
 
+describe("fixed-b p-values at every level (#49)", () => {
+  it("holds the 5% and 15% levels on persistent null histories", () => {
+    // AR(0.8) score and a tag that keeps its state with probability 0.8,
+    // independent by construction. Checks the steady-state p-value rate
+    // at both levels a badge uses, not only how often High appears.
+    const runs = 300
+    let below05 = 0
+    let below15 = 0
+    let fitted = 0
+    for (let run = 0; run < runs; run += 1) {
+      const rng = createSeededRng(run * 7 + 3)
+      const metrics: DailyMetricRow[] = []
+      const tags: TagEntryRow[] = []
+      let noise = gaussian(rng)
+      let on = rng() < 0.3
+      for (let index = 0; index < 365; index += 1) {
+        noise = 0.8 * noise + 0.6 * gaussian(rng)
+        if (rng() > 0.8) on = !on
+        const date = isoDate(index)
+        metrics.push(sleepDay(date, 75 + 7 * noise))
+        if (on || index === 0 || index === 364) tags.push(tagRow(date, "habit"))
+      }
+      const pValue = calculateTagEffects(metrics, tags, "sleepScore")?.effects.get(
+        "habit"
+      )?.steadyStatePValue
+      if (pValue == null) continue
+      fitted += 1
+      if (pValue < 0.05) below05 += 1
+      if (pValue < 0.15) below15 += 1
+    }
+    expect(fitted).toBeGreaterThan(250)
+    expect(below05 / fitted).toBeLessThan(0.08)
+    expect(below15 / fitted).toBeLessThan(0.21)
+  })
+})
+
 describe("steady-state contrast (#14) and its multiplicity (#15)", () => {
   it("tests the full same-day plus next-day contrast instead of dropping a component", () => {
     // True repeated-routine effect: +5 today, -5 tomorrow, so zero.
@@ -820,5 +856,74 @@ describe("unpenalized controls (#58) and the lambda grid (#59)", () => {
     }
     expect(atOldTop / runs).toBeLessThan(0.5)
     expect(atTop / runs).toBeLessThan(0.1)
+  })
+})
+
+describe("inference on an unshrunk fit (#43)", () => {
+  it("does not badge a co-occurring null tag for another tag's effect", () => {
+    // Tag A on 30% of days with -6; tag B has no effect but is logged on
+    // 80% of A days and 10% of the others. Testing the shrunk ridge
+    // coefficient gave B a medium+ same-day badge in about a quarter of
+    // fits, because ridge spreads A's effect onto it.
+    let mediumOrHigh = 0
+    let displayedA = 0
+    let testedA = 0
+    const runs = 100
+    for (let run = 0; run < runs; run += 1) {
+      const rng = createSeededRng(run + 1)
+      const metrics: DailyMetricRow[] = []
+      const tags: TagEntryRow[] = []
+      for (let index = 0; index < 400; index += 1) {
+        const date = isoDate(index)
+        const a = rng() < 0.3
+        const b = rng() < (a ? 0.8 : 0.1)
+        metrics.push(sleepDay(date, 75 + (a ? -6 : 0) + 7 * gaussian(rng)))
+        if (a) tags.push(tagRow(date, "A"))
+        if (b) tags.push(tagRow(date, "B"))
+      }
+      const effects = calculateTagEffects(metrics, tags, "sleepScore")!.effects
+      const level = effects.get("B")!.sameDayConfidence
+      if (level === "medium" || level === "high") mediumOrHigh += 1
+      displayedA += effects.get("A")!.sameDayEffect as number
+      testedA += effects.get("A")!.sameDayTestEffect as number
+    }
+    expect(mediumOrHigh / runs).toBeLessThan(0.15)
+    // The displayed value stays the shrunk one; the tested one is not.
+    expect(Math.abs(displayedA / runs)).toBeLessThan(Math.abs(testedA / runs))
+  })
+})
+
+describe("streaky tags with few episodes (#49)", () => {
+  it("keeps a tag that switches about ten times in 200 days from false badges", () => {
+    // AR(0.9) score and a tag that keeps its state with probability 0.95,
+    // independent by construction, plus an unrelated random tag. Without the
+    // episode gate about 14% of these fits had a steady-state p below 0.05.
+    let falseBadges = 0
+    let fitted = 0
+    for (let run = 0; run < 150; run += 1) {
+      const rng = createSeededRng(run * 7 + 3)
+      const metrics: DailyMetricRow[] = []
+      const tags: TagEntryRow[] = []
+      let noise = gaussian(rng)
+      let on = rng() < 0.3
+      for (let index = 0; index < 200; index += 1) {
+        noise = 0.9 * noise + Math.sqrt(1 - 0.81) * gaussian(rng)
+        if (rng() > 0.95) on = !on
+        const date = isoDate(index)
+        metrics.push(sleepDay(date, 75 + 7 * noise))
+        if (on || index === 0 || index === 199) tags.push(tagRow(date, "streak"))
+        if (rng() < 0.2) tags.push(tagRow(date, "random"))
+      }
+      const effect = calculateTagEffects(metrics, tags, "sleepScore")?.effects.get(
+        "streak"
+      )
+      if (effect?.steadyStateEffect == null) continue
+      fitted += 1
+      if ((effect.steadyStatePValue ?? 1) < 0.05) falseBadges += 1
+      // The estimate itself is still reported.
+      expect(Number.isFinite(effect.steadyStateEffect)).toBe(true)
+    }
+    expect(fitted).toBeGreaterThan(100)
+    expect(falseBadges / fitted).toBeLessThan(0.05)
   })
 })

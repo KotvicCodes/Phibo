@@ -1,10 +1,20 @@
-// Both ends saturate for every sample the model accepts (60+ rows, and a
-// standardized column's Gram diagonal is n): 0.25 shrinks a coefficient by
-// under 0.5%, effectively least squares, and 1024 keeps under 10% of it at
-// n = 90, effectively zero. So a pick at either end means "no shrinkage" or
-// "no signal", not that the grid cut the search short.
+// Both ends saturate for the tag columns the model penalizes on their raw
+// 0/1 scale, where a tag's shrinkage is about m / (m + lambda) with
+// m = n p (1 - p), roughly its tagged days for a rare tag: 0.25 shrinks a
+// tag on 5 of 60 days by about 5% and anything better supported by less,
+// and 1024 leaves under 3% of any tag's effect in a 90 day sample. So a
+// pick at either end means "no shrinkage" or "no signal", not that the grid
+// cut the search short.
 const LAMBDA_CANDIDATES = [0.25, 1, 4, 16, 64, 256, 1024]
 const FALLBACK_LAMBDA = 16
+// The automatic Newey-West window: this multiple of Andrews' AR(1) plug-in,
+// capped at this share of the sample. Wider settings (6x, a third of the
+// sample) were tried against persistent null histories and did not lower
+// the false-positive rate where it is still high (AR 0.9 scores against a
+// tag that switches about ten times in 200 days, where the window already
+// sits at the cap), so they would only cost power.
+const NEWEY_WEST_WINDOW_FACTOR = 3
+const NEWEY_WEST_MAX_SHARE = 0.25
 const MIN_CV_ROWS = 60
 const DEFAULT_FOLDS = 5
 
@@ -91,6 +101,10 @@ export interface RidgeFit {
   // serial-correlation-robust covariance ran with no lags (a residual-
   // weighted, heteroskedasticity-robust estimate).
   neweyWestLags: number
+  // Share b = (lags + 1) / n of the sample the Newey-West window covers, 0
+  // without lags. Test a coefficient (or a sum) over its standard error
+  // with fixedBPValue(z, fixedBShare), not the normal distribution.
+  fixedBShare: number
   // Full coefficient covariance on the raw feature scale, so callers can
   // put a standard error on a SUM of coefficients. Null when standard
   // errors were not requested. Rows and columns of constant (dropped)
@@ -214,23 +228,38 @@ interface RidgeSolution {
 // collinear with each other, far too small to shrink anything.
 const UNPENALIZED_JITTER = 1e-9
 
+export interface RidgePenaltyOptions {
+  // False leaves a column unshrunk (a control the model must hold fully
+  // constant); omitted, every column is penalized.
+  penalized?: boolean[]
+  // Penalize lambda * beta^2 on each column's raw scale instead of its
+  // standardized one. For a 0/1 tag column the standardized penalty shrinks
+  // by n / (n + lambda) whatever the tag's frequency, so a tag on 5 days is
+  // shrunk exactly like one on 200. On the raw scale the shrinkage is about
+  // n p (1 - p) / (n p (1 - p) + lambda): rare tags, backed by few days,
+  // are shrunk more.
+  rawScale?: boolean
+}
+
 // The cheap, per-lambda half: shift the Gram diagonal, factor, solve, and
-// map the coefficients back to the raw feature scale. `penalized[j]` false
-// leaves column j unshrunk (a control the model must hold fully constant);
-// omitted, every column is penalized. Constant columns are all zeros after
-// standardization and always take lambda, which keeps their diagonal
-// positive.
+// map the coefficients back to the raw feature scale. Constant columns are
+// all zeros after standardization and always take lambda, which keeps
+// their diagonal positive.
 function solvePrepared(
   prepared: RidgePrepared,
   lambda: number,
-  penalized?: boolean[]
+  penalty: RidgePenaltyOptions = {}
 ): RidgeSolution | null {
   const { featureCount, gram, zty, yMean, means, scales, constant } = prepared
+  const { penalized, rawScale } = penalty
   const penalizedGram = gram.map((row, index) =>
     row.map((value, col) => {
       if (index !== col) return value
-      if (constant[index] || penalized === undefined || penalized[index]) {
-        return value + lambda
+      if (constant[index]) return value + lambda
+      if (penalized === undefined || penalized[index]) {
+        // beta_raw = beta_std / scale, so lambda beta_raw^2 is
+        // (lambda / scale^2) beta_std^2.
+        return value + (rawScale ? lambda / scales[index] ** 2 : lambda)
       }
       return value * (1 + UNPENALIZED_JITTER)
     })
@@ -255,8 +284,8 @@ function solvePrepared(
 // features a coefficient reads directly in outcome units (score points).
 //
 // Standard errors use the sandwich P^-1 S P^-1 with P = Z'Z + lambda D,
-// where D is diagonal with 1 for penalized columns and 0 for unpenalized
-// ones (`penalized`, default all).
+// where D is diagonal: 1 for penalized columns (1 / scale^2 with
+// `rawScale`) and 0 for unpenalized ones (`penalized`, default all).
 // With independent errors S = sigma^2 Z'Z. The noise variance divides the
 // RSS by ridge's residual degrees of freedom, n - 1 - 2 df + df2 with
 // df = trace(H) and df2 = trace(H'H) for the smoother H (the intercept takes
@@ -279,6 +308,7 @@ export function fitRidge(
     computeStandardErrors?: boolean
     neweyWestLags?: number | "auto"
     penalized?: boolean[]
+    rawScale?: boolean
     rowDays?: number[]
   }
 ): RidgeFit | null {
@@ -293,7 +323,10 @@ export function fitRidge(
 
   const prepared = prepareRidge(rows, outcomes)
   if (prepared === null) return null
-  const solved = solvePrepared(prepared, lambda, options.penalized)
+  const solved = solvePrepared(prepared, lambda, {
+    penalized: options.penalized,
+    rawScale: options.rawScale
+  })
   if (solved === null) return null
   const { n, featureCount, columns, centeredY, scales, constant, gram } =
     prepared
@@ -304,6 +337,7 @@ export function fitRidge(
   let covariance: number[][] | null = null
   let varianceInflation: number[] | null = null
   let neweyWestLags = 0
+  let fixedBShare = 0
   if (computeStandardErrors) {
     // Residuals of the standardized fit.
     let rss = 0
@@ -369,23 +403,18 @@ export function fitRidge(
       middle = gram.map((row) => row.map((value) => sigmaSquared * value))
     } else {
       neweyWestLags = lagWindow
-      // Kiefer and Vogelsang's fixed-b correction: with a lag window that is
-      // a sizable share b of the sample, the Bartlett estimate is biased
-      // down and its t-ratios have fatter tails than the normal. Scaling the
-      // variance by (cv(b) / 1.96)^2, with cv(b) their fitted 5% two-sided
-      // critical value, lets the usual normal thresholds keep their level.
-      const share = Math.min(1, (lagWindow + 1) / n)
-      const criticalValue =
-        1.96 + 2.9694 * share + 0.416 * share ** 2 - 0.5324 * share ** 3
-      const fixedBScale = (criticalValue / 1.96) ** 2
+      // With a lag window that is a sizable share b of the sample, the
+      // Bartlett estimate is biased down and its t-ratios have fatter tails
+      // than the normal. That is corrected where the p-value is taken
+      // (fixedBPValue with fixedBShare), at every level, rather than by one
+      // variance rescale that is only right at one level.
+      fixedBShare = lagWindow > 0 ? Math.min(1, (lagWindow + 1) / n) : 0
       middle = neweyWestMiddle(
         columns,
         residuals,
         options.rowDays,
         lagWindow
-      ).map((row) =>
-        row.map((value) => (value * n * fixedBScale) / residualDof)
-      )
+      ).map((row) => row.map((value) => (value * n) / residualDof))
     }
     // M P^-1 for the middle matrix, reused for every row of the product.
     const middleTimesInverse: number[][] = Array.from(
@@ -438,6 +467,7 @@ export function fitRidge(
     covariance,
     varianceInflation,
     neweyWestLags,
+    fixedBShare,
     lambda,
     usedDays: n
   }
@@ -535,8 +565,8 @@ function autoNeweyWestLags(residuals: number[], rowDays: number[] | undefined) {
   if (rho === 0) return 0
   const alpha = (4 * rho * rho) / (1 - rho * rho) ** 2
   return Math.min(
-    Math.floor(n / 4),
-    Math.floor(3 * 1.1447 * Math.cbrt(alpha * n))
+    Math.floor(n * NEWEY_WEST_MAX_SHARE),
+    Math.floor(NEWEY_WEST_WINDOW_FACTOR * 1.1447 * Math.cbrt(alpha * n))
   )
 }
 
@@ -567,7 +597,12 @@ function varianceInflationFactors(gram: number[][], constant: boolean[]) {
 export function selectRidgeLambda(
   rows: number[][],
   outcomes: number[],
-  options?: { candidates?: number[]; folds?: number; penalized?: boolean[] }
+  options?: {
+    candidates?: number[]
+    folds?: number
+    penalized?: boolean[]
+    rawScale?: boolean
+  }
 ): number {
   const candidates = options?.candidates ?? LAMBDA_CANDIDATES
   const folds = options?.folds ?? DEFAULT_FOLDS
@@ -589,11 +624,10 @@ export function selectRidgeLambda(
     const prepared = prepareRidge(trainRows, trainOutcomes)
     if (prepared === null) continue
     for (let index = 0; index < candidates.length; index += 1) {
-      const solution = solvePrepared(
-        prepared,
-        candidates[index],
-        options?.penalized
-      )
+      const solution = solvePrepared(prepared, candidates[index], {
+        penalized: options?.penalized,
+        rawScale: options?.rawScale
+      })
       if (solution === null) continue
       let squared = 0
       for (let i = 0; i < testRows.length; i += 1) {
