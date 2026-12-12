@@ -105,6 +105,19 @@
   font-weight: 800;
 }
 
+.import-oauth-steps {
+  display: grid;
+  gap: 0.25rem;
+  padding-left: 1.25rem;
+}
+
+/* The redirect URI is one long token; let it wrap anywhere instead of
+   widening the modal. */
+.import-redirect-uri {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
 .import-panel {
   align-items: center;
   border: 1px dashed #b8c1af;

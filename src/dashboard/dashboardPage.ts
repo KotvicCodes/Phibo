@@ -19,12 +19,20 @@ import type {
   DeletedTagIdRow,
   TagEntryRow
 } from "../lib/db/types"
-import { OuraApiError, validateOuraToken } from "../lib/oura/client"
+import { OuraApiError } from "../lib/oura/client"
+import {
+  authorizeWithOura,
+  buildOAuthConnection,
+  getFreshConnection,
+  getOuraRedirectUri,
+  isOAuthConnection
+} from "../lib/oura/connection"
 import {
   getSafeImportErrorMessage,
   importOuraFiles
 } from "../lib/oura/import"
 import { ImportRunCancelledError } from "../lib/oura/importRun"
+import { OuraAuthError } from "../lib/oura/oauth"
 import { syncOuraRange } from "../lib/oura/sync"
 import { renameTagInList } from "../lib/tags/identity"
 import { memo, type Component } from "../ui/component"
@@ -89,7 +97,8 @@ export function createDashboardPage(
   _props: Record<string, never>,
   invalidate: () => void
 ): Component<Record<string, never>> {
-  let accessToken = ""
+  let ouraClientId = ""
+  let ouraClientSecret = ""
   let activeView: DashboardView = "insights"
   let tagSortMode: TagSortMode = "alpha"
   let excludeUntaggedDays = true
@@ -105,7 +114,7 @@ export function createDashboardPage(
   let exploreFavoriteMetrics: ExploreMetricKey[] = []
   let exploreHiddenMetrics: ExploreMetricKey[] = []
   let startDate = formatInputDate(daysAgo(30))
-  let syncMessage = "Connect an Oura key or import an export to begin."
+  let syncMessage = "Connect Oura or import an export to begin."
   let tagTimingMode: TagTimingMode = "morning"
   let tagEntries: TagEntryRow[] = []
   let tagsViewDate = formatInputDate(new Date())
@@ -304,8 +313,8 @@ export function createDashboardPage(
       dailyMetrics = withDerivedMetricFields(savedMetrics)
       importMessage = `Loaded ${savedMetrics.length} saved Oura days from local storage.`
       syncMessage = `Loaded ${savedMetrics.length} saved Oura days.`
-    } else if (savedToken) {
-      syncMessage = "Oura key is connected. Your data stays on this device."
+    } else if (isOAuthConnection(savedToken)) {
+      syncMessage = "Oura is connected. Your data stays on this device."
     }
 
     invalidate()
@@ -384,10 +393,18 @@ export function createDashboardPage(
   }
 
   async function connectAndSyncData() {
-    const token = accessToken.trim()
+    const clientId = ouraClientId.trim()
+    // Re-entering the same application may leave the secret blank to keep
+    // the saved one.
+    const clientSecret =
+      ouraClientSecret.trim() ||
+      (isOAuthConnection(savedOuraToken) &&
+      savedOuraToken.clientId === clientId
+        ? savedOuraToken.clientSecret
+        : "")
 
-    if (!token) {
-      syncMessage = "Paste an Oura access token before connecting."
+    if (!clientId || !clientSecret) {
+      syncMessage = "Enter your Oura application's client ID and secret."
       return
     }
 
@@ -396,32 +413,22 @@ export function createDashboardPage(
     }
 
     isSyncing = true
-    syncMessage = "Checking Oura key..."
+    syncMessage = "Waiting for Oura sign-in..."
     invalidate()
 
     try {
-      // The key check runs inside the sync's import run, so deleting local
-      // data while it is pending cancels the whole connect-and-sync.
-      await syncWithToken(token, async () => {
-        await validateOuraToken(token)
+      const client = { clientId, clientSecret }
+      const tokens = await authorizeWithOura(client)
 
-        const now = new Date().toISOString()
-        const authToken: AuthTokenRow = {
-          id: "oura",
-          accessToken: token,
-          expiresAt: null,
-          lastSyncedAt: null,
-          lastValidatedAt: now,
-          scopes: ["daily", "tag"],
-          source: "user_token",
-          tokenType: "bearer",
-          updatedAt: now
-        }
+      // The connection is saved inside the sync's import run, so deleting
+      // local data while sign-in finishes cancels the whole connect-and-sync.
+      await syncWithToken(tokens.accessToken, async () => {
+        const connection = buildOAuthConnection(client, tokens, savedOuraToken)
 
-        await db.authTokens.put(authToken)
-        savedOuraToken = authToken
+        await db.authTokens.put(connection)
+        savedOuraToken = connection
         isEditingToken = false
-        accessToken = ""
+        ouraClientSecret = ""
         syncMessage = "Syncing Oura data..."
         invalidate()
       })
@@ -434,10 +441,8 @@ export function createDashboardPage(
   }
 
   async function syncData() {
-    const token = savedOuraToken?.accessToken
-
-    if (!token) {
-      syncMessage = "Connect an Oura key before syncing."
+    if (!isOAuthConnection(savedOuraToken)) {
+      syncMessage = "Connect your Oura application before syncing."
       isEditingToken = true
       return
     }
@@ -448,9 +453,14 @@ export function createDashboardPage(
 
     isSyncing = true
     syncMessage = "Syncing Oura data..."
+    invalidate()
 
     try {
-      await syncWithToken(token)
+      // Renews an access token close to expiry and stores the rotated pair.
+      const connection = await getFreshConnection()
+
+      savedOuraToken = connection
+      await syncWithToken(connection.accessToken)
     } catch (error) {
       syncMessage = formatOuraConnectionError(error)
     } finally {
@@ -467,41 +477,51 @@ export function createDashboardPage(
       beforeFetch
     })
     const lastSyncedAt = new Date().toISOString()
+    const skipped =
+      result.skippedCollections.length > 0
+        ? ` Oura did not share: ${result.skippedCollections.map(formatCollectionName).join(", ")}.`
+        : ""
 
     await loadLocalOuraData()
-    syncMessage = `Synced ${result.dailyMetrics.length} days and ${result.tagEntries.length} tags.`
+    syncMessage = `Synced ${result.dailyMetrics.length} days and ${result.tagEntries.length} tags.${skipped}`
 
-    if (savedOuraToken) {
-      savedOuraToken = {
-        ...savedOuraToken,
-        lastSyncedAt,
-        updatedAt: lastSyncedAt
-      }
+    // Re-read the row: a refresh in another tab may have rotated the tokens
+    // since this tab loaded them.
+    const stored = await db.authTokens.get("oura")
+
+    if (isOAuthConnection(stored)) {
+      savedOuraToken = { ...stored, lastSyncedAt, updatedAt: lastSyncedAt }
       await db.authTokens.put(savedOuraToken)
     }
   }
 
   async function disconnectOura() {
+    // Removes the tokens and the application credentials together.
     await db.authTokens.delete("oura")
-    accessToken = ""
+    ouraClientId = ""
+    ouraClientSecret = ""
     savedOuraToken = null
     isEditingToken = true
-    syncMessage = "Oura key disconnected. Imported data remains on this device."
+    syncMessage = "Oura disconnected. Imported data remains on this device."
     invalidate()
   }
 
-  function changeOuraToken() {
-    accessToken = ""
+  function changeOuraConnection() {
+    ouraClientId = isOAuthConnection(savedOuraToken)
+      ? savedOuraToken.clientId
+      : ""
+    ouraClientSecret = ""
     isEditingToken = true
-    syncMessage = "Paste a new Oura key to replace the saved connection."
+    syncMessage =
+      "Sign in again to renew access or grant more data types. Leave the secret blank to keep the saved one."
   }
 
-  function cancelTokenChange() {
-    accessToken = ""
+  function cancelConnectionChange() {
+    ouraClientSecret = ""
     isEditingToken = false
-    syncMessage = savedOuraToken
-      ? "Oura key is connected. Your data stays on this device."
-      : "Connect an Oura key or import an export to begin."
+    syncMessage = isOAuthConnection(savedOuraToken)
+      ? "Oura is connected. Your data stays on this device."
+      : "Connect Oura or import an export to begin."
   }
 
   function updateExcludeUntaggedDays(event: Event) {
@@ -594,13 +614,17 @@ export function createDashboardPage(
       return "Sync stopped because local data was deleted. Nothing was saved."
     }
 
+    if (error instanceof OuraAuthError) {
+      return formatOuraAuthError(error)
+    }
+
     if (error instanceof OuraApiError) {
       if (error.status === 401) {
-        return "Oura rejected this key. Check that it is active and pasted correctly."
+        return "Oura no longer accepts this connection. Use Reconnect to sign in again."
       }
 
       if (error.status === 403) {
-        return "Oura blocked this request. Check that your key has daily and tag scopes and that API access is available for your account."
+        return "Oura blocked this request. Reconnect and allow daily and tag data, and check that your membership includes API access."
       }
 
       if (error.status === 429) {
@@ -611,12 +635,50 @@ export function createDashboardPage(
         return "Oura is having trouble right now. Try syncing again later."
       }
 
-      return error.detail ?? error.title ?? "Oura could not complete the request."
+      return `Oura could not complete the request (HTTP ${error.status}).`
     }
 
     return error instanceof Error
       ? "Could not reach Oura. Check your connection and try again."
       : "Sync failed."
+  }
+
+  function formatOuraAuthError(error: OuraAuthError) {
+    switch (error.code) {
+      case "access_denied":
+        return "Oura sign-in was declined. Nothing was saved."
+      case "cancelled":
+        return "Oura sign-in did not finish. If Oura showed an error, check that the redirect URI below is registered on your application exactly."
+      case "state_mismatch":
+      case "invalid_response":
+      case "authorization_failed":
+        return "Oura sign-in returned an unexpected response. Try connecting again."
+      case "invalid_client":
+        return "Oura rejected the client ID or secret. Check them on your Oura application."
+      case "invalid_grant":
+      case "expired":
+        return "Oura access expired. Use Reconnect to sign in again."
+      case "not_connected":
+        return "Oura is not connected. Connect your Oura application to sync."
+      case "network":
+        return "Could not reach Oura. Check your connection and try again."
+      case "token_request_failed":
+        return `Oura sign-in failed (HTTP ${error.status ?? "error"}). Try again later.`
+    }
+  }
+
+  function formatCollectionName(path: string) {
+    return path.replace(/^daily_/, "").replace(/_/g, " ").toLowerCase()
+  }
+
+  // Outside an extension page (tests, a plain web build) there is no
+  // chrome.identity; the form then shows no redirect URI.
+  function getOuraRedirectUriSafely() {
+    try {
+      return getOuraRedirectUri()
+    } catch {
+      return ""
+    }
   }
 
   function pluralize(count: number, noun: string) {
@@ -861,15 +923,19 @@ export function createDashboardPage(
       hasLocalData,
       isImporting,
       importMessage,
-      isOuraConnected: Boolean(savedOuraToken?.accessToken) && !isEditingToken,
+      isOuraConnected: isOAuthConnection(savedOuraToken) && !isEditingToken,
       isEditingToken,
       savedOuraToken,
+      hasLegacyToken: savedOuraToken?.source === "user_token",
       isSyncing,
       syncMessage,
-      accessToken,
+      clientId: ouraClientId,
+      clientSecret: ouraClientSecret,
+      redirectUri: getOuraRedirectUriSafely(),
       startDate,
       endDate,
-      setAccessToken: (value) => (accessToken = value),
+      setClientId: (value) => (ouraClientId = value),
+      setClientSecret: (value) => (ouraClientSecret = value),
       setStartDate: (value) => (startDate = value),
       setEndDate: (value) => (endDate = value),
       onClose: closeImportModal,
@@ -877,8 +943,8 @@ export function createDashboardPage(
       onConnect: () => void connectAndSyncData(),
       onSync: () => void syncData(),
       onDisconnect: () => void disconnectOura(),
-      onChangeKey: changeOuraToken,
-      onCancelKeyChange: cancelTokenChange
+      onChangeConnection: changeOuraConnection,
+      onCancelConnectionChange: cancelConnectionChange
     }
   }
 

@@ -16,7 +16,7 @@ tags. Import it in a separate browser profile to keep it apart from personal dat
 ## What It Does
 
 - Imports Oura personal data exports directly in the browser, no account or upload.
-- Keeps Oura scores, tags, dates, and any optional API key in local browser storage.
+- Keeps Oura scores, tags, dates, and any optional Oura API connection in local browser storage.
 - Highlights rewarding and concerning tags, ranked and confidence-labelled, in the Insights view.
 - Estimates each tag's adjusted effect with a ridge regression that holds your other tags, the day of week, annual seasonality, and the long-term trend constant, so a tag is not credited for something a co-occurring habit or the season caused.
 - Models next-day carry-over: a tag's effect on the following day is estimated alongside its same-day effect, and the two combine into a steady-state effect for a repeated routine.
@@ -45,7 +45,7 @@ The exact thresholds live in `src/lib/analysis/` (`tagEffects.ts`, `regression.t
 
 Phibo is designed as a local-first tool. The recommended import flow reads your Oura export files in the extension and stores parsed records locally in IndexedDB.
 
-Your Oura data is not uploaded by Phibo. Health metrics, tags, comments, dates, and tokens stay on your device. If you use the optional Oura API key sync, the key is saved locally in the browser extension storage so the extension can fetch your data from Oura. Error messages are kept privacy-safe: import errors use fixed messages plus counts (files parsed, unreadable files, unrecognized files, rows with invalid dates). File names, paths, headers, parser or exception text, raw values, tag comments, tokens, and dates never appear in error messages, whether shown on screen or saved as the error of a local import history entry. A failed API sync records only the HTTP status as its error. Import history entries still store the date range they covered, locally on this device.
+Your Oura data is not uploaded by Phibo. Health metrics, tags, comments, dates, and tokens stay on your device. If you use the optional Oura API sync, the client ID and secret of your own Oura application and the OAuth tokens Oura issues are saved locally in the extension's IndexedDB and sent only to Oura, so the extension can fetch your data. Disconnecting removes all of them. Sign-in errors use fixed messages and HTTP statuses only; redirect URLs, codes, tokens, and Oura's error text are never shown or stored. Error messages are kept privacy-safe: import errors use fixed messages plus counts (files parsed, unreadable files, unrecognized files, rows with invalid dates). File names, paths, headers, parser or exception text, raw values, tag comments, tokens, and dates never appear in error messages, whether shown on screen or saved as the error of a local import history entry. A failed API sync records only the HTTP status as its error. Import history entries still store the date range they covered, locally on this device.
 
 ## Supported Oura Imports
 
@@ -72,6 +72,16 @@ Phibo supports the export ZIP or selected CSV/JSON files. The imported export fi
 Tags come from `enhancedtag.csv`; the other files contribute daily metrics. Oura exports can mix delimiters, and Phibo detects the delimiter per file.
 
 Other export files (raw heart rate and temperature time series, intraday stress, device data, location, recommendations, and files that are empty in current exports) are intentionally not imported and are listed in `knownIgnoredOuraFilePrefixes` in `src/lib/oura/import.ts`. To start importing one of them later (for example `restmodeperiod.csv` or `session.csv`), it must also be removed from that ignore list, or it will keep being skipped silently.
+
+## Oura API Sync (Optional)
+
+Oura retired personal access tokens in December 2025, so API sync uses OAuth2 with an Oura application you register yourself. Unapproved Oura applications allow up to 10 users, which is plenty for personal use, and your credentials never pass through a Phibo server (there is none).
+
+1. Open the Import dialog, expand **Automatic sync with the Oura API**, and copy the redirect URI it shows (`https://<extension-id>.chromiumapp.org/oura`). The URI depends on the extension id, so a dev build and a packaged build each need their own entry.
+2. Create an application at [Oura API Applications](https://cloud.ouraring.com/oauth/applications) with that exact redirect URI and the scopes `daily tag workout spo2 heart_health`.
+3. Paste the application's client ID and secret into Phibo, pick a date range, and choose **Connect & sync**. Approve access on Oura's consent page.
+
+Phibo then fetches daily sleep, readiness, activity, sleep sessions, enhanced tags, SpO2, stress, resilience, cardiovascular age, VO2 max, and workouts for the range. Scores and tags are required; a data type whose scope you declined is skipped and named in the sync message. Access tokens are refreshed automatically before they expire, and Oura's single-use refresh tokens are rotated and stored on every refresh. **Reconnect** signs in again (for example to grant more data types); **Disconnect** deletes the tokens and the application credentials.
 
 ## Main Views
 
@@ -166,7 +176,7 @@ assets/                              Extension icons and mark
 ## Notes For Contributors
 
 - Treat Oura data as sensitive. Do not log raw metric values, tag comments, tokens, or personal dates casually.
-- Prefer the file-import flow over API-key sync.
+- Prefer the file-import flow over API sync.
 - Keep the dashboard dense, practical, and analysis-first.
 - The UI is plain TypeScript, DOM, and CSS with no framework. Each component is a function returning `{ update(props), render(), destroy() }`; `render()` describes the DOM with `h()` from `src/ui/dom.ts`, and every listener, observer, and timer a component adds is released in `destroy()`. Text reaches the DOM only as text nodes, so never use `innerHTML` or similar with any value.
 - Each component's styles live in a `.css` file next to it. Every class in that file either starts with the prefix named in its header comment or comes from `src/dashboard/shared.css`, and every rule includes at least one prefixed class, so no rule styles another component. State modifiers are prefixed too (for example `.tags-chip.tags-crossed`).
