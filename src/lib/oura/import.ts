@@ -4,16 +4,19 @@ import { writeIncomingTagEntries } from "../tags/store"
 import { readZip } from "../zip/readZip"
 import { assertImportRunActive, ImportRunCancelledError } from "./importRun"
 import {
+  buildCustomTagNames,
   hasInvalidRecordDay,
   mapTagEntries,
   mergeDailyMetrics,
   mergeWithStoredRow,
   type OuraMetricInput,
+  type OuraRecord,
   type OuraTag
 } from "./normalizer"
 
 type ImportKind =
   | "cardiovascularAge"
+  | "customTagTypes"
   | "dailyActivity"
   | "dailyReadiness"
   | "dailyResilience"
@@ -156,6 +159,7 @@ export async function importOuraFiles(files: File[]) {
       workouts: []
     }
     const tags: OuraTag[] = []
+    const customTagTypes: OuraRecord[] = []
     let filesImported = 0
     let unreadableFiles = 0
     let invalidDateRows = 0
@@ -173,7 +177,12 @@ export async function importOuraFiles(files: File[]) {
 
       // Append row by row: spreading a large file's rows into push() as
       // arguments overflows the call stack.
-      const target = file.kind === "tags" ? tags : metricInput[file.kind]
+      const target =
+        file.kind === "tags"
+          ? tags
+          : file.kind === "customTagTypes"
+            ? customTagTypes
+            : metricInput[file.kind]
 
       if (file.kind === "workouts") {
         metricInput.workoutsCovered = true
@@ -185,7 +194,7 @@ export async function importOuraFiles(files: File[]) {
     }
 
     const dailyMetrics = mergeDailyMetrics(metricInput)
-    const tagEntries = mapTagEntries(tags)
+    const tagEntries = mapTagEntries(tags, buildCustomTagNames(customTagTypes))
 
     if (dailyMetrics.length === 0 && tagEntries.length === 0) {
       throw new OuraImportError("no_usable_rows", {
@@ -475,6 +484,15 @@ function classifyOuraFile(name: string): ImportKind | null {
     compactName.startsWith("ouradailycardiovascularage")
   ) {
     return "cardiovascularAge"
+  }
+
+  // The names of the user's custom tags, which tag.csv refers to by id.
+  if (
+    compactName === "customtagtype" ||
+    compactName === "customtagtypes" ||
+    compactName.startsWith("ouracustomtagtype")
+  ) {
+    return "customTagTypes"
   }
 
   if (
