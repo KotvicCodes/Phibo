@@ -9,6 +9,7 @@ import {
 } from "./stats"
 import {
   modelPValue,
+  sameDirection,
   sharedSteadyStateAssessments,
   weightedSteadyStateEffect,
   type SteadyStateAssessment,
@@ -101,9 +102,11 @@ function meetsMediumConfidence(level: ConfidenceLevel | null) {
 // equal shares (the same z-score) reproduce it exactly.
 function contributionLevel(
   model: TagEffectsModel,
-  weighted: { testEffect: number; standardError: number | null },
+  weighted: { effect: number; testEffect: number; standardError: number | null },
   assessment: SteadyStateAssessment
 ): ConfidenceLevel | null {
+  // No badge for a contribution whose test points the other way.
+  if (!sameDirection(weighted.effect, weighted.testEffect)) return null
   // Without a covariance for the columns the contribution cannot be
   // assessed beyond the steady state it rescales; keep that badge.
   if (weighted.standardError === null) return assessment.level

@@ -482,6 +482,36 @@ describe("calculateOptimalDay adjusted mode", () => {
     ).toBeGreaterThan(3)
   })
 
+  it("never rates a contribution whose test points the other way (#43 review)", () => {
+    // The shrunk coefficient shown is +4 but the unshrunk test value is
+    // -4: a badge would vouch for the opposite direction of the number.
+    const { metrics, tags } = build({ tagEvery: { flip: 3 }, noiseSpread: 0 })
+    const rowFor = (sameDayTestEffect: number) => {
+      const model: TagEffectsModel = {
+        ...mockModel([
+          mockEffect({
+            tag: "flip",
+            sameDayEffect: 4,
+            sameDayTestEffect,
+            sameDayConfidence: "high",
+            sameDayIndex: 0
+          })
+        ]),
+        covariance: [[1]]
+      }
+      const result = calculateOptimalDay(metrics, tags, {
+        target: "sleep",
+        adjustedModels: { sleepScore: model }
+      })
+      return [...result.contributions, ...result.otherEligibleTags].find(
+        (item) => item.tag === "flip"
+      )!
+    }
+    expect(rowFor(4).confidences.sleepScore).toBe("high")
+    expect(rowFor(-4).confidences.sleepScore).not.toBe("high")
+    expect(rowFor(-4).confidences.sleepScore).not.toBe("medium")
+  })
+
   it("sums adjusted deltas plainly instead of damping them", () => {
     // Two disjoint tags, boost 6 each, p = 1/4, no noise. The naive delta
     // for each tag is 3 (the other tag lifts the shared baseline by 1.5,

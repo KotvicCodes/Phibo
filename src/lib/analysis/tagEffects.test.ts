@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import type { DailyMetricRow, TagEntryRow } from "../db/types"
 
 import {
+  sameDirection,
   adjustedHeadlineEffect,
   adjustedHeadlineEffectWithSe,
   calculateTagEffects,
@@ -789,5 +790,14 @@ describe("comparison-day gating", () => {
     }
 
     expect(calculateTagEffects(metrics, tags, "sleepScore")).toBeNull()
+  })
+})
+
+describe("sameDirection", () => {
+  it("requires the shown and tested values to share a nonzero sign", () => {
+    expect(sameDirection(2, 5)).toBe(true)
+    expect(sameDirection(-2, -0.1)).toBe(true)
+    expect(sameDirection(2, -5)).toBe(false)
+    expect(sameDirection(0, 5)).toBe(false)
   })
 })

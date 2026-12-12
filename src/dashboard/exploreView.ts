@@ -21,6 +21,7 @@ import {
   calculateTagEffectsMemoized,
   combinedGuardedSameDayEffectWithSe,
   modelPValue,
+  sameDirection,
   peekTagEffects,
   weakestTagSupport,
   type TagEffectsModel
@@ -205,8 +206,12 @@ function buildAdjustedScoreEntry(
   return {
     value: guarded.effect,
     conflicted: false,
+    // No badge when the test behind it points the other way than the
+    // shrunk sum shown (see sameDirection).
     confidence:
-      guarded.standardError === null || support === null
+      guarded.standardError === null ||
+      support === null ||
+      !sameDirection(guarded.effect, guarded.testEffect)
         ? null
         : confidenceFromEffectSe(
             guarded.testEffect,

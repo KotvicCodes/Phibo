@@ -147,6 +147,14 @@ function calendarDayNumber(date: string) {
   return Date.UTC(year, month - 1, day) / 86400000
 }
 
+// Whether a displayed (shrunk) value and the test value behind its badge
+// point the same way. Ridge shrinkage can move a value across zero in a
+// collinear design; a badge must never vouch for the opposite direction
+// of the number shown beside it, so such values get no badge.
+export function sameDirection(displayed: number, tested: number) {
+  return Math.sign(displayed) !== 0 && Math.sign(displayed) === Math.sign(tested)
+}
+
 // Fits one ridge model per metric: outcome = intercept + tag effects
 // + next-day (lag-1) tag effects + day-of-week + linear trend.
 //
@@ -411,7 +419,10 @@ export function calculateTagEffects(
   for (let index = 0; index < tagColumnCount; index += 1) {
     const standardError = inference.standardErrors[index]
     coefficientPValues.push(
-      standardError > 0 && identifiable(index) && enoughEpisodes(index)
+      standardError > 0 &&
+        identifiable(index) &&
+        enoughEpisodes(index) &&
+        sameDirection(fit.coefficients[index], inference.coefficients[index])
         ? fixedBPValue(
             inference.coefficients[index] / standardError,
             inference.fixedBShare
@@ -495,7 +506,8 @@ export function calculateTagEffects(
     const pValue =
       standardError !== null &&
       standardError > 0 &&
-      indices.every((index) => enoughEpisodes(index))
+      indices.every((index) => enoughEpisodes(index)) &&
+      sameDirection(sum, testSum)
         ? fixedBPValue(testSum / standardError, inference.fixedBShare)
         : null
     return { effect, usable, sum, testSum, standardError, pValue }
