@@ -4,6 +4,8 @@ import type { DailyMetricRow, TagEntryRow } from "../db/types"
 
 import {
   sameDirection,
+  testBacksShownValue,
+  pooledSteadyStateAssessments,
   adjustedHeadlineEffect,
   adjustedHeadlineEffectWithSe,
   calculateTagEffects,
@@ -839,5 +841,43 @@ describe("sameDirection", () => {
     expect(sameDirection(-2, -0.1)).toBe(true)
     expect(sameDirection(2, -5)).toBe(false)
     expect(sameDirection(0, 5)).toBe(false)
+  })
+})
+
+describe("testBacksShownValue", () => {
+  it("requires the shown and tested values to share a nonzero sign", () => {
+    expect(testBacksShownValue(3, 5)).toBe(true)
+    expect(testBacksShownValue(-2, -0.1)).toBe(true)
+    expect(testBacksShownValue(2, -5)).toBe(false)
+    expect(testBacksShownValue(0, 5)).toBe(false)
+  })
+
+  it("refuses a shown value shrunk below half of the tested one (#102)", () => {
+    expect(testBacksShownValue(-0.2, -5.1)).toBe(false)
+    expect(testBacksShownValue(2.4, 5)).toBe(false)
+    expect(testBacksShownValue(2.5, 5)).toBe(true)
+    expect(testBacksShownValue(-4, -5)).toBe(true)
+  })
+
+  it("lowers a pooled badge without dropping its p-value from the family (#102)", () => {
+    const shrunk = guardEffect({
+      tag: "shrunk",
+      steadyStateEffect: -0.2,
+      steadyStateTestEffect: -5,
+      steadyStatePValue: 0.0001,
+      steadyStateSupport: { tagged: 40, comparison: 200 }
+    })
+    const kept = guardEffect({
+      tag: "kept",
+      steadyStateEffect: -4,
+      steadyStateTestEffect: -5,
+      steadyStatePValue: 0.0001,
+      steadyStateSupport: { tagged: 40, comparison: 200 }
+    })
+    const assessments = pooledSteadyStateAssessments([guardModel([shrunk, kept])])
+    expect(assessments.get("sleepScore:shrunk")?.level).toBe("low")
+    expect(assessments.get("sleepScore:shrunk")?.pValue).toBe(0.0001)
+    expect(assessments.get("sleepScore:shrunk")?.familySize).toBe(2)
+    expect(assessments.get("sleepScore:kept")?.level).toBe("high")
   })
 })

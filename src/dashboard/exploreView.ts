@@ -21,7 +21,7 @@ import {
   calculateTagEffectsMemoized,
   combinedGuardedSameDayEffectWithSe,
   modelPValue,
-  sameDirection,
+  testBacksShownValue,
   peekTagEffects,
   weakestTagSupport,
   type TagEffectsModel
@@ -206,12 +206,12 @@ function buildAdjustedScoreEntry(
   return {
     value: guarded.effect,
     conflicted: false,
-    // No badge when the test behind it points the other way than the
-    // shrunk sum shown (see sameDirection).
+    // No badge when the test behind it does not back the shrunk sum
+    // shown (see testBacksShownValue).
     confidence:
       guarded.standardError === null ||
       support === null ||
-      !sameDirection(guarded.effect, guarded.testEffect)
+      !testBacksShownValue(guarded.effect, guarded.testEffect)
         ? null
         : confidenceFromEffectSe(
             guarded.testEffect,
