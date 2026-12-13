@@ -960,16 +960,17 @@ describe("streaky tags in Optimal (#105)", () => {
       const level = observed.results.get("sick-sleepScore")?.level
       if (level !== "medium" && level !== "high") continue
       if (Math.abs(effect.steadyStateEffect) < 1.5) continue
-      gated += 1
       const result = calculateOptimalDay(metrics, tags, {
         target: "sleep",
         adjustedModels: { sleepScore: model },
         observedConfidence: { sleepScore: observed }
       })
+      // Skipped when the tag is under Optimal's eligibility gates.
       const row = [...result.contributions, ...result.otherEligibleTags].find(
         (item) => item.tag === "sick"
       )
       if (row === undefined) continue
+      gated += 1
       expect(row.confidences.sleepScore).toBe("low")
       expect(row.targetImpact).toBeLessThan(-3)
     }
