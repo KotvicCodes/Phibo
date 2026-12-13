@@ -668,6 +668,50 @@ describe("calculateOptimalDay adjusted mode", () => {
     expect(row.weightedDeltas.sleepScore).toBe(0)
   })
 
+  it("marks a tag the model cannot attest as unattested, not as a zero effect (#103)", () => {
+    const { metrics, tags } = build({
+      tagEvery: { shaky: 3, solid: 4 },
+      noiseSpread: 0
+    })
+    const model = mockModel([
+      mockEffect({ tag: "shaky", sameDayEffect: 4, sameDayConfidence: "low" }),
+      mockEffect({ tag: "solid", sameDayEffect: 5, sameDayConfidence: "high" })
+    ])
+    const result = calculateOptimalDay(metrics, tags, {
+      target: "sleep",
+      adjustedModels: { sleepScore: model }
+    })
+    const rows = [...result.contributions, ...result.otherEligibleTags]
+    const shaky = rows.find((item) => item.tag === "shaky")!
+    const solid = rows.find((item) => item.tag === "solid")!
+    expect(shaky.unattested.sleepScore).toBe(true)
+    expect(shaky.targetImpact).toBe(0)
+    expect(solid.unattested.sleepScore).toBe(false)
+    // Categories without a model run on observed averages: never unattested.
+    expect(shaky.unattested.readinessScore).toBe(false)
+    expect(shaky.unattested.activityScore).toBe(false)
+  })
+
+  it("keeps a tag attested when only leaving it out is supported", () => {
+    // A near-daily tag adds nothing when kept (the baseline holds it), but
+    // its removal costs a supported effect, so the row is not unattested.
+    const days = 120
+    const { metrics } = build({ days, noiseSpread: 16 })
+    const tags: TagEntryRow[] = []
+    for (let i = 0; i < days - 10; i += 1) tags.push(tagRow(isoDate(i), "daily"))
+    const model = mockModel([
+      mockEffect({ tag: "daily", sameDayEffect: 6, sameDayConfidence: "high" })
+    ])
+    const result = calculateOptimalDay(metrics, tags, {
+      target: "sleep",
+      adjustedModels: { sleepScore: model }
+    })
+    const row = [...result.contributions, ...result.otherEligibleTags].find(
+      (item) => item.tag === "daily"
+    )!
+    expect(row.unattested.sleepScore).toBe(false)
+  })
+
   it("never lets a flipped model recommend a harmful tag (Beer scenario)", () => {
     // Beer every 8th day with a strong observed negative readiness effect;
     // the model reports a flipped positive with a low-confidence chaser.
