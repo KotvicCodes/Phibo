@@ -9,7 +9,7 @@ import {
 } from "./stats"
 import {
   modelPValue,
-  sameDirection,
+  testBacksShownValue,
   sharedSteadyStateAssessments,
   weightedSteadyStateEffect,
   type SteadyStateAssessment,
@@ -43,6 +43,11 @@ interface OptimalTagContribution {
   // rated by the covariance-aware standard error of its summed effect, the
   // same rule Insights uses. All null in naive mode.
   confidences: Record<ScoreCategory, ConfidenceLevel | null>
+  // Adjusted categories where the model estimated the tag but could not
+  // attest either its added or its removed contribution, so the tag counts
+  // as 0 there. That 0 means "not enough evidence", not "no effect", and
+  // the view must not show it as a measured zero (#103).
+  unattested: Record<ScoreCategory, boolean>
   targetContribution: number
   // Marginal effect on the summed target estimate of toggling this tag
   // against the current selection: for selected tags the cost of removing
@@ -105,8 +110,9 @@ function contributionLevel(
   weighted: { effect: number; testEffect: number; standardError: number | null },
   assessment: SteadyStateAssessment
 ): ConfidenceLevel | null {
-  // No badge for a contribution whose test points the other way.
-  if (!sameDirection(weighted.effect, weighted.testEffect)) return null
+  // No badge for a contribution its test does not back (see
+  // testBacksShownValue).
+  if (!testBacksShownValue(weighted.effect, weighted.testEffect)) return null
   // Without a covariance for the columns the contribution cannot be
   // assessed beyond the steady state it rescales; keep that badge.
   if (weighted.standardError === null) return assessment.level
@@ -229,9 +235,13 @@ export function calculateOptimalDay(
           : (untaggedCount / (taggedCount + untaggedCount)) * contrast
       })
       // Fallback flags per category: set when an adjusted category uses the
-      // observed delta instead of the model (conflict or missing estimate),
+      // observed delta instead of the model (conflict, agreement or missing estimate),
       // so the row's confidence dims to low. Filled while deltas compute.
       const usedObservedFallback = mapCategories(() => false)
+      // Agreement alone does not establish that an observed gap belongs
+      // entirely to this tag. Cap both observed offsets by the model's
+      // partialled contrast before summing them beside other tag effects.
+      const observedAgreementScale = mapCategories(() => 1)
       // Confidence of the contribution each adjusted category adds, set
       // when the model's value is used. Filled while deltas compute.
       const contributionConfidence = mapCategories(
@@ -363,11 +373,11 @@ export function calculateOptimalDay(
           // The model estimated the tag but cannot attest it. When it
           // agrees in direction, with a meaningful size, with an observed
           // gap whose own badge is medium or high, the observed delta
-          // stands in (dimmed), the same rule the Insights cards use. The
-          // model's size requirement keeps a tag that only rides along with
-          // another out: its coefficient is partialled toward zero, so its
-          // observed bundle never gets summed next to the real tag's. Any
-          // other low-confidence estimate contributes nothing.
+          // stands in (dimmed), as on the Insights cards. The
+          // model's size requirement keeps a tag partialled toward zero
+          // out. Even above that bar, its observed gap may bundle another
+          // tag's effect, so cap it at the model's partialled magnitude.
+          // Any other low-confidence estimate contributes nothing.
           if (
             observedSignificant &&
             observed !== null &&
@@ -376,7 +386,11 @@ export function calculateOptimalDay(
             Math.sign(rawSum) === Math.sign(testedContrast)
           ) {
             usedObservedFallback[key] = true
-            return observed
+            observedAgreementScale[key] = Math.min(
+              1,
+              Math.abs(rawSum / testedContrast)
+            )
+            return observed * observedAgreementScale[key]
           }
           return null
         }
@@ -433,11 +447,18 @@ export function calculateOptimalDay(
         if (untaggedAverage === null || overallAverage === null) return 0
         return (
           (untaggedAverage - overallAverage) *
+          observedAgreementScale[key] *
           (adjustedCategories.has(key) ? 1 : supportScore)
         )
       })
       const weightedDeltas = mapCategories((key) =>
         roundToOne(rawWeightedDeltas[key])
+      )
+      const unattested = mapCategories(
+        (key) =>
+          adjustedCategories.has(key) &&
+          deltas[key] === null &&
+          rawAbsentDeltas[key] === 0
       )
       const confidences = mapCategories((key) => {
         if (!adjustedCategories.has(key)) return null
@@ -474,6 +495,7 @@ export function calculateOptimalDay(
         rawTargetToggle,
         weightedDeltas,
         confidences,
+        unattested,
         rawTargetContribution,
         targetContribution: roundToOne(rawTargetContribution)
       }

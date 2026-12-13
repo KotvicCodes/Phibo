@@ -147,12 +147,39 @@ function calendarDayNumber(date: string) {
   return Date.UTC(year, month - 1, day) / 86400000
 }
 
-// Whether a displayed (shrunk) value and the test value behind its badge
-// point the same way. Ridge shrinkage can move a value across zero in a
-// collinear design; a badge must never vouch for the opposite direction
-// of the number shown beside it, so such values get no badge.
+// Whether a displayed (shrunk) value and the test value behind it point
+// the same way. Ridge shrinkage can move a value across zero in a
+// collinear design; such a value has no test at all, so its p-value is
+// left out of the family.
 export function sameDirection(displayed: number, tested: number) {
   return Math.sign(displayed) !== 0 && Math.sign(displayed) === Math.sign(tested)
+}
+
+// Whether the test behind a badge backs the value shown beside it. The
+// shown value comes from the cross-validated ridge fit, the test from the
+// nearly unpenalized inference fit, and shrinkage can leave the shown value
+// a small part of what was tested. A badge must not vouch for a size the
+// number beside it does not show ("-0.2, high" for a tested -5), so such a
+// value shows a low badge (#102). Only the badge level changes: the p-value
+// stays in its Benjamini-Hochberg family, since dropping weak tests from
+// the family would loosen the correction for every other tag.
+export const MIN_SHOWN_SHARE_OF_TESTED = 0.5
+
+export function testBacksShownValue(displayed: number, tested: number) {
+  return (
+    sameDirection(displayed, tested) &&
+    Math.abs(displayed) >= MIN_SHOWN_SHARE_OF_TESTED * Math.abs(tested)
+  )
+}
+
+// A badge level, lowered to low when its test does not back the value
+// shown beside it.
+function backedLevel(
+  level: ConfidenceLevel,
+  shown: number,
+  tested: number
+): ConfidenceLevel {
+  return level === "low" || testBacksShownValue(shown, tested) ? level : "low"
 }
 
 // Fits one ridge model per metric: outcome = intercept + tag effects
@@ -441,10 +468,14 @@ export function calculateTagEffects(
     effect.sameDayIndex = index
     effect.sameDayIdentifiable = identifiable(index)
     effect.confoundedWith.push(...confoundersOf(index))
-    effect.sameDayConfidence = confidenceFromPValue(
-      coefficientQValues[index],
-      column.count,
-      modeledDays - column.count
+    effect.sameDayConfidence = backedLevel(
+      confidenceFromPValue(
+        coefficientQValues[index],
+        column.count,
+        modeledDays - column.count
+      ),
+      fit.coefficients[index],
+      inference.coefficients[index]
     )
   })
   lagTags.forEach((column, lagIndex) => {
@@ -466,10 +497,14 @@ export function calculateTagEffects(
     // overstate it whenever a tag day has no valid following day in the sample.
     effect.nextDayIdentifiable = identifiable(index)
     effect.confoundedWith.push(...confoundersOf(index))
-    effect.nextDayConfidence = confidenceFromPValue(
-      coefficientQValues[index],
-      column.count,
-      modeledDays - column.count
+    effect.nextDayConfidence = backedLevel(
+      confidenceFromPValue(
+        coefficientQValues[index],
+        column.count,
+        modeledDays - column.count
+      ),
+      fit.coefficients[index],
+      inference.coefficients[index]
     )
   })
 
@@ -532,10 +567,14 @@ export function calculateTagEffects(
       tagged: taggedSupport,
       comparison: comparisonSupport
     }
-    state.effect.steadyStateConfidence = confidenceFromPValue(
-      steadyStateQValues[index],
-      taggedSupport,
-      comparisonSupport
+    state.effect.steadyStateConfidence = backedLevel(
+      confidenceFromPValue(
+        steadyStateQValues[index],
+        taggedSupport,
+        comparisonSupport
+      ),
+      state.sum,
+      state.testSum
     )
   })
 
@@ -669,7 +708,13 @@ export function pooledSteadyStateAssessments(
     const support = member.effect.steadyStateSupport!
     const qValue = qValues[index] as number
     assessments.set(member.key, {
-      level: confidenceFromPValue(qValue, support.tagged, support.comparison),
+      level: backedLevel(
+        confidenceFromPValue(qValue, support.tagged, support.comparison),
+        member.effect.steadyStateEffect ?? 0,
+        member.effect.steadyStateTestEffect ??
+          member.effect.steadyStateEffect ??
+          0
+      ),
       pValue: member.effect.steadyStatePValue!,
       qValue,
       familySize: members.length,

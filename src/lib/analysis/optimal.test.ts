@@ -688,14 +688,46 @@ describe("calculateOptimalDay adjusted mode", () => {
     const row = [...result.contributions, ...result.otherEligibleTags].find(
       (item) => item.tag === "sick"
     )!
-    // Observed tagged minus overall: about -6 * 3/4.
-    expect(row.deltas.sleepScore as number).toBeLessThan(-4)
+    // Observed tagged minus overall, capped at the model's -5 contrast
+    // and scaled by the 3/4 absence share.
+    expect(row.deltas.sleepScore).toBeCloseTo(-3.75, 1)
     expect(row.confidences.sleepScore).toBe("low")
     // Leaving it out of the optimal day wins its cost back (adding it
     // costs several points, capped by the worst-days floor of this
     // low-noise history).
     expect(result.contributions.some((item) => item.tag === "sick")).toBe(false)
     expect(row.targetImpact).toBeLessThan(-3)
+  })
+
+  it.each([-1, 1])("caps an agreeing fallback with sign %i beside co-occurring effects", (sign) => {
+    const { metrics, tags } = build({
+      tagEvery: { sick: 4, alcohol: 8 },
+      sleepBoost: { sick: sign * 2, alcohol: sign * 8 },
+      noiseSpread: 2
+    })
+    const model = mockModel([
+      mockEffect({ tag: "sick", sameDayEffect: sign * 2, sameDayConfidence: "low" }),
+      mockEffect({ tag: "alcohol", sameDayEffect: sign * 8, sameDayConfidence: "high" })
+    ])
+    const options = {
+      target: "sleep" as const,
+      excludedTags: ["sick"],
+      adjustedModels: { sleepScore: model },
+      observedConfidence: { sleepScore: significantObserved(["sick-sleepScore"]) }
+    }
+    const result = calculateOptimalDay(metrics, tags, options)
+    const sick = [...result.contributions, ...result.otherEligibleTags]
+      .find((item) => item.tag === "sick")!
+    // The observed 6-point contrast bundles sick's 2 with alcohol's 8
+    // on half of sick days. Alcohol already contributes its adjusted effect.
+    expect(sick.deltas.sleepScore).toBeCloseTo(sign * 1.5, 1)
+    expect(sick.confidences.sleepScore).toBe("low")
+    const withoutObserved = calculateOptimalDay(metrics, tags, {
+      ...options, observedConfidence: undefined
+    })
+    // Leaving sick out removes at most its model effect at 25% prevalence.
+    expect(Math.abs(result.estimates.sleepScore! - withoutObserved.estimates.sleepScore!))
+      .toBeLessThanOrEqual(0.5)
   })
 
   it("keeps the observed gap out when the model partials the tag toward zero", () => {
@@ -719,6 +751,50 @@ describe("calculateOptimalDay adjusted mode", () => {
     )!
     expect(row.deltas.sleepScore).toBeNull()
     expect(row.targetImpact).toBe(0)
+  })
+
+  it("marks a tag the model cannot attest as unattested, not as a zero effect (#103)", () => {
+    const { metrics, tags } = build({
+      tagEvery: { shaky: 3, solid: 4 },
+      noiseSpread: 0
+    })
+    const model = mockModel([
+      mockEffect({ tag: "shaky", sameDayEffect: 4, sameDayConfidence: "low" }),
+      mockEffect({ tag: "solid", sameDayEffect: 5, sameDayConfidence: "high" })
+    ])
+    const result = calculateOptimalDay(metrics, tags, {
+      target: "sleep",
+      adjustedModels: { sleepScore: model }
+    })
+    const rows = [...result.contributions, ...result.otherEligibleTags]
+    const shaky = rows.find((item) => item.tag === "shaky")!
+    const solid = rows.find((item) => item.tag === "solid")!
+    expect(shaky.unattested.sleepScore).toBe(true)
+    expect(shaky.targetImpact).toBe(0)
+    expect(solid.unattested.sleepScore).toBe(false)
+    // Categories without a model run on observed averages: never unattested.
+    expect(shaky.unattested.readinessScore).toBe(false)
+    expect(shaky.unattested.activityScore).toBe(false)
+  })
+
+  it("keeps a tag attested when only leaving it out is supported", () => {
+    // A near-daily tag adds nothing when kept (the baseline holds it), but
+    // its removal costs a supported effect, so the row is not unattested.
+    const days = 120
+    const { metrics } = build({ days, noiseSpread: 16 })
+    const tags: TagEntryRow[] = []
+    for (let i = 0; i < days - 10; i += 1) tags.push(tagRow(isoDate(i), "daily"))
+    const model = mockModel([
+      mockEffect({ tag: "daily", sameDayEffect: 6, sameDayConfidence: "high" })
+    ])
+    const result = calculateOptimalDay(metrics, tags, {
+      target: "sleep",
+      adjustedModels: { sleepScore: model }
+    })
+    const row = [...result.contributions, ...result.otherEligibleTags].find(
+      (item) => item.tag === "daily"
+    )!
+    expect(row.unattested.sleepScore).toBe(false)
   })
 
   it("never lets a flipped model recommend a harmful tag (Beer scenario)", () => {

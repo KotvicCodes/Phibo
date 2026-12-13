@@ -130,6 +130,7 @@ export function createOptimalView(
   let observedConfidence: ObservedConfidence | null = null
   let observedToken = 0
   let optimalTargetCategories: ScoreCategory[] = []
+  let availableTargetCategories: ScoreCategory[] = []
 
   const getCanonicalTagLabels = memo(buildCanonicalTagLabels)
   const getOptimalDay = memo(
@@ -279,6 +280,24 @@ export function createOptimalView(
     )
   }
 
+  // A row the model could not attest in any target category it covers: its
+  // 0 means "not enough evidence", not a measured lack of effect (#103).
+  // Categories still on observed averages always count as attested.
+  function isUnattested(row: { unattested: Record<ScoreCategory, boolean> }) {
+    return (
+      availableTargetCategories.length > 0 &&
+      availableTargetCategories.every((key) => row.unattested[key])
+    )
+  }
+
+  // Unattested rows go last, so the list leads with what is known.
+  function attestedFirst(rows: OptimalRow[]) {
+    return [
+      ...rows.filter((row) => !isUnattested(row)),
+      ...rows.filter((row) => isUnattested(row))
+    ]
+  }
+
   function setOptimalTarget(target: OptimalTarget) {
     optimalTarget = target
     localStorage.setItem(optimalTargetSettingKey, target)
@@ -316,13 +335,14 @@ export function createOptimalView(
 
   function tagRow(row: OptimalRow, barMax: number, mode: "remove" | "add") {
     const confidence = contributionConfidence(row)
+    const unattested = isUnattested(row)
 
     return h(
       "div",
       {
         class: [
           "optimal-tag-row",
-          { "optimal-low-confidence": confidence === "low" }
+          { "optimal-low-confidence": confidence === "low" || unattested }
         ]
       },
       h(
@@ -345,12 +365,18 @@ export function createOptimalView(
           "span",
           null,
           `${row.daysWithTag} nights` +
-            scoreCategories
-              .map(
-                (category) =>
-                  `\u00a0· ${category.label} ${formatDelta(row.weightedDeltas[category.key])}`
-              )
-              .join("")
+            (unattested
+              ? "\u00a0· not enough evidence yet"
+              : scoreCategories
+                  .map(
+                    (category) =>
+                      `\u00a0· ${category.label} ${
+                        row.unattested[category.key]
+                          ? "unclear"
+                          : formatDelta(row.weightedDeltas[category.key])
+                      }`
+                  )
+                  .join(""))
         )
       ),
       " ",
@@ -365,8 +391,13 @@ export function createOptimalView(
       " ",
       h(
         "strong",
-        { class: `optimal-tag-value ${impactTone(row.targetImpact)}` },
-        formatDelta(row.targetImpact)
+        {
+          class: `optimal-tag-value ${unattested ? "neutral" : impactTone(row.targetImpact)}`,
+          title: unattested
+            ? "The model cannot tell yet whether this tag helps or hurts, so it adds nothing to the estimate."
+            : undefined
+        },
+        unattested ? "n/a" : formatDelta(row.targetImpact)
       ),
       " ",
       mode === "remove"
@@ -471,6 +502,11 @@ export function createOptimalView(
     optimalTargetCategories =
       optimalTargets.find((option) => option.id === optimalTarget)
         ?.categories ?? []
+    availableTargetCategories = optimalTargetCategories.filter(
+      (key) => optimalDay.baselines[key] !== null
+    )
+    const unattestedOthers =
+      optimalDay.otherEligibleTags.filter(isUnattested).length
 
     // Target categories still running on observed averages because their
     // model is below its data gates; drives the honesty note above the list.
@@ -611,7 +647,7 @@ export function createOptimalView(
               ? h(
                   "div",
                   { class: "optimal-tag-list" },
-                  optimalDay.contributions.map((row) =>
+                  attestedFirst(optimalDay.contributions).map((row) =>
                     tagRow(row, optimalImpactBarMax, "remove")
                   )
                 )
@@ -633,13 +669,16 @@ export function createOptimalView(
               h(
                 "summary",
                 null,
-                `Not in your optimal day (${optimalDay.otherEligibleTags.length})`
+                `Not in your optimal day (${optimalDay.otherEligibleTags.length})` +
+                  (unattestedOthers > 0
+                    ? `, ${unattestedOthers} without enough evidence yet`
+                    : "")
               ),
               " ",
               h(
                 "div",
                 { class: "optimal-tag-list" },
-                optimalDay.otherEligibleTags.map((row) =>
+                attestedFirst(optimalDay.otherEligibleTags).map((row) =>
                   tagRow(row, optimalImpactBarMax, "add")
                 )
               )
@@ -703,13 +742,13 @@ function methodDetails() {
       h(
         "li",
         null,
-        "Each tag's badge shows how sure the model is about its effect; faded rows mean low confidence, not no effect. Where the model is used, two tags that always appear together cannot be told apart, so neither one adds anything to the estimate, and the Insights detail names the tag it cannot be separated from. A category still on observed averages counts each of them with its own observed difference."
+        "Each tag's badge shows how sure the model is about its effect; faded rows mean low confidence, not no effect. A tag marked n/a has not enough evidence yet: the model cannot tell whether it helps or hurts, so it adds nothing to the estimate either way, and it is listed last. Where the model is used, two tags that always appear together cannot be told apart, so neither one adds anything to the estimate, and the Insights detail names the tag it cannot be separated from. A category still on observed averages counts each of them with its own observed difference."
       ),
       " ",
       h(
         "li",
         null,
-        "The model may refine a tag's effect but never reverse it: when its estimate points against an observed difference with a medium or high confidence badge (the same test Insights shows), the row falls back to the observed averages and dims, so a tag that clearly hurts you can never be recommended for your optimal day. The same observed averages stand in, dimmed, when the model points the same way as such a difference but cannot confirm the size, for example for a tag that comes in a few long stretches like an illness."
+        "The model may refine a tag's effect but never reverse it: when its estimate points against an observed difference with a medium or high confidence badge (the same test Insights shows), the row falls back to the observed averages and dims, so a tag that clearly hurts you can never be recommended for your optimal day. The same observed averages stand in, dimmed, when the model points the same way as such a difference but cannot confirm the size, for example for a tag that comes in a few long stretches like an illness. This fallback is capped at the model's estimated size so effects from co-occurring tags are not counted again."
       ),
       " ",
       h(

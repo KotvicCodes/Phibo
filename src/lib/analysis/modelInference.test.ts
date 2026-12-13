@@ -976,4 +976,41 @@ describe("streaky tags in Optimal (#105)", () => {
     }
     expect(gated).toBeGreaterThan(2)
   })
+  it("does not restore a co-occurring tag's effect through the observed fallback", () => {
+    for (let seed = 1; seed <= 6; seed += 1) {
+      const rng = createSeededRng(seed)
+      const metrics: DailyMetricRow[] = []
+      const tags: TagEntryRow[] = []
+      for (let index = 0; index < 365; index += 1) {
+        const sick = index % 90 < 10
+        const alcohol = rng() < (sick ? 0.8 : 0.15)
+        const date = isoDate(index)
+        metrics.push(sleepDay(
+          date,
+          80 - (sick ? 2 : 0) - (alcohol ? 8 : 0) + (rng() - 0.5) * 4
+        ))
+        if (sick) tags.push(tagRow(date, "sick"))
+        if (alcohol) tags.push(tagRow(date, "alcohol"))
+      }
+      const model = calculateTagEffects(metrics, tags, "sleepScore")!
+      const observed = calculateInsightConfidence(metrics, tags, {
+        family: ["sleepScore"]
+      })
+      const result = calculateOptimalDay(metrics, tags, {
+        target: "sleep",
+        adjustedModels: { sleepScore: model },
+        observedConfidence: { sleepScore: observed }
+      })
+      const effect = model.effects.get("sick")!
+      const row = [...result.contributions, ...result.otherEligibleTags]
+        .find((item) => item.tag === "sick")!
+      expect(effect.steadyStatePValue).toBeNull()
+      expect(observed.results.get("sick-sleepScore")?.level).toBe("high")
+      expect(row.confidences.sleepScore).toBe("low")
+      // Sick costs 2 points; its 6-point observed bundle also includes
+      // alcohol, whose adjusted -8 already contributes separately.
+      expect(row.deltas.sleepScore!).toBeLessThan(-1)
+      expect(row.deltas.sleepScore!).toBeGreaterThan(-3)
+    }
+  })
 })

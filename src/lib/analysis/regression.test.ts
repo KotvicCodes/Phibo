@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { createSeededRng } from "./stats"
-import { fitRidge, selectRidgeLambda, solveSymmetric } from "./regression"
+import { cvFoldOf, fitRidge, selectRidgeLambda, solveSymmetric } from "./regression"
 
 describe("solveSymmetric", () => {
   it("solves a hand-checked 3x3 system", () => {
@@ -402,30 +402,31 @@ describe("selectRidgeLambda", () => {
     const folds = 5
     const bruteForce = (rows: number[][], outcomes: number[]) => {
       const n = rows.length
-      const foldSize = Math.floor(n / folds)
       let bestLambda = 16
       let bestError = Number.POSITIVE_INFINITY
       for (const lambda of candidates) {
         let total = 0
         let scored = 0
         for (let fold = 0; fold < folds; fold += 1) {
-          const start = fold * foldSize
-          const end = fold === folds - 1 ? n : start + foldSize
+          const held = rows.map((_, i) => cvFoldOf(i, folds) === fold)
           const fit = fitRidge(
-            [...rows.slice(0, start), ...rows.slice(end)],
-            [...outcomes.slice(0, start), ...outcomes.slice(end)],
+            rows.filter((_, i) => !held[i]),
+            outcomes.filter((_, i) => !held[i]),
             { lambda, computeStandardErrors: false }
           )
           if (fit === null) continue
           let squared = 0
-          for (let i = start; i < end; i += 1) {
+          let count = 0
+          for (let i = 0; i < n; i += 1) {
+            if (!held[i]) continue
             let predicted = fit.intercept
             for (let j = 0; j < rows[i].length; j += 1) {
               predicted += fit.coefficients[j] * rows[i][j]
             }
             squared += (outcomes[i] - predicted) ** 2
+            count += 1
           }
-          total += squared / (end - start)
+          total += squared / count
           scored += 1
         }
         if (scored === 0) continue
@@ -443,6 +444,15 @@ describe("selectRidgeLambda", () => {
         bruteForce(rows, outcomes)
       )
     }
+  })
+
+  it("spreads every fold across the history in short blocks", () => {
+    const folds = Array.from({ length: 70 }, (_, i) => cvFoldOf(i, 5))
+    // Seven-row blocks dealt in turn: rows 0-6 fold 0, 7-13 fold 1, and
+    // fold 0 again from row 35.
+    expect(folds.slice(0, 15)).toEqual([0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 2])
+    expect(folds[35]).toBe(0)
+    expect(new Set(folds.slice(35))).toEqual(new Set([0, 1, 2, 3, 4]))
   })
 
   it("always returns a candidate or the fallback", () => {
