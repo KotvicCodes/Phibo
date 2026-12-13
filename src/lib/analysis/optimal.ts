@@ -1,5 +1,5 @@
 import type { DailyMetricRow, TagEntryRow } from "../db/types"
-import { opposesObserved } from "./conflict"
+import { MODEL_CONFLICT_MIN_EFFECT, opposesObserved } from "./conflict"
 import { calculateSupportScore } from "./correlations"
 import type { InsightConfidenceModel } from "./insightConfidence"
 import { average, groupTagsByName, roundToOne } from "./shared"
@@ -235,9 +235,13 @@ export function calculateOptimalDay(
           : (untaggedCount / (taggedCount + untaggedCount)) * contrast
       })
       // Fallback flags per category: set when an adjusted category uses the
-      // observed delta instead of the model (conflict or missing estimate),
+      // observed delta instead of the model (conflict, agreement or missing estimate),
       // so the row's confidence dims to low. Filled while deltas compute.
       const usedObservedFallback = mapCategories(() => false)
+      // Agreement alone does not establish that an observed gap belongs
+      // entirely to this tag. Cap both observed offsets by the model's
+      // partialled contrast before summing them beside other tag effects.
+      const observedAgreementScale = mapCategories(() => 1)
       // Confidence of the contribution each adjusted category adds, set
       // when the model's value is used. Filled while deltas compute.
       const contributionConfidence = mapCategories(
@@ -366,10 +370,28 @@ export function calculateOptimalDay(
             usedObservedFallback[key] = true
             return observed
           }
-          // Only low-confidence components and no conflict: contribute
-          // nothing. Unlike the Insights lists, Optimal SUMS contributions,
-          // so falling back to observed bundles here would double-count
-          // co-occurring tags whose adjusted coefficients are also summed.
+          // The model estimated the tag but cannot attest it. When it
+          // agrees in direction, with a meaningful size, with an observed
+          // gap whose own badge is medium or high, the observed delta
+          // stands in (dimmed), as on the Insights cards. The
+          // model's size requirement keeps a tag partialled toward zero
+          // out. Even above that bar, its observed gap may bundle another
+          // tag's effect, so cap it at the model's partialled magnitude.
+          // Any other low-confidence estimate contributes nothing.
+          if (
+            observedSignificant &&
+            observed !== null &&
+            testedContrast !== null &&
+            Math.abs(rawSum) >= MODEL_CONFLICT_MIN_EFFECT &&
+            Math.sign(rawSum) === Math.sign(testedContrast)
+          ) {
+            usedObservedFallback[key] = true
+            observedAgreementScale[key] = Math.min(
+              1,
+              Math.abs(rawSum / testedContrast)
+            )
+            return observed * observedAgreementScale[key]
+          }
           return null
         }
         // No model estimate for this tag at all: the observed delta keeps
@@ -425,6 +447,7 @@ export function calculateOptimalDay(
         if (untaggedAverage === null || overallAverage === null) return 0
         return (
           (untaggedAverage - overallAverage) *
+          observedAgreementScale[key] *
           (adjustedCategories.has(key) ? 1 : supportScore)
         )
       })

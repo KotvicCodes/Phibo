@@ -668,6 +668,91 @@ describe("calculateOptimalDay adjusted mode", () => {
     expect(row.weightedDeltas.sleepScore).toBe(0)
   })
 
+  it("uses a significant observed gap the model agrees with but cannot attest (#104, #105)", () => {
+    // Sleep -6 on every 4th day. The model estimates -5 in the same
+    // direction but cannot attest it (low, as for a streaky tag whose
+    // p-value the episode gate removed), while the observed badge is high.
+    const { metrics, tags } = build({
+      tagEvery: { sick: 4 },
+      sleepBoost: { sick: -6 },
+      noiseSpread: 2
+    })
+    const model = mockModel([
+      mockEffect({ tag: "sick", sameDayEffect: -5, sameDayConfidence: "low" })
+    ])
+    const result = calculateOptimalDay(metrics, tags, {
+      target: "sleep",
+      adjustedModels: { sleepScore: model },
+      observedConfidence: { sleepScore: significantObserved(["sick-sleepScore"]) }
+    })
+    const row = [...result.contributions, ...result.otherEligibleTags].find(
+      (item) => item.tag === "sick"
+    )!
+    // Observed tagged minus overall, capped at the model's -5 contrast
+    // and scaled by the 3/4 absence share.
+    expect(row.deltas.sleepScore).toBeCloseTo(-3.75, 1)
+    expect(row.confidences.sleepScore).toBe("low")
+    // Leaving it out of the optimal day wins its cost back (adding it
+    // costs several points, capped by the worst-days floor of this
+    // low-noise history).
+    expect(result.contributions.some((item) => item.tag === "sick")).toBe(false)
+    expect(row.targetImpact).toBeLessThan(-3)
+  })
+
+  it.each([-1, 1])("caps an agreeing fallback with sign %i beside co-occurring effects", (sign) => {
+    const { metrics, tags } = build({
+      tagEvery: { sick: 4, alcohol: 8 },
+      sleepBoost: { sick: sign * 2, alcohol: sign * 8 },
+      noiseSpread: 2
+    })
+    const model = mockModel([
+      mockEffect({ tag: "sick", sameDayEffect: sign * 2, sameDayConfidence: "low" }),
+      mockEffect({ tag: "alcohol", sameDayEffect: sign * 8, sameDayConfidence: "high" })
+    ])
+    const options = {
+      target: "sleep" as const,
+      excludedTags: ["sick"],
+      adjustedModels: { sleepScore: model },
+      observedConfidence: { sleepScore: significantObserved(["sick-sleepScore"]) }
+    }
+    const result = calculateOptimalDay(metrics, tags, options)
+    const sick = [...result.contributions, ...result.otherEligibleTags]
+      .find((item) => item.tag === "sick")!
+    // The observed 6-point contrast bundles sick's 2 with alcohol's 8
+    // on half of sick days. Alcohol already contributes its adjusted effect.
+    expect(sick.deltas.sleepScore).toBeCloseTo(sign * 1.5, 1)
+    expect(sick.confidences.sleepScore).toBe("low")
+    const withoutObserved = calculateOptimalDay(metrics, tags, {
+      ...options, observedConfidence: undefined
+    })
+    // Leaving sick out removes at most its model effect at 25% prevalence.
+    expect(Math.abs(result.estimates.sleepScore! - withoutObserved.estimates.sleepScore!))
+      .toBeLessThanOrEqual(0.5)
+  })
+
+  it("keeps the observed gap out when the model partials the tag toward zero", () => {
+    // The observed gap belongs to another tag: the model gives this one
+    // only -0.5, under the size a directional claim needs.
+    const { metrics, tags } = build({
+      tagEvery: { rider: 4 },
+      sleepBoost: { rider: -6 },
+      noiseSpread: 2
+    })
+    const model = mockModel([
+      mockEffect({ tag: "rider", sameDayEffect: -0.5, sameDayConfidence: "low" })
+    ])
+    const result = calculateOptimalDay(metrics, tags, {
+      target: "sleep",
+      adjustedModels: { sleepScore: model },
+      observedConfidence: { sleepScore: significantObserved(["rider-sleepScore"]) }
+    })
+    const row = [...result.contributions, ...result.otherEligibleTags].find(
+      (item) => item.tag === "rider"
+    )!
+    expect(row.deltas.sleepScore).toBeNull()
+    expect(row.targetImpact).toBe(0)
+  })
+
   it("marks a tag the model cannot attest as unattested, not as a zero effect (#103)", () => {
     const { metrics, tags } = build({
       tagEvery: { shaky: 3, solid: 4 },
