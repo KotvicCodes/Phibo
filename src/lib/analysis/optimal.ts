@@ -9,7 +9,7 @@ import {
 } from "./stats"
 import {
   modelPValue,
-  sameDirection,
+  testBacksShownValue,
   sharedSteadyStateAssessments,
   weightedSteadyStateEffect,
   type SteadyStateAssessment,
@@ -110,8 +110,9 @@ function contributionLevel(
   weighted: { effect: number; testEffect: number; standardError: number | null },
   assessment: SteadyStateAssessment
 ): ConfidenceLevel | null {
-  // No badge for a contribution whose test points the other way.
-  if (!sameDirection(weighted.effect, weighted.testEffect)) return null
+  // No badge for a contribution its test does not back (see
+  // testBacksShownValue).
+  if (!testBacksShownValue(weighted.effect, weighted.testEffect)) return null
   // Without a covariance for the columns the contribution cannot be
   // assessed beyond the steady state it rescales; keep that badge.
   if (weighted.standardError === null) return assessment.level

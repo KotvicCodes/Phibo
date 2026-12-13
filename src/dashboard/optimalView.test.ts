@@ -94,4 +94,24 @@ describe("optimal tag rows", () => {
 
     view.destroy()
   })
+  it("does not treat a missing target score as evidence for a zero", () => {
+    const scores = { sleepScore: 75, readinessScore: null, activityScore: null }
+    const unclear = row("Unclear", 0, false)
+    unclear.unattested.sleepScore = true
+    result = {
+      target: "total", baselines: scores, bestDayAverages: scores,
+      estimates: scores, estimateDeltas: { ...categories }, contributions: [],
+      otherEligibleTags: [unclear], eligibleTagCount: 1,
+      adjustedCategories: ["sleepScore"]
+    }
+    const container = document.createElement("div")
+    const view = mountComponent(container, createOptimalView, {
+      analysisMetrics: metrics, analysisEntries: entries, dailyMetrics: metrics
+    })
+    expect(container.querySelector(".optimal-tag-value")!.textContent).toBe("n/a")
+    expect(container.querySelector(".optimal-others summary")!.textContent)
+      .toContain("1 without enough evidence yet")
+    view.destroy()
+  })
+
 })

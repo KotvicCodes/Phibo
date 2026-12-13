@@ -130,6 +130,7 @@ export function createOptimalView(
   let observedConfidence: ObservedConfidence | null = null
   let observedToken = 0
   let optimalTargetCategories: ScoreCategory[] = []
+  let availableTargetCategories: ScoreCategory[] = []
 
   const getCanonicalTagLabels = memo(buildCanonicalTagLabels)
   const getOptimalDay = memo(
@@ -284,8 +285,8 @@ export function createOptimalView(
   // Categories still on observed averages always count as attested.
   function isUnattested(row: { unattested: Record<ScoreCategory, boolean> }) {
     return (
-      optimalTargetCategories.length > 0 &&
-      optimalTargetCategories.every((key) => row.unattested[key])
+      availableTargetCategories.length > 0 &&
+      availableTargetCategories.every((key) => row.unattested[key])
     )
   }
 
@@ -501,6 +502,9 @@ export function createOptimalView(
     optimalTargetCategories =
       optimalTargets.find((option) => option.id === optimalTarget)
         ?.categories ?? []
+    availableTargetCategories = optimalTargetCategories.filter(
+      (key) => optimalDay.baselines[key] !== null
+    )
     const unattestedOthers =
       optimalDay.otherEligibleTags.filter(isUnattested).length
 
