@@ -16,6 +16,20 @@ const emptyInput: OuraMetricInput = {
   workouts: []
 }
 
+describe("tag records without an id", () => {
+  it("keep the id of earlier versions when their label is corrected", () => {
+    const rows = mapTagEntries([
+      { day: "2026-01-02", tag_type_code: "Dreams 👍" },
+      { day: "2026-01-02", tag_type_code: "tag_generic_dreams" }
+    ])
+
+    expect(rows.map((row) => [row.id, row.tag])).toEqual([
+      ["2026-01-02-dreams-", "Dreams 👍"],
+      ["2026-01-02-dreams--2", "dreams"]
+    ])
+  })
+})
+
 describe("imported record days", () => {
   it("keeps only records whose day is a real YYYY-MM-DD calendar day", () => {
     const rows = mergeDailyMetrics({

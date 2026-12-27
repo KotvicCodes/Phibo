@@ -566,7 +566,8 @@ export function mapTagEntries(
       let id = getString(tag, "id", "ID", "EnhancedTagKey")
 
       if (!id) {
-        const fallbackId = `${date}-${label}-${getString(tag, "StartTime") ?? ""}`
+        const idLabel = normalizeTagLabel(namedLabel ?? textValue, getFirstTagKey)
+        const fallbackId = `${date}-${idLabel}-${getString(tag, "StartTime") ?? ""}`
         const occurrence = fallbackIdCounts.get(fallbackId) ?? 0
 
         fallbackIdCounts.set(fallbackId, occurrence + 1)
@@ -1066,7 +1067,7 @@ function parseOuraObjectLiteral(value: string) {
   }
 }
 
-export function normalizeTagLabel(value: string | null) {
+export function normalizeTagLabel(value: string | null, toKey = getTagKey) {
   if (!value) {
     return null
   }
@@ -1080,22 +1081,28 @@ export function normalizeTagLabel(value: string | null) {
 
   if (
     sleepLabel !== genericLabel &&
-    sleepPrefixedUniversalTagKeys.has(getTagKey(sleepLabel))
+    sleepPrefixedUniversalTagKeys.has(toKey(sleepLabel))
   ) {
-    return getCanonicalOuraTagLabel(sleepLabel)
+    return getCanonicalOuraTagLabel(sleepLabel, toKey)
   }
 
-  return getCanonicalOuraTagLabel(genericLabel)
+  return getCanonicalOuraTagLabel(genericLabel, toKey)
 }
 
-function getCanonicalOuraTagLabel(label: string) {
-  return canonicalOuraTagLabels.get(getTagKey(label)) ?? label
+function getCanonicalOuraTagLabel(label: string, toKey: typeof getTagKey) {
+  return canonicalOuraTagLabels.get(toKey(label)) ?? label
 }
 
 // Ignores spacing and punctuation only. Dropping other characters would turn
 // a custom tag like "Stress на роботі" or "Dreams 👍" into Oura's own tag.
 function getTagKey(label: string) {
   return label.toLowerCase().replace(/[\s\p{P}]/gu, "")
+}
+
+// How labels were matched at first. Stored ids contain labels matched this
+// way, so changing it would add those rows again and undo their deletion.
+function getFirstTagKey(label: string) {
+  return label.toLowerCase().replace(/[^a-z0-9]/g, "")
 }
 
 function secondsToMinutes(value: number | null) {
