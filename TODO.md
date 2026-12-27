@@ -11,6 +11,3 @@ it is done rather than checking it off.
 2. Run the unchecked manual TESTING.md backlog once against the real
    extension, especially the backup round-trip and delete-local-data items
    that automated tests cannot reach.
-
-3. Rewrite the project as a webapp instead of a browser extension. The
-   extension form factor adds no value for a local-first dashboard.

@@ -144,3 +144,14 @@ guard against silent data loss. Run those before the rest.
 ## Data edge states
 - [ ] With metrics deleted but tags present, confirm the Tags view still
       lists the tags.
+
+## Desktop app
+- [ ] Install a newer build over an older one and confirm the imported data
+      and settings are still there.
+- [ ] Export a tag backup, cancel the save dialog, and confirm the app keeps
+      working and a second export saves normally.
+- [ ] Drop a file outside the import panel and confirm the dashboard stays.
+- [ ] Right-click in the day note and confirm cut, copy, and paste work.
+- [ ] Open the app twice and confirm the first window comes to the front.
+- [ ] On macOS, close the window, click the Dock icon, and confirm the
+      dashboard reopens with its data.

@@ -1,6 +1,6 @@
 # Phibo
 
-Phibo is a local-first browser extension for understanding how your Oura tags relate to sleep, readiness, activity, and recovery. It imports your Oura export, then goes past raw tagged-versus-untagged averages: it fits a regression that holds your other habits, the weekday, the season, and long-term drift constant, corrects for testing many tags at once, and labels every finding with how much the data actually supports it.
+Phibo is a local-first desktop app and browser extension for understanding how your Oura tags relate to sleep, readiness, activity, and recovery. It imports your Oura export, then goes past raw tagged-versus-untagged averages: it fits a regression that holds your other habits, the weekday, the season, and long-term drift constant, corrects for testing many tags at once, and labels every finding with how much the data actually supports it.
 
 It is built for people who track real-life context in Oura: sleeping solo, room temperature, late meals, workouts, travel, stress, alcohol, supplements, routines, experiments, and anything else that might explain why a night felt different. Phibo turns those tagged nights into honest, readable comparisons without sending health data anywhere.
 
@@ -15,7 +15,7 @@ tags. Import it in a separate browser profile to keep it apart from personal dat
 
 ## What It Does
 
-- Imports Oura personal data exports directly in the browser, no account or upload.
+- Imports Oura personal data exports directly on your computer, no account or upload.
 - Keeps Oura scores, tags, dates, and any optional API key in local browser storage.
 - Highlights rewarding and concerning tags, ranked and confidence-labelled, in the Insights view.
 - Estimates each tag's adjusted effect with a ridge regression that holds your other tags, the day of week, annual seasonality, and the long-term trend constant, so a tag is not credited for something a co-occurring habit or the season caused.
@@ -46,6 +46,21 @@ The exact thresholds live in `src/lib/analysis/` (`tagEffects.ts`, `regression.t
 Phibo is designed as a local-first tool. The recommended import flow reads your Oura export files in the extension and stores parsed records locally in IndexedDB.
 
 Your Oura data is not uploaded by Phibo. Health metrics, tags, comments, dates, and tokens stay on your device. If you use the optional Oura API key sync, the key is saved locally in the browser extension storage so the extension can fetch your data from Oura. Error messages are kept privacy-safe: import errors use fixed messages plus counts (files parsed, unreadable files, unrecognized files, rows with invalid dates). File names, paths, headers, parser or exception text, raw values, tag comments, tokens, and dates never appear in error messages, whether shown on screen or saved as the error of a local import history entry. A failed API sync records only the HTTP status as its error. Import history entries still store the date range they covered, locally on this device.
+
+The desktop app goes further: it makes no network requests at all, so it has no API key sync. The page may not connect anywhere, a request filter blocks everything except the app's own files, and no host name resolves for requests the browser engine makes for itself. The link to the Oura Membership Hub opens in your normal browser. The page has no access to files or programs beyond the files you choose to import.
+
+Neither version encrypts its database, so protect it with your computer's disk encryption (FileVault, BitLocker, or LUKS).
+
+## Desktop App
+
+The desktop app has the same views as the extension. To move over:
+
+1. In the extension, export a tag backup from **Settings**.
+2. In the desktop app, import your Oura export ZIP, then restore the tag backup from **Settings**.
+
+The two keep separate databases, and settings such as Optimal overrides do not move. The app has no automatic updates, because it never goes online: install a newer version over the old one and your data stays.
+
+Installers for macOS, Windows, and Debian or Ubuntu are built by every CI run as `phibo-desktop-*` artifacts. They are not signed with a paid developer certificate yet, so macOS and Windows warn before the first launch.
 
 ## Supported Oura Imports
 
@@ -128,6 +143,18 @@ Create a packaged extension archive:
 npm run package
 ```
 
+Run the desktop app from source. It keeps its data in a separate `Phibo Development` folder, away from an installed copy:
+
+```sh
+npm run desktop
+```
+
+Build installers for the current system into `build/desktop-dist`:
+
+```sh
+npm run package:desktop
+```
+
 ## Verification
 
 Before shipping code changes, run:
@@ -146,12 +173,23 @@ Run the test suite (the analysis math is heavily covered):
 npm test
 ```
 
+Test the built desktop app end to end. Each test uses a temporary empty profile, never your data:
+
+```sh
+npm run build:desktop
+npm run test:desktop
+```
+
+Without a display, prefix the last command with `xvfb-run -a`. In a container that forbids Chromium's sandbox, also set `PHIBO_E2E_NO_SANDBOX=1`. To test a packaged app, set `PHIBO_PACKAGED_APP` to its executable.
+
 GitHub Actions runs the entire test suite on Node.js 26 for every
 pull request and push to `main`, and can also be started manually. A separate
 Node.js 26 job runs the type check, CSS audit, production build, version
 consistency check, and extension packaging. Its verified Chrome extension ZIP
 is available as the `phibo-chrome-mv3` workflow artifact for seven days.
-Both jobs select Node.js from `.nvmrc` to match local development.
+Desktop jobs on Linux, macOS, and Windows package the app, run the end-to-end
+tests against it, and keep the installers for seven days.
+All jobs select Node.js from `.nvmrc` to match local development.
 Tests use synthetic fixtures, mocked API responses, and isolated IndexedDB;
 CI does not need an Oura account, API key, or personal health data.
 
@@ -175,6 +213,8 @@ src/dashboard/charts/                Explore timeline and scatter charts (SVG)
 src/lib/analysis/                    Observed contrasts, ridge model, confidence, Optimal
 src/lib/oura/                        Oura import, sync, and normalization
 src/lib/db/                          IndexedDB layer, database schema, and types
+src/desktop/                         Desktop app: Electron main process, security rules, page entry
+e2e/                                 End-to-end tests of the desktop app
 src/popup/                           Extension popup (index.tsx is plain TS, no JSX)
 src/tabs/dashboard.ts                Dashboard tab entry point
 assets/                              Extension icons and mark
@@ -188,5 +228,6 @@ assets/                              Extension icons and mark
 - The UI is plain TypeScript, DOM, and CSS with no framework. Each component is a function returning `{ update(props), render(), destroy() }`; `render()` describes the DOM with `h()` from `src/ui/dom.ts`, and every listener, observer, and timer a component adds is released in `destroy()`. Text reaches the DOM only as text nodes, so never use `innerHTML` or similar with any value.
 - Each component's styles live in a `.css` file next to it. Every class in that file either starts with the prefix named in its header comment or comes from `src/dashboard/shared.css`, and every rule includes at least one prefixed class, so no rule styles another component. State modifiers are prefixed too (for example `.tags-chip.tags-crossed`).
 - The analysis is the differentiating feature: when you change the math, add or update tests in `src/lib/analysis/` and confirm they fail against the old behavior first.
+- Keep the desktop app offline and free of a page-to-system bridge (no preload script, no IPC). `src/desktop/policy.ts` holds the rules.
 - For user-visible extension changes, bump the version in both `package.json` and `package-lock.json`.
 ```
