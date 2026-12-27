@@ -130,13 +130,18 @@ export function restoreTags(
   const unique = <T, K>(rows: T[], key: (row: T) => K) => [
     ...new Map(rows.map((row) => [key(row), row])).values()
   ]
+  const alreadyRemoved = new Set(
+    [...file.removed, ...state.removed].map((row) => row.id)
+  )
   // The same tag on the same day stays once. The file's row is kept, because
-  // the computer may already have it.
+  // the computer may already have it, unless it was removed since.
   const isInFile = new Set(file.tags.map((tag) => tag.id))
   const doubled = state.tags.filter(
     (tag) =>
       !isInFile.has(tag.id) &&
-      getDayTags(file, tag.date).some((other) => isSameTag(other.tag, tag.tag))
+      getDayTags(file, tag.date).some(
+        (other) => !alreadyRemoved.has(other.id) && isSameTag(other.tag, tag.tag)
+      )
   )
   const removedAt = new Date().toISOString()
   const removed = unique(

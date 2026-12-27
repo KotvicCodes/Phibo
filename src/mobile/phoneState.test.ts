@@ -103,4 +103,13 @@ describe("phone state", () => {
     // So a computer that already has the other row drops it.
     expect(restored.removed.map((row) => row.id)).toEqual([local.tags[0].id])
   })
+
+  it("keeps a tag that was removed and added again since the file was saved", () => {
+    const file = addTag(createPhoneState(), day, "wine")
+    const again = addTag(removeTag(file, file.tags[0].id), day, "wine")
+    const restored = restoreTags(again, file, file.code)
+
+    expect(restored.tags).toEqual(again.tags)
+    expect(restored.removed.map((row) => row.id)).toEqual([file.tags[0].id])
+  })
 })
