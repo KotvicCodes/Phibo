@@ -157,7 +157,9 @@ export async function openPage() {
     close: () => socket.close()
   }
 
-  await page.waitForText("Send and settings")
+  await until("the app's page", async () =>
+    /Send and settings|Back to tags|could not be opened/.test(await page.text())
+  )
 
   return page
 }
@@ -174,6 +176,9 @@ export async function screen() {
     return {
       text: read("text") || read("content-desc"),
       enabled: read("enabled") === "true",
+      isPage: read("class") === "android.webkit.WebView",
+      left,
+      top,
       x: Math.round((left + right) / 2),
       y: Math.round((top + bottom) / 2)
     }
@@ -186,6 +191,25 @@ export async function tapOnScreen(matches: RegExp) {
   )
 
   await shell(`input tap ${target.x} ${target.y}`)
+}
+
+// A real tap on a part of the page. Android names buttons on the screen, but
+// not text fields, so this works from the element's position.
+export async function tapInPage(page: Awaited<ReturnType<typeof openPage>>, selector: string) {
+  const frame = await until("the page on the screen", async () =>
+    (await screen()).find((node) => node.isPage)
+  )
+  const { x, y } = await page.evaluate<{ x: number; y: number }>(`(() => {
+    const element = document.querySelector(${JSON.stringify(selector)})
+    element.scrollIntoView({ block: "center" })
+    const box = element.getBoundingClientRect()
+    return {
+      x: (box.left + box.width / 2) * devicePixelRatio,
+      y: (box.top + box.height / 2) * devicePixelRatio
+    }
+  })()`)
+
+  await shell(`input tap ${Math.round(frame.left + x)} ${Math.round(frame.top + y)}`)
 }
 
 export async function expectOnScreen(matches: RegExp) {

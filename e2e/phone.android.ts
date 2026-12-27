@@ -6,7 +6,7 @@ import { db } from "../src/lib/db"
 import { importPhoneFile } from "../src/lib/tags/phoneImport"
 import {
   adb, appId, expectOnScreen, installFresh, openPage, requireEmulator, shell, startApp, stopApp,
-  tapOnScreen, until, wait
+  tapInPage, tapOnScreen, until, wait
 } from "./device"
 
 // In order: each test continues with the phone as the one before left it.
@@ -47,7 +47,7 @@ it("adds a tag with real taps and typing, clear of the system bars and keyboard"
   await until("the tag", () =>
     page.evaluate(`!!document.querySelector('[aria-label="Remove Alcohol"]')`)
   )
-  await tapOnScreen(/^Find or add a tag$/)
+  await tapInPage(page, '[aria-label="Find or add a tag"]')
   await shell("input text coldplunge")
   await until("the keyboard", async () =>
     (await shell("dumpsys input_method")).includes("mInputShown=true")
@@ -57,6 +57,9 @@ it("adds a tag with real taps and typing, clear of the system bars and keyboard"
     `(() => ({ bottom: document.activeElement.getBoundingClientRect().bottom, height: innerHeight }))()`
   )
   expect(bottom).toBeLessThanOrEqual(height)
+  // Asks the keyboard not to learn from tags and notes.
+  const options = [...(await shell("dumpsys input_method")).matchAll(/imeOptions=0x([0-9a-f]+)/g)]
+  expect(options.some(([, value]) => (parseInt(value, 16) & 0x1000000) !== 0)).toBe(true)
   await shell("input keyevent ENTER")
   await until("the new tag", () =>
     page.evaluate(`!!document.querySelector('[aria-label="Remove Coldplunge"]')`)
@@ -121,8 +124,22 @@ it("cannot reach the network", async () => {
     server.close()
   }
 
+  // The page's own policy, apart from Android's: even its own file is refused.
+  expect(await page.evaluate(`fetch("/index.html").then(() => "loaded", () => "blocked")`)).toBe("blocked")
+  expect(
+    await page.evaluate(`(() => {
+      const script = document.createElement("script")
+      script.textContent = "window.injected = true"
+      document.body.append(script)
+      return window.injected === true
+    })()`)
+  ).toBe(false)
+
   // Android's own rule holds even if every rule in the app failed.
-  const requested = (await shell(`dumpsys package ${appId}`)).match(/requested permissions:[\s\S]*?install permissions:/)?.[0]
+  const details = await shell(`dumpsys package ${appId}`)
+  expect(details).toMatch(/flags=\[[^\]]*HAS_CODE/)
+  expect(details).not.toMatch(/flags=\[[^\]]*ALLOW_BACKUP/)
+  const requested = details.match(/requested permissions:[\s\S]*?install permissions:/)?.[0]
   expect(requested).toContain("RECEIVE_BOOT_COMPLETED")
   expect(requested).not.toContain("android.permission.INTERNET")
 })
@@ -154,6 +171,51 @@ it("returns from settings with the back button", async () => {
   await shell("input keyevent BACK")
   await page.waitForText("Send and settings")
   expect(await resumed()).toBe(true)
+})
+
+it("still reports a saved file when Android closes the app behind the dialog", async () => {
+  await page.click("Send and settings")
+  await page.click("Save file")
+  await expectOnScreen(/^save$/i)
+  page.close()
+  await shell(`kill -9 $(pidof ${appId})`)
+  await tapOnScreen(/^save$/i)
+  page = await openPage()
+  await page.waitForText("Open it on your computer")
+  const files = (await shell("ls /sdcard/Download/ | grep phibo-phone")).trim().split("\n")
+  expect(files).toHaveLength(2)
+  const content = await shell(`cat "/sdcard/Download/${files.find((name) => name.includes("("))}"`)
+  expect(await importPhoneFile({ text: async () => content }, code)).toMatchObject({ added: 0 })
+  await shell("rm /sdcard/Download/phibo-phone*\\(*")
+  await shell("input keyevent BACK")
+  await page.waitForText("Send and settings")
+})
+
+it("recovers when the page's process ends", async () => {
+  page.close()
+  await shell("kill -9 $(ps -A -o PID,NAME | grep -i webview | grep -i sandboxed | awk '{print $1}')")
+  await wait(1000)
+  page = await openPage()
+  expect(await page.text()).toContain("Coldplunge")
+  expect(await resumed()).toBe(true)
+})
+
+it("says so when a tag cannot be stored, and shows only what is", async () => {
+  const folder = `/data/data/${appId}/files`
+  await shell(`chmod 500 ${folder}`)
+
+  try {
+    await page.click("Add Stress")
+    await page.waitForText("Could not save that change")
+    expect(await page.evaluate(`!!document.querySelector('[aria-label="Remove Stress"]')`)).toBe(false)
+  } finally {
+    await shell(`chmod 700 ${folder}`)
+  }
+  await page.click("Add Stress")
+  await until("the tag", () =>
+    page.evaluate(`!!document.querySelector('[aria-label="Remove Stress"]')`)
+  )
+  await page.click("Remove Stress")
 })
 
 it("reports a cancelled save without losing anything", async () => {
@@ -228,7 +290,10 @@ it("reminds daily, also after a restart, without naming any tag", async () => {
   })
   expect(notifications).not.toMatch(/coldplunge/i)
   await until("the next alarm", alarm)
+  await stopApp()
+  await until("the alarm to be gone again", async () => !(await alarm()))
   await startApp()
+  await until("the alarm after opening the app", alarm)
   page = await openPage()
 })
 
@@ -257,7 +322,7 @@ it("never replaces stored tags it cannot read", async () => {
 it("deletes everything on request", async () => {
   await page.click("Send and settings")
   await page.click("Delete all tags")
-  await page.click("Tap again to delete")
+  await page.click("Delete everything now")
   await page.waitForText("were deleted from this phone")
   const next = await page.evaluate("document.querySelector('output').textContent")
   expect(next).not.toBe(code)
