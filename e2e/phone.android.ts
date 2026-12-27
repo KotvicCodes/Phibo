@@ -1,0 +1,282 @@
+import "fake-indexeddb/auto"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
+import { afterAll, beforeAll, expect, it } from "vitest"
+import { db } from "../src/lib/db"
+import { importPhoneFile } from "../src/lib/tags/phoneImport"
+import {
+  adb, appId, expectOnScreen, installFresh, openPage, requireEmulator, shell, startApp, stopApp,
+  tapOnScreen, until, wait
+} from "./device"
+
+// In order: each test continues with the phone as the one before left it.
+let page: Awaited<ReturnType<typeof openPage>>
+let sdk = 0
+let code = ""
+const day = () => page.evaluate<string>(`(() => {
+  const now = new Date()
+  return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-")
+})()`)
+
+async function reopen() {
+  page?.close()
+  await stopApp()
+  await startApp()
+  page = await openPage()
+}
+
+const resumed = async () =>
+  (await shell("dumpsys activity activities")).split("\n")
+    .some((line) => /ResumedActivity/.test(line) && line.includes(appId))
+
+beforeAll(async () => {
+  await requireEmulator()
+  sdk = Number(await shell("getprop ro.build.version.sdk"))
+  await adb("root")
+  await adb("wait-for-device")
+  await shell("rm -f /sdcard/Download/phibo-phone-*")
+  await installFresh("debug")
+  await startApp()
+  page = await openPage()
+})
+
+afterAll(() => page?.close())
+
+it("adds a tag with real taps and typing, clear of the system bars and keyboard", async () => {
+  await tapOnScreen(/^Add Alcohol$/)
+  await until("the tag", () =>
+    page.evaluate(`!!document.querySelector('[aria-label="Remove Alcohol"]')`)
+  )
+  await tapOnScreen(/^Find or add a tag$/)
+  await shell("input text coldplunge")
+  await until("the keyboard", async () =>
+    (await shell("dumpsys input_method")).includes("mInputShown=true")
+  )
+  // The focused field stays above the keyboard.
+  const { bottom, height } = await page.evaluate<{ bottom: number; height: number }>(
+    `(() => ({ bottom: document.activeElement.getBoundingClientRect().bottom, height: innerHeight }))()`
+  )
+  expect(bottom).toBeLessThanOrEqual(height)
+  await shell("input keyevent ENTER")
+  await until("the new tag", () =>
+    page.evaluate(`!!document.querySelector('[aria-label="Remove Coldplunge"]')`)
+  )
+  await shell("input keyevent BACK")
+  expect(await resumed()).toBe(true)
+})
+
+it("keeps tags and a just typed note when Android stops the app", async () => {
+  await page.fill("textarea", "private words")
+  await shell("input keyevent HOME")
+  await wait(1000)
+  await reopen()
+
+  expect(await page.evaluate("document.querySelector('textarea').value")).toBe("private words")
+  expect(await page.text()).toContain("Coldplunge")
+})
+
+it("stores nothing readable on the phone", async () => {
+  const files = await shell(`find /data/data/${appId} -type f`)
+
+  expect(files).toContain("files/tags.bin")
+  const search = (word: string) =>
+    shell(`grep -rlia ${word} /data/data/${appId} /data/user_de/0/${appId} || true`)
+  // Proves the search itself works: this word is in the reminder settings.
+  await page.evaluate("phiboAndroid.setReminder(-1)")
+  await until("the control word", async () => (await search("minutes")).includes(appId))
+  expect((await search("coldplunge")).trim()).toBe("")
+  expect((await search('"private words"')).trim()).toBe("")
+})
+
+it("cannot reach the network", async () => {
+  const requests: string[] = []
+  const server = createServer((request, response) => {
+    requests.push(request.url ?? "")
+    response.end("ok")
+  }).listen(0, "0.0.0.0")
+  await new Promise((done) => server.once("listening", done))
+  const { port } = server.address() as AddressInfo
+  const target = `http://10.0.2.2:${port}`
+
+  try {
+    // The emulator itself can reach the server, so silence below means blocked.
+    await shell(`printf 'GET /control HTTP/1.0\\r\\n\\r\\n' | nc -w 3 10.0.2.2 ${port} || true`)
+    await until("the control request", async () => requests.includes("/control"))
+
+    await page.evaluate(`(async () => {
+      await fetch("${target}/fetch").catch(() => {})
+      const image = new Image(); image.src = "${target}/image"
+      const frame = document.createElement("iframe"); frame.src = "${target}/frame"; document.body.append(frame)
+      navigator.sendBeacon?.("${target}/beacon")
+      try { new WebSocket("ws://10.0.2.2:${port}/socket") } catch {}
+      window.open("${target}/window")
+      location.href = "${target}/navigate"
+    })()`)
+    await wait(3000)
+    expect(requests).toEqual(["/control"])
+    expect(await page.evaluate("location.host")).toBe("phibo.invalid")
+    expect(await page.text()).toContain("Coldplunge")
+    expect(await resumed()).toBe(true)
+  } finally {
+    server.close()
+  }
+
+  // Android's own rule holds even if every rule in the app failed.
+  const requested = (await shell(`dumpsys package ${appId}`)).match(/requested permissions:[\s\S]*?install permissions:/)?.[0]
+  expect(requested).toContain("RECEIVE_BOOT_COMPLETED")
+  expect(requested).not.toContain("android.permission.INTERNET")
+})
+
+it("saves an encrypted file that the computer imports", async () => {
+  await reopen()
+  const today = await day()
+  await page.click("Send and settings")
+  code = await page.evaluate("document.querySelector('output').textContent")
+  await page.click("Save file")
+  await tapOnScreen(/^save$/i)
+  await page.waitForText("Open it on your computer")
+
+  const [path] = (await shell("ls /sdcard/Download/phibo-phone-*")).trim().split("\n")
+  const content = await shell(`cat ${path}`)
+  expect(content).not.toMatch(/coldplunge|private/i)
+  expect(await importPhoneFile({ text: async () => content }, code)).toMatchObject({ added: 2 })
+  expect(
+    (await db.tagEntries.toArray()).map((row) => [row.date, row.tag, row.comment]).sort()
+  ).toEqual([
+    [today, "alcohol", "private words"],
+    [today, "coldplunge", "private words"]
+  ])
+  // Nothing of the file stays behind in the app.
+  expect(await shell(`ls /data/data/${appId}/cache`)).not.toContain("transfer.phibo")
+})
+
+it("returns from settings with the back button", async () => {
+  await shell("input keyevent BACK")
+  await page.waitForText("Send and settings")
+  expect(await resumed()).toBe(true)
+})
+
+it("reports a cancelled save without losing anything", async () => {
+  await page.click("Send and settings")
+  await page.click("Save file")
+  await expectOnScreen(/^save$/i)
+  await until("the dialog to close", async () => {
+    await shell("input keyevent BACK")
+    await wait(700)
+    return resumed()
+  })
+  await until("the button to work again", () =>
+    page.evaluate(`[...document.querySelectorAll("button")].some((b) => b.textContent === "Save file" && !b.disabled)`)
+  )
+})
+
+it("restores the file on an empty phone", async () => {
+  page.close()
+  await shell(`pm clear ${appId}`)
+  await startApp()
+  page = await openPage()
+  expect(await page.text()).toContain("No tags yet.")
+  await page.click("Send and settings")
+  await page.fill('[aria-label="Code of the file"]', code)
+  await until("the file button", () =>
+    page.evaluate(`!document.querySelector('input[type="file"]').disabled`)
+  )
+  await page.evaluate(`document.querySelector('input[type="file"]').click()`)
+  await tapOnScreen(/^phibo-phone-.*\.phibo$/)
+  await page.waitForText("Restored the tags")
+  await reopen()
+  expect(await page.text()).toContain("Coldplunge")
+})
+
+it("keeps typed text when the phone rotates", async () => {
+  await page.fill('[aria-label="Find or add a tag"]', "half typed")
+  await shell("settings put system accelerometer_rotation 0")
+  await shell("settings put system user_rotation 1")
+  await until("landscape", () => page.evaluate("innerWidth > innerHeight"))
+  expect(await page.evaluate(`document.querySelector('[aria-label="Find or add a tag"]').value`)).toBe("half typed")
+  await shell("settings put system user_rotation 0")
+  await until("portrait", () => page.evaluate("innerWidth < innerHeight"))
+})
+
+it("reminds daily, also after a restart, without naming any tag", async () => {
+  const alarm = async () =>
+    (await shell("dumpsys alarm")).includes(`${appId}/.ReminderReceiver`)
+  await page.click("Send and settings")
+  await page.evaluate(`document.querySelector('input[type="checkbox"]').click()`)
+
+  if (sdk >= 33) {
+    await tapOnScreen(/^Allow$/)
+  }
+  await until("the alarm", alarm)
+  await until("the time field", () =>
+    page.evaluate(`document.querySelector('input[type="time"]')?.value === "21:00"`)
+  )
+
+  // Stopping an app drops its alarms, as a restart does.
+  page.close()
+  await stopApp()
+  await until("the alarm to be gone", async () => !(await alarm()))
+  await shell(
+    `am broadcast --include-stopped-packages -a android.intent.action.BOOT_COMPLETED -n ${appId}/.ReminderReceiver`
+  )
+  await until("the alarm after a restart", alarm)
+  expect(await shell("dumpsys notification --noredact")).not.toContain("Anything to tag today?")
+  await shell(`am broadcast -n ${appId}/.ReminderReceiver`)
+  const notifications = await until("the notification", async () => {
+    const text = await shell("dumpsys notification --noredact")
+    return text.includes("Anything to tag today?") && text
+  })
+  expect(notifications).not.toMatch(/coldplunge/i)
+  await until("the next alarm", alarm)
+  await startApp()
+  page = await openPage()
+})
+
+it("never replaces stored tags it cannot read", async () => {
+  page.close()
+  await stopApp()
+  const path = `/data/data/${appId}/files/tags.bin`
+  const good = (await shell(`md5sum ${path}`)).split(" ")[0]
+  await shell(`cp -p ${path} /data/local/tmp/tags.bin`)
+  await shell(`printf 'damaged content that is long enough' > ${path}`)
+  const damaged = (await shell(`md5sum ${path}`)).split(" ")[0]
+  await startApp()
+  page = await openPage()
+  await page.waitForText("Your tags could not be opened")
+  await shell("input keyevent HOME")
+  await wait(1000)
+  expect((await shell(`md5sum ${path}`)).split(" ")[0]).toBe(damaged)
+
+  await stopApp()
+  await shell(`cat /data/local/tmp/tags.bin > ${path}`)
+  expect((await shell(`md5sum ${path}`)).split(" ")[0]).toBe(good)
+  await reopen()
+  expect(await page.text()).toContain("Coldplunge")
+})
+
+it("deletes everything on request", async () => {
+  await page.click("Send and settings")
+  await page.click("Delete all tags")
+  await page.click("Tap again to delete")
+  await page.waitForText("were deleted from this phone")
+  const next = await page.evaluate("document.querySelector('output').textContent")
+  expect(next).not.toBe(code)
+  await reopen()
+  expect(await page.text()).toContain("No tags yet.")
+})
+
+// The page cannot be inspected in a release build, so this reads the screen.
+it("runs as a release build that cannot be debugged", async () => {
+  page.close()
+  await installFresh("release")
+  await startApp()
+  await tapOnScreen(/^Add Alcohol$/)
+  await expectOnScreen(/^Remove Alcohol$/)
+  await stopApp()
+  await startApp()
+  await expectOnScreen(/^Remove Alcohol$/)
+  const pid = (await shell(`pidof ${appId}`)).trim()
+  expect(await shell("cat /proc/net/unix")).not.toContain(`webview_devtools_remote_${pid}`)
+  expect(await shell(`dumpsys package ${appId}`)).not.toMatch(/flags=\[[^\]]*DEBUGGABLE/)
+  await expect(shell(`run-as ${appId} ls`)).rejects.toThrow()
+})

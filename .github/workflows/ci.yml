@@ -127,3 +127,99 @@ jobs:
           path: ${{ matrix.installer }}
           if-no-files-found: error
           retention-days: 7
+
+  android:
+    name: Android app (build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: npm ci --no-audit --no-fund
+      - name: Build, lint, and package
+        run: npm run package:android
+      # The app's promise to stay offline rests on this list.
+      - name: Check the permissions and version of the APK
+        run: |
+          details=$("$(ls -d "$ANDROID_HOME"/build-tools/36.* | tail -1)/aapt2" dump badging android/app/build/outputs/apk/release/app-release.apk)
+          permissions=$(sed -n "s/^uses-permission: name='\([^']*\)'.*/\1/p" <<< "$details" | sort | xargs)
+          test "$permissions" = "android.permission.POST_NOTIFICATIONS android.permission.RECEIVE_BOOT_COMPLETED"
+          grep -F "versionName='$(node -p 'require("./package.json").version')'" <<< "$details"
+          ! grep -q application-debuggable <<< "$details"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: phibo-android
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: android-test-apks
+          path: android/app/build/outputs/apk/*/*.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  android-tests:
+    name: Android app (Android ${{ matrix.android }})
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - android: 12
+            image: system-images;android-31;google_apis;x86_64
+          - android: 16
+            image: system-images;android-36;google_apis;x86_64
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: android-test-apks
+          path: android/app/build/outputs/apk
+      - run: npm ci --no-audit --no-fund
+      - name: Start the emulator
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          (yes || true) | "$tools/sdkmanager" emulator platform-tools "$IMAGE" > /dev/null
+          echo no | "$tools/avdmanager" create avd --name phibo --package "$IMAGE" --device pixel_6
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phibo -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emulator.log 2>&1 &
+          "$ANDROID_HOME/platform-tools/adb" wait-for-device
+          timeout 300 "$ANDROID_HOME/platform-tools/adb" shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
+          "$ANDROID_HOME/platform-tools/adb" shell 'settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0'
+      - run: npm run test:android
+      - name: Record the screen and log of a failure
+        if: failure()
+        run: |
+          mkdir -p failure
+          "$ANDROID_HOME/platform-tools/adb" exec-out screencap -p > failure/screen.png || true
+          "$ANDROID_HOME/platform-tools/adb" logcat -d -t 3000 > failure/logcat.txt || true
+          tail -n 100 emulator.log > failure/emulator.log || true
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: failure()
+        with:
+          name: android-failure-${{ matrix.android }}
+          path: failure
+          retention-days: 3
