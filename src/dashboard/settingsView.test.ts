@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs"
 import * as backup from "../lib/tags/backup"
 import { db } from "../lib/db"
 import type { TagEntryRow } from "../lib/db/types"
+import { createTransferCode, encryptPhoneTags, newPhoneTagId } from "../lib/tags/phoneTransfer"
 import * as store from "../lib/tags/store"
 import { importOuraFiles } from "../lib/oura/import"
 import { mountComponent, type Mounted } from "../ui/component"
@@ -166,4 +167,36 @@ it("keeps Restore tags focusable and natively disables it during restoration", a
   expect(input.disabled).toBe(true)
   pending.resolve({ added: 0, skipped: 0, deleted: 0, invalidRows: 0 })
   await vi.waitFor(() => expect(input.disabled).toBe(false))
+})
+
+describe("tags from the phone", () => {
+  it("imports a phone file with its code and shows the new tags", async () => {
+    const code = createTransferCode()
+    const createdAt = "2026-01-02T08:00:00.000Z"
+    const text = await encryptPhoneTags(
+      { tags: [{ id: newPhoneTagId(), date: "2026-01-02", tag: "sauna", createdAt }], removed: [], notes: [] },
+      code
+    )
+    const onChange = vi.fn()
+    const { host } = setup({ onChange })
+    const choose = async (value: string) => {
+      const codeInput = host.querySelector<HTMLInputElement>('[aria-label="Code from the phone app"]')!
+      codeInput.value = value
+      codeInput.dispatchEvent(new Event("input", { bubbles: true }))
+      await Promise.resolve()
+      const input = host.querySelector<HTMLInputElement>('[aria-label="Phone file"]')!
+      expect(input.disabled).toBe(false)
+      Object.defineProperty(input, "files", { configurable: true, value: [{ text: async () => text }] })
+      input.dispatchEvent(new Event("change", { bubbles: true }))
+    }
+
+    expect(host.querySelector<HTMLInputElement>('[aria-label="Phone file"]')!.disabled).toBe(true)
+    await choose(createTransferCode())
+    await vi.waitFor(() => expect(host.textContent).toContain("The code does not match"))
+    await choose(code)
+    await vi.waitFor(() => expect(host.textContent).toContain("Added 1 tags"))
+    await vi.waitFor(() =>
+      expect(onChange).toHaveBeenCalledWith({ tagEntries: [expect.objectContaining({ tag: "sauna" })] })
+    )
+  })
 })
