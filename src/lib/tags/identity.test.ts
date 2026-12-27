@@ -129,6 +129,10 @@ describe("names the user types", () => {
     expect(resolveUserTagLabel(typed, [])).toBe(label)
   })
 
+  it.each(["", "  ", "_", "tag_", "__"])("finds no name in %j", (typed) => {
+    expect(resolveUserTagLabel(typed, [])).toBeNull()
+  })
+
   it("reuses the spelling of a tag that already exists", () => {
     expect(resolveUserTagLabel("sAuNa", ["Sauna"])).toBe("Sauna")
   })

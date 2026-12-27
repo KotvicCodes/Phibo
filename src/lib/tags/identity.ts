@@ -29,7 +29,8 @@ export function resolveUserTagLabel(input: string, existingTags: string[]) {
     return existingMatch
   }
 
-  return normalizeTagLabel(trimmed.toLowerCase())
+  // Names like "_" have nothing left once Oura's prefixes are removed.
+  return normalizeTagLabel(trimmed.toLowerCase()) || null
 }
 
 // The display spelling of each tag: the first spelling in entry order, the
