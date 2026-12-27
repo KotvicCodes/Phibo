@@ -70,6 +70,7 @@ describe("external links", () => {
     "https://membership.ouraring.com.example.com",
     "https://membership.ouraring.com:8443",
     "https://user:pass@membership.ouraring.com",
+    "https://membership.ouraring.com/tags/private",
     "https://membership.ouraring.com/?tags=private",
     "https://membership.ouraring.com/#private",
     "https://example.com",

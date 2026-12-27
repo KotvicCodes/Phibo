@@ -98,6 +98,7 @@ export function isAllowedExternalUrl(target: string) {
     return (
       url.protocol === "https:" &&
       externalHosts.has(url.host) &&
+      url.pathname === "/" &&
       !url.username &&
       !url.password &&
       !url.search &&

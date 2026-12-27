@@ -2,7 +2,7 @@
 // executable. Playwright cannot attach to its main process, because the
 // package switches off Node debugging, so this drives the page only.
 import { spawn, type ChildProcess } from "node:child_process"
-import { stat } from "node:fs/promises"
+import { stat, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { chromium } from "playwright-core"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -108,14 +108,17 @@ describe.skipIf(!executable)("packaged app", () => {
   })
 
   it("cannot be turned into a script runner", async () => {
-    const script = "console.log('phibo-ran-a-script'); process.exit(0)"
+    const script = join(profile.path, "script.js")
     const args = [`--user-data-dir=${profile.path}`, ...sandboxArgs]
+
+    await writeFile(script, "console.log('phibo-ran-a-script')")
     const running = await launchPackaged()
 
-    // The open copy holds the profile, so these exit by themselves unless
+    // Node leaves switches after a script's path to the script, so the same
+    // arguments work whether or not the app can act as Node. The open copy holds the profile, so these exit by themselves unless
     // the script runs.
     for (const result of [
-      await runProcess(executable, ["-e", script, ...args], {
+      await runProcess(executable, [script, ...args], {
         ...process.env,
         ELECTRON_RUN_AS_NODE: "1"
       }),

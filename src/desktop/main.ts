@@ -36,7 +36,8 @@ protocol.registerSchemesAsPrivileged([
 app.enableSandbox()
 
 // Requests the browser engine makes for itself bypass the page's policy and
-// the session's request filter. With no host resolvable they fail too.
+// the session's request filter, and so do WebRTC connections over TCP. With
+// no host resolvable, not even an IP address, they fail too.
 app.commandLine.appendSwitch("host-resolver-rules", "MAP * ~NOTFOUND")
 
 // Windows looks for a proxy configuration on the local network by default,
@@ -118,6 +119,10 @@ function createWindow() {
 }
 
 app.on("web-contents-created", (_event, contents) => {
+  // WebRTC sends UDP packets past every other rule. Without a proxy, this
+  // policy leaves it no way to send any.
+  contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp")
+
   contents.setWindowOpenHandler(({ url }) => {
     if (isAllowedExternalUrl(url)) {
       void shell.openExternal(url)

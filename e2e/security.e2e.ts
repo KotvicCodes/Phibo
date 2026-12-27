@@ -1,7 +1,10 @@
+import { createSocket } from "node:dgram"
 import { createServer, type Server } from "node:http"
-import type { AddressInfo } from "node:net"
+import { createServer as createTcpServer, type AddressInfo } from "node:net"
+import { networkInterfaces } from "node:os"
 import type { ElectronApplication, Page } from "playwright-core"
 import { afterAll, beforeAll, expect, it } from "vitest"
+import { contentSecurityPolicy } from "../src/desktop/policy"
 import { createProfile, electronPath, appFolder, launch, runProcess, sandboxArgs } from "./harness"
 
 let profile: Awaited<ReturnType<typeof createProfile>>
@@ -92,16 +95,80 @@ it("sends nothing from the page to the network", async () => {
   expect(hits).toEqual([])
 })
 
-it("blocks the network below the page's own policy too", async () => {
-  // A blank window has no content security policy, so only the session's
-  // request filter stands between it and the server.
-  await app.evaluate(async ({ BrowserWindow }, url) => {
+// The next three check one layer each, since any single layer is enough to
+// keep the test above passing.
+it("serves the page with its content security policy", async () => {
+  expect(
+    await app.evaluate(async ({ session }) =>
+      (await session.defaultSession.fetch("phibo://app/index.html")).headers.get(
+        "content-security-policy"
+      )
+    )
+  ).toBe(contentSecurityPolicy)
+})
+
+it("cancels requests in the session's filter", async () => {
+  const reason = await app.evaluate(async ({ BrowserWindow }, url) => {
     const window = new BrowserWindow({ show: false })
-    await window.loadURL(`${url}/window`).catch(() => {})
-    window.destroy()
+
+    try {
+      await window.loadURL(`${url}/window`)
+      return "loaded"
+    } catch (error) {
+      return String(error)
+    } finally {
+      window.destroy()
+    }
   }, serverUrl)
 
+  // Without the filter the resolver rule fails it with another error.
+  expect(reason).toContain("ERR_BLOCKED_BY_CLIENT")
   expect(hits).toEqual([])
+})
+
+it("sends nothing through WebRTC, which ignores the other rules", async () => {
+  // Chromium treats loopback addresses specially, so use a real one.
+  const address =
+    Object.values(networkInterfaces())
+      .flat()
+      .find((entry) => entry?.family === "IPv4" && !entry.internal)?.address ?? "127.0.0.1"
+  let packets = 0
+  let connections = 0
+  const udp = createSocket("udp4").on("message", () => (packets += 1))
+  const tcp = createTcpServer((socket) => {
+    connections += 1
+    socket.on("error", () => {}).destroy()
+  })
+
+  await new Promise<void>((done) => udp.bind(0, address, done))
+  await new Promise<void>((done) => tcp.listen(0, address, done))
+
+  try {
+    await page.evaluate(
+      async ({ stun, turn }) => {
+        const connection = new RTCPeerConnection({
+          iceServers: [
+            { urls: `stun:${stun}` },
+            { credential: "x", urls: `turn:${turn}?transport=tcp`, username: "x" }
+          ]
+        })
+
+        connection.createDataChannel("x")
+        await connection.setLocalDescription(await connection.createOffer())
+        await new Promise((done) => setTimeout(done, 2000))
+        connection.close()
+      },
+      {
+        stun: `${address}:${udp.address().port}`,
+        turn: `${address}:${(tcp.address() as AddressInfo).port}`
+      }
+    )
+  } finally {
+    udp.close()
+    tcp.close()
+  }
+
+  expect({ connections, packets }).toEqual({ connections: 0, packets: 0 })
 })
 
 it("stays on the dashboard and opens only the Oura link outside", async () => {

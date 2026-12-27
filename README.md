@@ -47,7 +47,7 @@ Phibo is designed as a local-first tool. The recommended import flow reads your 
 
 Your Oura data is not uploaded by Phibo. Health metrics, tags, comments, dates, and tokens stay on your device. If you use the optional Oura API key sync, the key is saved locally in the browser extension storage so the extension can fetch your data from Oura. Error messages are kept privacy-safe: import errors use fixed messages plus counts (files parsed, unreadable files, unrecognized files, rows with invalid dates). File names, paths, headers, parser or exception text, raw values, tag comments, tokens, and dates never appear in error messages, whether shown on screen or saved as the error of a local import history entry. A failed API sync records only the HTTP status as its error. Import history entries still store the date range they covered, locally on this device.
 
-The desktop app goes further: it makes no network requests at all, so it has no API key sync. The page may not connect anywhere, a request filter blocks everything except the app's own files, and no host name resolves for requests the browser engine makes for itself. The link to the Oura Membership Hub opens in your normal browser. The page has no access to files or programs beyond the files you choose to import.
+The desktop app goes further: it makes no network requests at all, so it has no API key sync. The page may not connect anywhere, a request filter blocks everything except the app's own files, WebRTC is cut off, and no address resolves for requests the browser engine makes for itself. The link to the Oura Membership Hub opens in your normal browser. The page has no access to files or programs beyond the files you choose to import.
 
 Neither version encrypts its database, so protect it with your computer's disk encryption (FileVault, BitLocker, or LUKS).
 
@@ -61,7 +61,12 @@ The desktop app has the same views as the extension. To move over:
 
 The two keep separate databases, and settings such as Optimal overrides do not move. The app has no automatic updates, because it never goes online: install a newer version over the old one and your data stays.
 
-Installers for macOS, Windows, and Debian or Ubuntu are built by every CI run as `phibo-desktop-*` artifacts. They are not signed with a paid developer certificate yet, so macOS and Windows warn before the first launch.
+Installers for macOS, Windows, and Debian or Ubuntu are built by every CI run as `phibo-desktop-*` artifacts. They are not signed with a paid developer certificate yet, so the first launch takes an extra step:
+
+- **macOS:** try to open Phibo, then choose **Open Anyway** in System Settings, Privacy & Security.
+- **Windows:** in the SmartScreen warning, choose **More info**, then **Run anyway**.
+
+Uninstalling keeps your data. To remove it too, use **Settings → Delete local data** first.
 
 ## Supported Oura Imports
 
