@@ -1,6 +1,5 @@
 import { db, type PhiboTables } from "../db"
 import type { DeletedTagIdRow, TagEntryRow } from "../db/types"
-import { normalizeTagLabel } from "../oura/normalizer"
 
 type TagTables = Pick<PhiboTables, "deletedTagIds" | "tagEntries">
 
@@ -150,24 +149,6 @@ export async function getDayNoteStates(tx: TagTables, dates: string[]) {
   }
 
   return states
-}
-
-export function resolveUserTagLabel(input: string, existingTags: string[]) {
-  const trimmed = input.replace(/\s+/g, " ").trim()
-
-  if (!trimmed) {
-    return null
-  }
-
-  const existingMatch = existingTags.find(
-    (tag) => tag.toLowerCase() === trimmed.toLowerCase()
-  )
-
-  if (existingMatch) {
-    return existingMatch
-  }
-
-  return normalizeTagLabel(trimmed.toLowerCase())
 }
 
 export async function addUserTagEntry(input: {

@@ -3,29 +3,33 @@ import type { DailyMetricRow, TagEntryRow } from "../db/types"
 
 export type OuraRecord = Record<string, unknown>
 
+// Tags every Oura account has. The phone app offers them before the user has
+// any tags of their own.
+export const ouraTagLabels = [
+  "alcohol",
+  "blackout curtains",
+  "blue light blockers",
+  "dreams",
+  "full moon",
+  "high altitude",
+  "home office",
+  "late coffee",
+  "late meal",
+  "late screen time",
+  "late work",
+  "light therapy",
+  "new bed",
+  "nightmares",
+  "no caffeine",
+  "noisy",
+  "social gathering",
+  "stress",
+  "temp high",
+  "temp low"
+]
+
 const canonicalOuraTagLabels = new Map(
-  [
-    "alcohol",
-    "blackout curtains",
-    "blue light blockers",
-    "dreams",
-    "full moon",
-    "high altitude",
-    "home office",
-    "late coffee",
-    "late meal",
-    "late screen time",
-    "late work",
-    "light therapy",
-    "new bed",
-    "nightmares",
-    "no caffeine",
-    "noisy",
-    "social gathering",
-    "stress",
-    "temp high",
-    "temp low"
-  ].map((label) => [getTagKey(label), label])
+  ouraTagLabels.map((label) => [getTagKey(label), label])
 )
 
 const sleepPrefixedUniversalTagKeys = new Set([
@@ -1088,8 +1092,10 @@ function getCanonicalOuraTagLabel(label: string) {
   return canonicalOuraTagLabels.get(getTagKey(label)) ?? label
 }
 
+// Ignores spacing and punctuation only. Dropping other characters would turn
+// a custom tag like "Stress на роботі" or "Dreams 👍" into Oura's own tag.
 function getTagKey(label: string) {
-  return label.toLowerCase().replace(/[^a-z0-9]/g, "")
+  return label.toLowerCase().replace(/[\s\p{P}]/gu, "")
 }
 
 function secondsToMinutes(value: number | null) {

@@ -12,11 +12,11 @@ import {
   restoreTagBackupFile,
   TagBackupError
 } from "../lib/tags/backup"
+import { resolveUserTagLabel } from "../lib/tags/identity"
 import {
   deleteTagEntries,
   findDuplicateTagEntryIds,
   renameTag,
-  resolveUserTagLabel,
   restoreTagEntriesExact
 } from "../lib/tags/store"
 import { listen, memo, type Component } from "../ui/component"

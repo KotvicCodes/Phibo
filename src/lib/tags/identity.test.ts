@@ -10,7 +10,8 @@ import {
   buildCanonicalTagLabels,
   canonicalizeTagEntries,
   matchSavedTagLabels,
-  renameTagInList
+  renameTagInList,
+  resolveUserTagLabel
 } from "./identity"
 
 function tag(id: string, date: string, label: string): TagEntryRow {
@@ -114,5 +115,21 @@ describe("saved Optimal overrides follow the display spelling", () => {
     expect(
       included(alignTagLabels(["sauna"], buildCanonicalTagLabels(saunaEntries)))
     ).toContain("Sauna")
+  })
+})
+
+describe("names the user types", () => {
+  it.each([
+    ["Stress на роботі", "stress на роботі"],
+    ["Dreams 👍", "dreams 👍"],
+    ["śpiący stress", "śpiący stress"],
+    ["Late-Meal", "late meal"],
+    ["  LATE   meal ", "late meal"]
+  ])("stores %j as %j", (typed, label) => {
+    expect(resolveUserTagLabel(typed, [])).toBe(label)
+  })
+
+  it("reuses the spelling of a tag that already exists", () => {
+    expect(resolveUserTagLabel("sAuNa", ["Sauna"])).toBe("Sauna")
   })
 })
