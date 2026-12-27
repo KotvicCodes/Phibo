@@ -34,6 +34,8 @@ beforeAll(async () => {
   sdk = Number(await shell("getprop ro.build.version.sdk"))
   await adb("root")
   await adb("wait-for-device")
+  // Room for the whole run, so a failure can be traced afterwards.
+  await adb("logcat", "-G", "16M")
   await shell("rm -f /sdcard/Download/phibo-phone-*")
   await installFresh("debug")
   await startApp()
@@ -232,23 +234,23 @@ it("reports a cancelled save without losing anything", async () => {
   )
 })
 
-it("restores the file on an empty phone", async () => {
-  page.close()
-  await shell(`pm clear ${appId}`)
-  await startApp()
-  page = await openPage()
-  expect(await page.text()).toContain("No tags yet.")
-  await page.click("Send and settings")
-  await page.fill('[aria-label="Code of the file"]', code)
-  await until("the file button", () =>
-    page.evaluate(`!document.querySelector('input[type="file"]').disabled`)
-  )
-  await page.evaluate(`document.querySelector('input[type="file"]').click()`)
-  await tapOnScreen(/^phibo-phone-.*\.phibo$/)
-  await page.waitForText("Restored the tags")
+// Several times, because reading a chosen file used to fail now and then.
+it("restores the file on an empty phone, every time", async () => {
+  for (let round = 0; round < 5; round += 1) {
+    page.close()
+    await shell(`pm clear ${appId}`)
+    await startApp()
+    page = await openPage()
+    expect(await page.text()).toContain("No tags yet.")
+    await page.click("Send and settings")
+    await page.fill('[aria-label="Code of the file"]', code)
+    await page.click("Choose file")
+    await tapOnScreen(/^phibo-phone-.*\.phibo$/)
+    await page.waitForText("Restored the tags")
+  }
   await reopen()
   expect(await page.text()).toContain("Coldplunge")
-})
+}, 180_000)
 
 it("keeps typed text when the phone rotates", async () => {
   await page.fill('[aria-label="Find or add a tag"]', "half typed")

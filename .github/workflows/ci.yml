@@ -230,7 +230,7 @@ jobs:
         run: |
           mkdir -p failure
           timeout 20 "$ANDROID_HOME/platform-tools/adb" exec-out screencap -p > failure/screen.png || true
-          timeout 20 "$ANDROID_HOME/platform-tools/adb" logcat -d -t 3000 > failure/logcat.txt || true
+          timeout 20 "$ANDROID_HOME/platform-tools/adb" logcat -d > failure/logcat.txt || true
           tail -n 100 emulator.log > failure/emulator.log || true
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: failure()
