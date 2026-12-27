@@ -22,7 +22,7 @@ Only the latest version on the `main` branch is supported. Fixes are not backpor
 
 In scope, for example:
 
-- Health data, tags, dates, or the Oura API key leaving your device, other than the key being sent to Oura for the optional sync
+- Health data, tags, dates, or the Oura API key leaving your device, other than the key and the requested date range being sent to Oura for the optional sync
 - Personal data or the API key appearing in error messages or logs
 - A crafted import file that runs code or reads data it should not
 - A web page or another extension reading Phibo's data
