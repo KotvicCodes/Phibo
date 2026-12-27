@@ -333,18 +333,21 @@ it("deletes everything on request", async () => {
   expect(await page.text()).toContain("No tags yet.")
 })
 
-// Reads the screen, as the page of a release build cannot be inspected on a
-// normal phone. Rooted emulators allow it for every app, so only the flag that
-// decides it elsewhere is checked.
 it("runs as a release build that cannot be debugged", async () => {
   page.close()
   await installFresh("release")
-  await startApp()
-  await tapOnScreen(/^Add Alcohol$/)
-  await expectOnScreen(/^Remove Alcohol$/)
-  await stopApp()
-  await startApp()
-  await expectOnScreen(/^Remove Alcohol$/)
+  // The page of a release build is closed to inspection on a normal phone.
+  // Rooted emulators open it for every app, so this checks the flag that
+  // decides it elsewhere.
   expect(await shell(`dumpsys package ${appId}`)).not.toMatch(/flags=\[[^\]]*DEBUGGABLE/)
   await expect(shell(`run-as ${appId} ls`)).rejects.toThrow()
+
+  await startApp()
+  page = await openPage()
+  await page.click("Add Alcohol")
+  await until("the tag", () =>
+    page.evaluate(`!!document.querySelector('[aria-label="Remove Alcohol"]')`)
+  )
+  await reopen()
+  expect(await page.evaluate(`!!document.querySelector('[aria-label="Remove Alcohol"]')`)).toBe(true)
 })

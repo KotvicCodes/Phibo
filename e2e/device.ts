@@ -192,10 +192,20 @@ export async function screen() {
 const screenTexts = async () =>
   (await screen()).map((node) => node.text).filter(Boolean).join(" | ")
 
+// Waits until the target stays in place, because Android's dialogs move their
+// content while they open and a tap would then miss.
 export async function tapOnScreen(matches: RegExp) {
+  let before = ""
   const target = await until(
-    `${matches} on the screen`,
-    async () => (await screen()).find((node) => node.enabled && matches.test(node.text)),
+    `${matches} to rest on the screen`,
+    async () => {
+      const node = (await screen()).find((item) => item.enabled && matches.test(item.text))
+      const place = node ? `${node.x},${node.y}` : ""
+      const rests = place !== "" && place === before
+
+      before = place
+      return rests && node
+    },
     screenTexts
   )
 
