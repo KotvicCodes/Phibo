@@ -155,3 +155,12 @@ guard against silent data loss. Run those before the rest.
 - [ ] Open the app twice and confirm the first window comes to the front.
 - [ ] On macOS, close the window, click the Dock icon, and confirm the
       dashboard reopens with its data.
+
+## Android app
+- [ ] On a real phone, save a file with **Quick Share** or a cable, import it on
+      the computer, and confirm tags and notes match.
+- [ ] Turn on the reminder and confirm it arrives within about ten minutes of
+      the set time, also after restarting the phone.
+- [ ] Install a newer build signed with the same key over an older one and
+      confirm the tags are still there.
+- [ ] Turn on TalkBack and add, remove, and save a tag.
