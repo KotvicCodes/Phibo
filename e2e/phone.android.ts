@@ -25,6 +25,13 @@ async function reopen() {
   page = await openPage()
 }
 
+const downloads = "/storage/emulated/0/Download"
+
+// Updates the list Android's file picker shows, as copying by cable does. A
+// file removed without this can stay in that list.
+const updatePicker = (name: string) =>
+  shell(`content call --uri content://media --method scan_file --arg "${downloads}/${name}"`)
+
 const resumed = async () =>
   (await shell("dumpsys activity activities")).split("\n")
     .some((line) => /ResumedActivity/.test(line) && line.includes(appId))
@@ -36,7 +43,7 @@ beforeAll(async () => {
   await adb("wait-for-device")
   // Room for the whole run, so a failure can be traced afterwards.
   await adb("logcat", "-G", "16M")
-  await shell("rm -f /sdcard/Download/phibo-phone-*")
+  await shell(`rm -f ${downloads}/*.phibo`)
   await installFresh("debug")
   await startApp()
   page = await openPage()
@@ -186,9 +193,11 @@ it("still reports a saved file when Android closes the app behind the dialog", a
   await page.waitForText("Open it on your computer")
   const files = (await shell("ls /sdcard/Download/ | grep phibo-phone")).trim().split("\n")
   expect(files).toHaveLength(2)
-  const content = await shell(`cat "/sdcard/Download/${files.find((name) => name.includes("("))}"`)
+  const second = files.find((name) => name.includes("(")) ?? ""
+  const content = await shell(`cat "${downloads}/${second}"`)
   expect(await importPhoneFile({ text: async () => content }, code)).toMatchObject({ added: 0 })
-  await shell("rm /sdcard/Download/phibo-phone*\\(*")
+  await shell(`rm "${downloads}/${second}"`)
+  await updatePicker(second)
   await shell("input keyevent BACK")
   await page.waitForText("Send and settings")
 })
@@ -234,9 +243,27 @@ it("reports a cancelled save without losing anything", async () => {
   )
 })
 
-// Several times, because reading a chosen file used to fail now and then.
-it("restores the file on an empty phone, every time", async () => {
-  for (let round = 0; round < 5; round += 1) {
+it("says so when the chosen file is gone", async () => {
+  await shell(`cp ${downloads}/phibo-phone-*.phibo ${downloads}/lost.phibo`)
+  await updatePicker("lost.phibo")
+  // Removed behind Android's back, so the picker still offers it.
+  await shell("rm /data/media/0/Download/lost.phibo")
+  await page.fill('[aria-label="Code of the file"]', code)
+  await page.click("Choose file")
+  await tapOnScreen(/^lost\.phibo$/)
+  await page.waitForText("Could not read that file")
+  await updatePicker("lost.phibo")
+})
+
+// The phone's own file, and one that was copied to it.
+it.each([
+  ["saved", /^phibo-phone-[\d-]+\.phibo$/],
+  ["copied", /^copied\.phibo$/]
+])("restores a %s file on an empty phone, every time", async (_, name) => {
+  await shell(`cp ${downloads}/phibo-phone-*.phibo ${downloads}/copied.phibo`)
+  await updatePicker("copied.phibo")
+
+  for (let round = 0; round < 3; round += 1) {
     page.close()
     await shell(`pm clear ${appId}`)
     await startApp()
@@ -245,7 +272,7 @@ it("restores the file on an empty phone, every time", async () => {
     await page.click("Send and settings")
     await page.fill('[aria-label="Code of the file"]', code)
     await page.click("Choose file")
-    await tapOnScreen(/^phibo-phone-.*\.phibo$/)
+    await tapOnScreen(name)
     await page.waitForText("Restored the tags")
   }
   await reopen()

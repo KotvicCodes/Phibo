@@ -186,8 +186,8 @@ public final class MainActivity extends Activity {
     }
 
     /**
-     * Read here rather than by the page, because WebView sometimes fails to read
-     * a file it was just given.
+     * Read here rather than by the page, which then needs no access to files, and
+     * a slow cloud drive cannot freeze it.
      */
     void openFile() {
         try {
