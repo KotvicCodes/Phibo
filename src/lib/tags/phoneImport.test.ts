@@ -27,10 +27,10 @@ describe("phone tag import", () => {
   it("adds tags as the user's own, and repeating it changes nothing", async () => {
     const data = file({ tags: [tag(1, "wine"), tag(2, "sauna")], notes: [note("tired", 2)] })
 
-    expect(await importPhoneTags(data)).toEqual({ added: 2, removed: 0, updatedNotes: 0, keptNotes: 0 })
+    expect(await importPhoneTags(data)).toEqual({ added: 2, removed: 0, updatedNotes: 0, keptNotes: 0, keptTags: 0 })
     const rows = await db.tagEntries.toArray()
     expect(rows.map((row) => row.source)).toEqual(["user", "user"])
-    expect(await importPhoneTags(data)).toEqual({ added: 0, removed: 0, updatedNotes: 0, keptNotes: 0 })
+    expect(await importPhoneTags(data)).toEqual({ added: 0, removed: 0, updatedNotes: 0, keptNotes: 0, keptTags: 0 })
     expect(await db.tagEntries.toArray()).toEqual(rows)
   })
 
@@ -41,7 +41,7 @@ describe("phone tag import", () => {
       await importPhoneTags(
         file({ tags: [tag(1, "wine")], removed: [{ id: id(2), removedAt: time(3) }], notes: [note("rested", 4)] })
       )
-    ).toEqual({ added: 0, removed: 1, updatedNotes: 1, keptNotes: 0 })
+    ).toEqual({ added: 0, removed: 1, updatedNotes: 1, keptNotes: 0, keptTags: 0 })
     expect(await stored()).toEqual({ wine: "rested" })
 
     await importPhoneTags(file({ tags: [tag(1, "wine")], notes: [note("", 5)] }))
@@ -74,7 +74,7 @@ describe("phone tag import", () => {
       file({ tags: [tag(1, "wine"), tag(2, "sauna"), tag(3, "walk")], notes: [note("phone again", 5)] })
     )
 
-    expect(result).toEqual({ added: 1, removed: 0, updatedNotes: 0, keptNotes: 1 })
+    expect(result).toEqual({ added: 1, removed: 0, updatedNotes: 0, keptNotes: 1, keptTags: 0 })
     expect(await stored()).toEqual({ "red wine": "computer", walk: "computer" })
   })
 
@@ -84,6 +84,47 @@ describe("phone tag import", () => {
 
     expect(await stored()).toEqual({ stress: "deadline", wine: "tired" })
     expect(await db.tagEntries.get("oura-1")).toEqual(oura)
+  })
+})
+
+describe("rows the user changed on the computer", () => {
+  it("updates the note of a renamed tag without undoing the rename", async () => {
+    await importPhoneTags(file({ tags: [tag(1, "wine")], notes: [note("old", 2)] }))
+    await renameTag("wine", "red wine")
+    await importPhoneTags(file({ tags: [tag(1, "wine")], notes: [note("new", 3)] }))
+
+    expect(await db.tagEntries.get(id(1))).toMatchObject({
+      tag: "red wine", comment: "new", localEdits: { tag: true }
+    })
+  })
+
+  it("keeps a removed tag's content, so nothing is lost for good", async () => {
+    await importPhoneTags(file({ tags: [tag(1, "wine")], notes: [note("tired", 2)] }))
+    await importPhoneTags(file({ removed: [{ id: id(1), removedAt: time(3) }] }))
+
+    expect(await db.deletedTagIds.get(id(1))).toMatchObject({ entry: { tag: "wine", comment: "tired" } })
+  })
+
+  const removeAll = file({ removed: [1, 2].map((n) => ({ id: id(n), removedAt: time(5) })) })
+
+  it("keeps the day's last tag while it holds a note edited here", async () => {
+    await importPhoneTags(file({ tags: [tag(1, "wine"), tag(2, "sauna")] }))
+    await updateDayComment(date, "computer")
+
+    expect(await importPhoneTags(removeAll)).toMatchObject({ removed: 1, keptTags: 1 })
+    expect(Object.values(await stored())).toEqual(["computer"])
+    expect(await importPhoneTags(removeAll)).toMatchObject({ removed: 0, keptTags: 1 })
+  })
+
+  it.each([
+    ["another tag stays", async () => { await db.tagEntries.put({ ...oura, comment: "computer", localEdits: { comment: true } }); return removeAll }],
+    ["the phone adds another tag", async () => ({ ...removeAll, tags: [tag(3, "walk")] })]
+  ])("removes the tag when %s to hold that note", async (_name, prepare) => {
+    await importPhoneTags(file({ tags: [tag(1, "wine")] }))
+    await updateDayComment(date, "computer")
+
+    expect(await importPhoneTags(await prepare())).toMatchObject({ removed: 1, keptTags: 0 })
+    expect(Object.values(await stored())).toEqual(["computer"])
   })
 })
 

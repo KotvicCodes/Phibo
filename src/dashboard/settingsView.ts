@@ -255,6 +255,10 @@ export function createSettingsView(
         result.keptNotes > 0
           ? ` Kept your own note from this computer on ${result.keptNotes} days.`
           : ""
+      }${
+        result.keptTags > 0
+          ? ` Kept ${result.keptTags} tags you removed on the phone, because they hold a note you edited here.`
+          : ""
       }`
     } catch (error) {
       phoneMessage =

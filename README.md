@@ -78,7 +78,7 @@ To bring the tags to your computer:
 2. Copy the file to your computer, by cable, Quick Share, or a cloud drive.
 3. On the computer, open **Settings**, find **Tags from your phone**, enter the code the phone shows, and choose the file.
 
-Repeat this whenever you like. Each file holds everything, so no tag arrives twice, and later note edits and removals on the phone follow. A tag you renamed or deleted, or a note you edited, on the computer stays that way. Nothing travels back to the phone. If you tag during the day, set **Same-day tagging** in the computer's Settings.
+Repeat this whenever you like. Each file holds everything, so no tag arrives twice, and later note edits and removals on the phone follow. What you changed on the computer stays: renamed or deleted tags, and edited notes. A tag you remove on the phone goes from the computer too, unless it is the last one of a day whose note you edited there. Nothing travels back to the phone. If you tag during the day, set **Same-day tagging** in the computer's Settings.
 
 How it protects your tags:
 

@@ -36,7 +36,14 @@ export class PhoneTransferError extends Error {}
 const phoneIdPattern = /^phone-[0-9a-f-]{36}$/
 const timestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
 
-export const newPhoneTagId = () => `phone-${crypto.randomUUID()}`
+// Not crypto.randomUUID, which older Android WebViews do not have.
+export function newPhoneTagId() {
+  const hex = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, "0")
+  ).join("")
+
+  return `phone-${hex.replace(/^(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-")}`
+}
 
 function asRecord(value: unknown) {
   return typeof value === "object" && value !== null

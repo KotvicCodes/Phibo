@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest"
+import { createDecipheriv, pbkdf2Sync } from "node:crypto"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   createTransferCode,
   decryptPhoneTags,
@@ -15,7 +16,35 @@ const data = {
   notes: [{ date: "2026-01-02", note: "private words\nsecond line", updatedAt: at }]
 }
 
+afterEach(() => vi.restoreAllMocks())
+
+it("makes ids without crypto.randomUUID, which older WebViews lack", () => {
+  vi.spyOn(crypto, "randomUUID").mockImplementation(() => {
+    throw new TypeError("not a function")
+  })
+  const id = newPhoneTagId()
+
+  expect(newPhoneTagId()).not.toBe(id)
+  expect(parsePhoneTags({ tags: [{ ...data.tags[0], id }], removed: [], notes: [] })).not.toBeNull()
+})
+
 describe("transfer code", () => {
+  it("takes every character from the system's secure random source", () => {
+    vi.spyOn(crypto, "getRandomValues").mockImplementation((array) => {
+      const bytes = array as unknown as Uint8Array
+      bytes.forEach((_, index) => { bytes[index] = index * 2 + 1 })
+      return array
+    })
+
+    expect(createTransferCode()).toBe("3579-BDFH-KMPR-TVXZ")
+  })
+
+  it("uses its whole alphabet", () => {
+    const seen = new Set(Array.from({ length: 200 }, createTransferCode).join("").replaceAll("-", ""))
+
+    expect(seen.size).toBe(32)
+  })
+
   it("is random and readable in any spacing or case", () => {
     const code = createTransferCode()
 
@@ -39,6 +68,22 @@ describe("encrypted phone file", () => {
     expect(atob(JSON.parse(text).data)).not.toContain("private")
     expect(text).not.toContain(code)
     expect(await decryptPhoneTags(text, code.toLowerCase())).toEqual(data)
+  })
+
+  // Reads the file with another implementation, so weaker settings that both
+  // sides of ours would share cannot slip in.
+  it("uses AES-256-GCM with 600,000 PBKDF2 rounds and a bound version", async () => {
+    const code = createTransferCode()
+    const file = JSON.parse(await encryptPhoneTags(data, code))
+    const [salt, iv, content] = [file.salt, file.iv, file.data].map((part) => Buffer.from(part, "base64"))
+    const key = pbkdf2Sync(code.replaceAll("-", ""), salt, 600_000, 32, "sha256")
+    const decipher = createDecipheriv("aes-256-gcm", key, iv)
+
+    decipher.setAAD(Buffer.from("phibo-phone-tags:1"))
+    decipher.setAuthTag(content.subarray(-16))
+    expect(
+      JSON.parse(Buffer.concat([decipher.update(content.subarray(0, -16)), decipher.final()]).toString())
+    ).toEqual(data)
   })
 
   it("never encrypts the same tags to the same file", async () => {
