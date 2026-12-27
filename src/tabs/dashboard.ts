@@ -8,5 +8,5 @@ document.title = "Phibo Dashboard"
 mountComponent(
   document.getElementById("__plasmo") ?? document.body,
   createDashboardPage,
-  {}
+  { supportsApiSync: true }
 )

@@ -23,6 +23,7 @@ function setup(overrides: Partial<SettingsViewProps> = {}) {
   const host = document.createElement("div")
   document.body.append(host)
   let props: SettingsViewProps = {
+    supportsApiSync: true,
     dailyMetrics: [], tagEntries: [], deletedTagRows: [], lastDedupeIds: [],
     excludeUntaggedDays: false, showTagCounts: false, tagTimingMode: "morning",
     exploreFavoriteMetrics: [], exploreHiddenMetrics: [], analysisDayCount: 0,

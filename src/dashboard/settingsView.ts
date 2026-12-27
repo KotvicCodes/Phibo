@@ -45,6 +45,7 @@ export interface SettingsViewState {
 }
 
 export interface SettingsViewProps extends SettingsViewState {
+  supportsApiSync: boolean
   // Analysis-shaping settings stay dashboard-owned: the dashboard restores
   // and persists them, and the analysis views consume them. This view only
   // renders the controls and reports interactions back.
@@ -1028,7 +1029,9 @@ export function createSettingsView(
             h(
               "p",
               null,
-              "Permanently remove all imported days, tags, and import history from this device, along with tag-based settings like Optimal overrides and saved tag selections. A saved Oura key is not affected. Use this to start fresh before re-importing an export."
+              "Permanently remove all imported days, tags, and import history from this device, along with tag-based settings like Optimal overrides and saved tag selections. ",
+              props.supportsApiSync && "A saved Oura key is not affected. ",
+              "Use this to start fresh before re-importing an export."
             ),
             " ",
             deleteDataMessage &&
