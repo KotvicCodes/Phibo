@@ -246,11 +246,11 @@ it("reports a cancelled save without losing anything", async () => {
 it("says so when the chosen file is gone", async () => {
   await shell(`cp ${downloads}/phibo-phone-*.phibo ${downloads}/lost.phibo`)
   await updatePicker("lost.phibo")
-  // Removed behind Android's back, so the picker still offers it.
-  await shell("rm /data/media/0/Download/lost.phibo")
   await page.fill('[aria-label="Code of the file"]', code)
   await page.click("Choose file")
-  await tapOnScreen(/^lost\.phibo$/)
+  // Removed behind Android's back while the picker shows it. Android may drop
+  // it from the list by itself if it goes any earlier.
+  await tapOnScreen(/^lost\.phibo$/, () => shell("rm /data/media/0/Download/lost.phibo"))
   await page.waitForText("Could not read that file")
   await updatePicker("lost.phibo")
 })

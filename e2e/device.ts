@@ -194,7 +194,7 @@ const screenTexts = async () =>
 
 // Waits until the target stays in place, because Android's dialogs move their
 // content while they open and a tap would then miss.
-export async function tapOnScreen(matches: RegExp) {
+export async function tapOnScreen(matches: RegExp, justBefore?: () => Promise<unknown>) {
   let before = ""
   const target = await until(
     `${matches} to rest on the screen`,
@@ -209,6 +209,7 @@ export async function tapOnScreen(matches: RegExp) {
     screenTexts
   )
 
+  await justBefore?.()
   await shell(`input tap ${target.x} ${target.y}`)
 }
 
