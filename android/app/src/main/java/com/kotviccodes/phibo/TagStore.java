@@ -11,23 +11,29 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
+import java.security.SecureRandom;
 import java.util.Arrays;
 
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 
 /**
- * The tags on disk: one file, encrypted with a key that never leaves the
- * phone's keystore, and replaced in one step so a crash cannot leave half of it.
+ * The tags on disk: one file, replaced in one step so a crash cannot leave half
+ * of it. Every save encrypts it with a new key, stored in front of the tags and
+ * itself encrypted with a key that never leaves the phone's keystore. Keystores
+ * are slow, and this way they handle 32 bytes instead of years of tags.
  */
 final class TagStore {
     private static final String KEYSTORE = "AndroidKeyStore";
     private static final String KEY_ALIAS = "phibo-tags";
     private static final String CIPHER = "AES/GCM/NoPadding";
     private static final int IV_BYTES = 12;
-    private static final int TAG_BITS = 128;
+    private static final int TAG_BYTES = 16;
+    private static final int KEY_BYTES = 32;
+    private static final int SEALED_KEY_BYTES = IV_BYTES + KEY_BYTES + TAG_BYTES;
 
     private final AtomicFile file;
 
@@ -50,36 +56,64 @@ final class TagStore {
 
         SecretKey key = findKey();
 
-        if (key == null || stored.length <= IV_BYTES) {
+        if (key == null || stored.length <= SEALED_KEY_BYTES + IV_BYTES) {
             throw new GeneralSecurityException("unreadable");
         }
 
-        Cipher cipher = Cipher.getInstance(CIPHER);
-        cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(TAG_BITS, stored, 0, IV_BYTES));
+        byte[] fileKey = open(key, Arrays.copyOf(stored, SEALED_KEY_BYTES));
+        byte[] tags =
+                open(
+                        new SecretKeySpec(fileKey, "AES"),
+                        Arrays.copyOfRange(stored, SEALED_KEY_BYTES, stored.length));
 
-        return new String(
-                cipher.doFinal(stored, IV_BYTES, stored.length - IV_BYTES),
-                StandardCharsets.UTF_8);
+        return new String(tags, StandardCharsets.UTF_8);
     }
 
     synchronized void save(String state) throws GeneralSecurityException, IOException {
         SecretKey key = findKey();
-        Cipher cipher = Cipher.getInstance(CIPHER);
-        // The keystore picks a new random IV for every save.
-        cipher.init(Cipher.ENCRYPT_MODE, key == null ? createKey() : key);
-        byte[] encrypted = cipher.doFinal(state.getBytes(StandardCharsets.UTF_8));
-        byte[] content = Arrays.copyOf(cipher.getIV(), IV_BYTES + encrypted.length);
-        System.arraycopy(encrypted, 0, content, IV_BYTES, encrypted.length);
+        byte[] fileKey = new byte[KEY_BYTES];
+        new SecureRandom().nextBytes(fileKey);
+        byte[] sealedKey = seal(key == null ? createKey() : key, fileKey);
+        byte[] sealedTags =
+                seal(new SecretKeySpec(fileKey, "AES"), state.getBytes(StandardCharsets.UTF_8));
+        byte[] content = Arrays.copyOf(sealedKey, sealedKey.length + sealedTags.length);
+        System.arraycopy(sealedTags, 0, content, sealedKey.length, sealedTags.length);
 
         FileOutputStream output = file.startWrite();
 
         try {
             output.write(content);
-            file.finishWrite(output);
+            output.getFD().sync();
         } catch (IOException error) {
             file.failWrite(output);
             throw error;
         }
+
+        file.finishWrite(output);
+
+        // finishWrite only logs its failures, so check what is really there.
+        if (!Arrays.equals(content, file.readFully())) {
+            throw new IOException("not written");
+        }
+    }
+
+    /** The random IV, picked by the cipher, followed by the encrypted content. */
+    private static byte[] seal(SecretKey key, byte[] content) throws GeneralSecurityException {
+        Cipher cipher = Cipher.getInstance(CIPHER);
+        cipher.init(Cipher.ENCRYPT_MODE, key);
+        byte[] encrypted = cipher.doFinal(content);
+        byte[] sealed = Arrays.copyOf(cipher.getIV(), IV_BYTES + encrypted.length);
+        System.arraycopy(encrypted, 0, sealed, IV_BYTES, encrypted.length);
+        return sealed;
+    }
+
+    private static byte[] open(SecretKey key, byte[] sealed) throws GeneralSecurityException {
+        Cipher cipher = Cipher.getInstance(CIPHER);
+        cipher.init(
+                Cipher.DECRYPT_MODE,
+                key,
+                new GCMParameterSpec(TAG_BYTES * 8, sealed, 0, IV_BYTES));
+        return cipher.doFinal(sealed, IV_BYTES, sealed.length - IV_BYTES);
     }
 
     /** Deleting the key first makes any leftover copy of the file useless. */

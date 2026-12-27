@@ -50,6 +50,11 @@ final class WebBridge {
     }
 
     @JavascriptInterface
+    public String takeFileResult() {
+        return activity.takeFileResult();
+    }
+
+    @JavascriptInterface
     public int getReminder() {
         return Reminder.get(activity);
     }
