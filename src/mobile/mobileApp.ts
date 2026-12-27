@@ -44,6 +44,9 @@ const draftRetryMs = 5_000
 const fileMessages: Record<string, string> = {
   saved: "Saved. Open it on your computer in Phibo's Settings.",
   failed: "The file was not saved. Try another place.",
+  damaged:
+    "The file was not saved, and the older file there may be damaged. Save again in another place.",
+  "too large": "The file was not saved, because it is too large to restore.",
   unreadable: "Could not read that file. Try copying it to your phone first."
 }
 
@@ -206,12 +209,14 @@ export function createMobileApp(
   }
 
   async function restoreFile(text: string) {
+    // The field stays open for typing while this waits.
+    const code = restoreCode
     isFileBusy = true
 
     try {
-      const restored = await decryptPhoneTags(text, restoreCode)
+      const restored = await decryptPhoneTags(text, code)
 
-      if (state && commit(restoreTags(state, restored, restoreCode))) {
+      if (state && commit(restoreTags(state, restored, code))) {
         fileMessage = "Restored the tags from that file."
         restoreCode = ""
       }
@@ -240,6 +245,11 @@ export function createMobileApp(
   }
 
   function erase() {
+    // A restore that is still running would bring the tags back.
+    if (isFileBusy) {
+      return
+    }
+
     disarmErase()
 
     if (!bridge.erase()) {
@@ -677,6 +687,7 @@ export function createMobileApp(
                 key: "erase",
                 type: "button",
                 class: "mobile-button mobile-danger",
+                disabled: isFileBusy,
                 on: { click: erase }
               },
               "Delete everything now"
@@ -688,6 +699,7 @@ export function createMobileApp(
               key: "arm",
               type: "button",
               class: "mobile-button mobile-danger",
+              disabled: isFileBusy,
               on: { click: armErase }
             },
             "Delete all tags"

@@ -12,8 +12,8 @@ export interface PhiboBridge {
   saveFile(name: string, text: string): void
   // Opens the system's file dialog. Ends with a "phibo-file" event.
   openFile(): void
-  // How the last file dialog ended, once: "saved", "failed", "opened",
-  // "unreadable", "cancelled", or "". Also asked at startup, because Android
+  // How the last file dialog ended, once: "saved", "failed", "damaged",
+  // "too large", "opened", "unreadable", "cancelled", or "". Also asked at startup, because Android
   // may restart the app while a dialog is open.
   takeFileResult(): string
   // The text of the file that was opened, once.

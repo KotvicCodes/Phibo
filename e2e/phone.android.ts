@@ -186,6 +186,36 @@ it("returns from settings with the back button", async () => {
   expect(await resumed()).toBe(true)
 })
 
+it("replaces an older file, but leaves one alone that it cannot read", async () => {
+  const stored = "/data/media/0/Download/older.phibo"
+  const replaceOlder = async () => {
+    await page.click("Save file")
+    await tapOnScreen(/^older\.phibo$/)
+    await tapOnScreen(/^save$/i)
+    await tapOnScreen(/^ok$/i)
+  }
+
+  await shell(`echo older backup > ${downloads}/older.phibo`)
+  await updatePicker("older.phibo")
+  await page.click("Send and settings")
+  const mode = (await shell(`stat -c %a ${stored}`)).trim()
+  await shell(`chmod 000 ${stored}`)
+  await replaceOlder()
+  await page.waitForText("The file was not saved")
+  expect(await shell(`cat ${stored}`)).toBe("older backup\n")
+
+  await shell(`chmod ${mode} ${stored}`)
+  await replaceOlder()
+  await page.waitForText("Open it on your computer")
+  const content = await shell(`cat ${stored}`)
+  expect(await importPhoneFile({ text: async () => content }, code)).toMatchObject({ added: 0 })
+
+  await shell(`rm ${downloads}/older.phibo`)
+  await updatePicker("older.phibo")
+  await page.click("Back to tags")
+  await page.waitForText("Send and settings")
+})
+
 it("still reports a saved file when Android closes the app behind the dialog", async () => {
   await page.click("Send and settings")
   await page.click("Save file")

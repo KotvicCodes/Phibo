@@ -8,11 +8,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.inputmethod.EditorInfo;
@@ -26,6 +28,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.concurrent.atomic.AtomicReference;
@@ -43,6 +46,9 @@ public final class MainActivity extends Activity {
 
     static final AtomicReference<String> OPENED_FILE = new AtomicReference<>("");
 
+    /** The activity on screen, which can change while a file is still being copied. */
+    private static WeakReference<MainActivity> current = new WeakReference<>(null);
+
     private WebView page;
     private int pendingReminder = Reminder.OFF;
 
@@ -50,6 +56,7 @@ public final class MainActivity extends Activity {
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     protected void onCreate(Bundle savedState) {
         super.onCreate(savedState);
+        current = new WeakReference<>(this);
 
         if (savedState != null) {
             pendingReminder = savedState.getInt(PENDING_REMINDER, Reminder.OFF);
@@ -148,7 +155,7 @@ public final class MainActivity extends Activity {
         tell("phibo-reminder", "changed");
     }
 
-    private void finishFile(String result) {
+    private static void finishFile(String result) {
         FILE_RESULT.set(result);
         tell("phibo-file", "");
     }
@@ -172,8 +179,15 @@ public final class MainActivity extends Activity {
      * may restart the app while the save dialog is open.
      */
     void saveFile(String name, String text) {
+        byte[] content = text.getBytes(StandardCharsets.UTF_8);
+
+        if (content.length > MAX_FILE_BYTES) {
+            finishFile("too large");
+            return;
+        }
+
         try {
-            Files.write(pendingFile().toPath(), text.getBytes(StandardCharsets.UTF_8));
+            Files.write(pendingFile().toPath(), content);
             startActivityForResult(
                     new Intent(Intent.ACTION_CREATE_DOCUMENT)
                             .addCategory(Intent.CATEGORY_OPENABLE)
@@ -244,22 +258,45 @@ public final class MainActivity extends Activity {
         return new File(getCacheDir(), "transfer.phibo");
     }
 
-    /** The target may be an older backup, so it must survive a failure. */
+    /**
+     * The target may be an older backup. Android cannot swap files in one step,
+     * so its content is kept to put back, and one that cannot be read is left alone.
+     */
     private String writePendingFile(Uri target) {
-        byte[] previous = null;
+        byte[] content;
 
         try {
-            byte[] content = Files.readAllBytes(pendingFile().toPath());
-            previous = readIfPossible(target);
+            content = Files.readAllBytes(pendingFile().toPath());
+        } catch (IOException error) {
+            return "failed";
+        }
+
+        byte[] previous = readIfPossible(target);
+
+        if (previous == null && !isKnownEmpty(target)) {
+            return "failed";
+        }
+
+        try {
             write(target, content);
             return "saved";
         } catch (IOException | RuntimeException error) {
-            restoreDocument(target, previous);
-            return "failed";
+            return restoreDocument(target, previous) ? "failed" : "damaged";
         }
     }
 
-    /** Null when it cannot be read. Some storage apps refuse that for new files. */
+    /** Some storage apps refuse to read a file that was only just made. */
+    private boolean isKnownEmpty(Uri target) {
+        try (Cursor row =
+                getContentResolver()
+                        .query(target, new String[] {OpenableColumns.SIZE}, null, null, null)) {
+            return row != null && row.moveToFirst() && !row.isNull(0) && row.getLong(0) == 0;
+        } catch (RuntimeException error) {
+            return false;
+        }
+    }
+
+    /** Null when it cannot be read. */
     private byte[] readIfPossible(Uri source) {
         try (InputStream input = getContentResolver().openInputStream(source)) {
             if (input == null) {
@@ -293,31 +330,35 @@ public final class MainActivity extends Activity {
         }
     }
 
-    /** With unknown old content, the file is left as it is rather than deleted. */
-    private void restoreDocument(Uri target, byte[] previous) {
-        if (previous == null) {
-            return;
+    /** False when an older file could not be put back. */
+    private boolean restoreDocument(Uri target, byte[] previous) {
+        if (previous != null && previous.length > 0) {
+            try {
+                write(target, previous);
+                return true;
+            } catch (IOException | RuntimeException error) {
+                return false;
+            }
         }
 
         try {
-            if (previous.length > 0) {
-                write(target, previous);
-                return;
-            }
-            // New, so the dialog made it. Left empty, it would look finished.
+            // New, so the dialog made it. Left there, it would look finished.
             DocumentsContract.deleteDocument(getContentResolver(), target);
         } catch (IOException | RuntimeException error) {
             // Not every storage app allows it. The page says that it failed.
         }
+        return true;
     }
 
     /** Both arguments are fixed words from this class, never user data. */
-    private void tell(String event, String detail) {
-        if (isDestroyed()) {
+    private static void tell(String event, String detail) {
+        MainActivity activity = current.get();
+
+        if (activity == null || activity.isDestroyed()) {
             return;
         }
 
-        page.evaluateJavascript(
+        activity.page.evaluateJavascript(
                 "window.dispatchEvent(new CustomEvent('"
                         + event
                         + "', { detail: '"

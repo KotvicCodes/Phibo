@@ -338,6 +338,24 @@ describe("files", () => {
     await vi.waitFor(() => expect(text()).toContain("Restored the tags"))
     expect(saved()).toEqual({ ...old })
   })
+
+  it("finishes a restore with the code it started with, before anything can be deleted", async () => {
+    const old = addTag(createPhoneState(), "2026-01-09", "sauna")
+    openedFile = await encryptPhoneTags(old, old.code)
+
+    start()
+    await openSettings()
+    await type('[aria-label="Code of the file"]', old.code)
+    await click("Delete all tags")
+    await click("Choose file")
+    await finishFile("opened")
+    await type('[aria-label="Code of the file"]', "2222-2222-2222-2222")
+    await click("Delete everything now")
+    await vi.waitFor(() => expect(text()).toContain("Restored the tags"))
+
+    expect(bridge.erase).not.toHaveBeenCalled()
+    expect(saved()).toEqual({ ...old })
+  })
 })
 
 it("shows when notifications are blocked", async () => {
