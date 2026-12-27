@@ -72,11 +72,17 @@ export function setNote(state: PhoneState, date: string, text: string): PhoneSta
     return state
   }
 
+  // Always later than the note it replaces, even if the clock was set back.
+  const previous = state.notes.find((row) => row.date === date)
+  const updatedAt = new Date(
+    Math.max(Date.now(), previous ? Date.parse(previous.updatedAt) + 1 : 0)
+  ).toISOString()
+
   return {
     ...state,
     notes: [
       ...state.notes.filter((row) => row.date !== date),
-      { date, note, updatedAt: new Date().toISOString() }
+      { date, note, updatedAt }
     ]
   }
 }
@@ -124,7 +130,23 @@ export function restoreTags(
   const unique = <T, K>(rows: T[], key: (row: T) => K) => [
     ...new Map(rows.map((row) => [key(row), row])).values()
   ]
-  const removed = unique([...file.removed, ...state.removed], (row) => row.id)
+  // The same tag on the same day stays once. The file's row is kept, because
+  // the computer may already have it.
+  const isInFile = new Set(file.tags.map((tag) => tag.id))
+  const doubled = state.tags.filter(
+    (tag) =>
+      !isInFile.has(tag.id) &&
+      getDayTags(file, tag.date).some((other) => isSameTag(other.tag, tag.tag))
+  )
+  const removedAt = new Date().toISOString()
+  const removed = unique(
+    [
+      ...doubled.map(({ id }) => ({ id, removedAt })),
+      ...file.removed,
+      ...state.removed
+    ],
+    (row) => row.id
+  )
   const removedIds = new Set(removed.map((row) => row.id))
   const notes = [...file.notes, ...state.notes].sort((left, right) =>
     left.updatedAt.localeCompare(right.updatedAt)

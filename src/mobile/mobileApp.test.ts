@@ -8,6 +8,7 @@ import { addTag, createPhoneState, readPhoneState, setNote } from "./phoneState"
 
 let mounted: Mounted<MobileAppProps> | undefined
 let disk = ""
+let fileResult = ""
 let bridge: PhiboBridge
 
 const click = async (name: string) => {
@@ -34,18 +35,29 @@ const openSettings = async () => {
   window.dispatchEvent(new Event("hashchange"))
   await Promise.resolve()
 }
+const hide = () => {
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden")
+  document.dispatchEvent(new Event("visibilitychange"))
+}
+const finishFile = async (result: string) => {
+  fileResult = result
+  window.dispatchEvent(new CustomEvent("phibo-file"))
+  await Promise.resolve()
+}
 const text = () => document.body.textContent
 const saved = () => readPhoneState(disk)
 
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date(2026, 0, 10, 23, 50), toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"] })
   disk = ""
+  fileResult = ""
   location.hash = ""
   bridge = {
     load: vi.fn(() => disk),
     save: vi.fn((state: string) => { disk = state; return true }),
     erase: vi.fn(() => { disk = ""; return true }),
     saveFile: vi.fn(),
+    takeFileResult: vi.fn(() => { const result = fileResult; fileResult = ""; return result }),
     getReminder: vi.fn(() => -1),
     setReminder: vi.fn(),
     getVersion: () => "1.2.3"
@@ -55,6 +67,7 @@ afterEach(() => {
   mounted?.destroy()
   mounted = undefined
   vi.useRealTimers()
+  vi.restoreAllMocks()
 })
 
 describe("tagging", () => {
@@ -84,6 +97,38 @@ describe("tagging", () => {
     await vi.advanceTimersByTimeAsync(30_000)
     await click("Add Stress")
     expect(saved().tags[1].date).toBe("2026-01-04")
+  })
+
+  it("notices the new day as soon as the app is opened again", async () => {
+    start()
+    vi.setSystemTime(new Date(2026, 0, 11, 8))
+    document.dispatchEvent(new Event("visibilitychange"))
+    await Promise.resolve()
+    await click("Add Stress")
+    expect(saved().tags[0].date).toBe("2026-01-11")
+  })
+
+  it.each(["_", "tag_"])("offers nothing to add for %j", async (typed) => {
+    start()
+    await type('[aria-label="Find or add a tag"]', typed)
+    document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))
+    await Promise.resolve()
+    expect(document.querySelector('[aria-label="Tags to add"]')!.textContent).toBe("")
+    expect(saved().tags).toEqual([])
+  })
+
+  it("keeps the note within reach of long tag lists, and finds every tag", async () => {
+    let state = createPhoneState()
+    for (let n = 0; n < 300; n += 1) state = addTag(state, "2026-01-01", `custom ${n}`)
+    disk = JSON.stringify(state)
+    start()
+    const chips = () => document.querySelectorAll('[aria-label="Tags to add"] .mobile-chip').length
+    expect(chips()).toBe(24)
+    await type('[aria-label="Find or add a tag"]', "custom 299")
+    expect(text()).toContain("Custom 299")
+    await type('[aria-label="Find or add a tag"]', "")
+    await click("Show all 320 tags")
+    expect(chips()).toBe(320)
   })
 
   it("does not show a tag that could not be saved", async () => {
@@ -118,10 +163,43 @@ describe("notes", () => {
   it("is saved when the app goes to the background", async () => {
     start()
     await type("textarea", "felt ill")
-    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden")
-    document.dispatchEvent(new Event("visibilitychange"))
+    hide()
 
     expect(saved().notes).toHaveLength(1)
+  })
+})
+
+describe("a note that cannot be stored", () => {
+  const failOnce = async () => {
+    start()
+    await click("Add Alcohol")
+    vi.mocked(bridge.save).mockReturnValue(false)
+    await type("textarea", "important")
+  }
+  const recover = () =>
+    vi.mocked(bridge.save).mockImplementation((state) => { disk = state; return true })
+
+  it("keeps its day open and is stored as soon as that works", async () => {
+    await failOnce()
+    await click("Earlier week")
+    expect(document.querySelector("textarea")!.value).toBe("important")
+    expect(document.querySelector("h1")!.textContent).toContain("Today")
+    expect(text()).toContain("Could not save that change")
+
+    recover()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(saved().notes).toMatchObject([{ date: "2026-01-10", note: "important" }])
+    expect(text()).not.toContain("Could not save that change")
+  })
+
+  it("is not left out of a file in silence", async () => {
+    await failOnce()
+    await openSettings()
+    await click("Save file")
+    expect(text()).toContain("Could not save that change")
+    vi.useRealTimers()
+    await new Promise((done) => setTimeout(done, 300))
+    expect(bridge.saveFile).not.toHaveBeenCalled()
   })
 })
 
@@ -138,21 +216,53 @@ describe("stored tags", () => {
     disk = "damaged"
     if (kind === "throws") vi.mocked(bridge.load).mockImplementation(() => { throw new Error("Java") })
     start()
-    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden")
-    document.dispatchEvent(new Event("visibilitychange"))
+    hide()
 
     expect(text()).toContain("Your tags could not be opened")
     expect(bridge.save).not.toHaveBeenCalled()
   })
 
-  it("asks twice before deleting", async () => {
+  const armErase = async () => {
     start()
     await click("Add Alcohol")
     await openSettings()
     await click("Delete all tags")
+  }
+  const place = () =>
+    [...document.querySelectorAll("section")].at(-1)!.querySelector("button")!
+
+  it("deletes after a separate confirmation", async () => {
+    await armErase()
     expect(bridge.erase).not.toHaveBeenCalled()
-    await click("Tap again to delete")
+    await click("Delete everything now")
     expect(saved().tags).toEqual([])
+  })
+
+  it("survives a double tap on the same place", async () => {
+    await armErase()
+    expect(place().textContent).toBe("Keep my tags")
+    place().click()
+    await Promise.resolve()
+    expect(bridge.erase).not.toHaveBeenCalled()
+    expect(place().textContent).toBe("Delete all tags")
+  })
+
+  it.each([
+    ["ten seconds", async () => { await vi.advanceTimersByTimeAsync(10_000) }],
+    ["leaving Settings", async () => { location.hash = ""; await openSettings() }],
+    ["leaving the app", async () => { hide(); await Promise.resolve() }]
+  ])("forgets the first tap after %s", async (_name, leave) => {
+    await armErase()
+    await leave()
+    expect(text()).not.toContain("Delete everything now")
+  })
+
+  it("keeps showing the tags when deleting them failed", async () => {
+    await armErase()
+    vi.mocked(bridge.erase).mockReturnValue(false)
+    await click("Delete everything now")
+    expect(text()).toContain("Could not delete the tags")
+    expect(saved().tags).toHaveLength(1)
   })
 })
 
@@ -172,9 +282,38 @@ describe("files", () => {
       tags: [{ tag: "alcohol" }], notes: [{ note: "late change" }]
     })
 
-    window.dispatchEvent(new CustomEvent("phibo-file", { detail: "saved" }))
-    await Promise.resolve()
+    await finishFile("saved")
     expect(text()).toContain("Open it on your computer")
+  })
+
+  it("can save a note that has no tag yet", async () => {
+    start()
+    await type("textarea", "only a note")
+    await openSettings()
+    await click("Save file")
+    await vi.waitFor(() => expect(bridge.saveFile).toHaveBeenCalled())
+  })
+
+  it("says when a file was not saved, and lets the user try again", async () => {
+    start()
+    await click("Add Alcohol")
+    await openSettings()
+    await click("Save file")
+    await vi.waitFor(() => expect(bridge.saveFile).toHaveBeenCalled())
+    await finishFile("failed")
+    expect(text()).toContain("The file was not saved")
+    await click("Save file")
+    await vi.waitFor(() => expect(bridge.saveFile).toHaveBeenCalledTimes(2))
+  })
+
+  it.each([
+    ["saved", "Open it on your computer"],
+    ["failed", "The file was not saved"],
+    ["interrupted", "choose it again"]
+  ])("still reports %j when Android restarted the app meanwhile", (result, message) => {
+    fileResult = result
+    start()
+    expect(text()).toContain(message)
   })
 
   it("restores a file, and explains a wrong code", async () => {

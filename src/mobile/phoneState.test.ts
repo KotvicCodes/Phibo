@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   addTag, countNotesWithoutTags, createPhoneState, getDayNote, getDayTags,
   rankTagNames, readPhoneState, removeTag, restoreTags, setNote
@@ -7,6 +7,8 @@ import {
 const day = "2026-01-02"
 const names = (state: ReturnType<typeof createPhoneState>, date = day) =>
   getDayTags(state, date).map((row) => row.tag)
+
+afterEach(() => vi.useRealTimers())
 
 describe("phone state", () => {
   it("adds a tag once per day, in any case, without changing the old state", () => {
@@ -73,5 +75,32 @@ describe("phone state", () => {
     expect(getDayNote(restored, day)).toBe("new")
     expect(restored.code).toBe(old.code)
     expect(restoreTags(restored, old, old.code).tags.map((row) => row.tag)).not.toContain("wine")
+  })
+
+  it("takes the file's note when that one is newer", () => {
+    const local = setNote(createPhoneState(), day, "local")
+    const file = { ...local, notes: [{ date: day, note: "file", updatedAt: "2099-01-01T00:00:00.000Z" }] }
+
+    expect(getDayNote(restoreTags(local, file, local.code), day)).toBe("file")
+  })
+
+  it("keeps the latest edit newest when the clock was set back", () => {
+    vi.useFakeTimers({ now: new Date("2027-01-01T00:00:00Z") })
+    const first = setNote(createPhoneState(), day, "first")
+    vi.setSystemTime(new Date("2026-01-02T00:00:00Z"))
+    const second = setNote(first, day, "corrected")
+
+    expect(second.notes[0].updatedAt > first.notes[0].updatedAt).toBe(true)
+    expect(getDayNote(restoreTags(second, first, first.code), day)).toBe("corrected")
+  })
+
+  it("restores the same tag on the same day once, as the row in the file", () => {
+    const file = addTag(createPhoneState(), day, "wine")
+    const local = addTag(createPhoneState(), day, "Wine")
+    const restored = restoreTags(local, file, file.code)
+
+    expect(restored.tags).toEqual(file.tags)
+    // So a computer that already has the other row drops it.
+    expect(restored.removed.map((row) => row.id)).toEqual([local.tags[0].id])
   })
 })

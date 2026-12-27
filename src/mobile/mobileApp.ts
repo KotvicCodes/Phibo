@@ -7,6 +7,7 @@ import { ouraTagLabels } from "../lib/oura/normalizer"
 import {
   decryptPhoneTags,
   encryptPhoneTags,
+  parsePhoneTags,
   PhoneTransferError
 } from "../lib/tags/phoneTransfer"
 import { listen, type Component } from "../ui/component"
@@ -35,6 +36,16 @@ const settingsHash = "#settings"
 const defaultReminder = 21 * 60
 const maxNoteLength = 2000
 const maxTagLength = 60
+// Keeps the note within reach for people with hundreds of tags.
+const shortListLength = 24
+const eraseWindowMs = 10_000
+const draftRetryMs = 5_000
+
+const fileMessages: Record<string, string> = {
+  saved: "Saved. Open it on your computer in Phibo's Settings.",
+  failed: "The file was not saved. Try another place.",
+  interrupted: "Android closed Phibo while you chose the file. Enter the code and choose it again."
+}
 
 const formatDay = (date: string, options: Intl.DateTimeFormatOptions) =>
   new Intl.DateTimeFormat(undefined, options).format(new Date(`${date}T12:00:00`))
@@ -55,6 +66,7 @@ export function createMobileApp(
   let selectedDate = today
   let weekEnd = today
   let search = ""
+  let showAllTags = false
   // The note being typed, until it is saved. It keeps its own date, so
   // switching days cannot move it.
   let draft: { date: string; text: string } | null = null
@@ -66,6 +78,7 @@ export function createMobileApp(
   let reminder = bridge.getReminder()
   let reminderMessage = ""
   let eraseArmed = false
+  let eraseTimer: ReturnType<typeof setTimeout> | undefined
 
   function load() {
     try {
@@ -90,7 +103,8 @@ export function createMobileApp(
       return true
     }
 
-    if (!bridge.save(JSON.stringify(next))) {
+    // Never store what the next start would refuse to read.
+    if (!parsePhoneTags(next) || !bridge.save(JSON.stringify(next))) {
       error = "Could not save that change. Check that your phone has free space."
       return false
     }
@@ -100,23 +114,44 @@ export function createMobileApp(
     return true
   }
 
+  // False while the note could not be stored. It is then tried again.
   function saveDraft() {
     clearTimeout(draftTimer)
 
-    if (state && draft && commit(setNote(state, draft.date, draft.text))) {
-      draft = null
+    if (!state || !draft) {
+      return true
     }
+
+    if (commit(setNote(state, draft.date, draft.text))) {
+      draft = null
+      return true
+    }
+
+    draftTimer = setTimeout(() => {
+      saveDraft()
+      invalidate()
+    }, draftRetryMs)
+    return false
   }
 
+  // Stays on the day while its note is not stored, so it is not lost.
   function selectDate(date: string) {
-    saveDraft()
+    if (!saveDraft()) {
+      return false
+    }
+
     selectedDate = date
     search = ""
+    showAllTags = false
+    return true
   }
 
   function showWeek(end: string) {
-    weekEnd = end > today ? today : end
-    selectDate(weekEnd)
+    const nextEnd = end > today ? today : end
+
+    if (selectDate(nextEnd)) {
+      weekEnd = nextEnd
+    }
   }
 
   // The app can stay open for days, so "today" is checked on every return.
@@ -127,8 +162,9 @@ export function createMobileApp(
       return
     }
 
-    if (weekEnd === today) weekEnd = now
-    if (selectedDate === today) selectDate(now)
+    if (selectedDate !== today || selectDate(now)) {
+      if (weekEnd === today) weekEnd = now
+    }
     today = now
     invalidate()
   }
@@ -140,10 +176,8 @@ export function createMobileApp(
   }
 
   async function saveTransferFile() {
-    saveDraft()
-
     // An unsaved note would be missing from the file without a word.
-    if (!state || draft || isFileBusy) {
+    if (!saveDraft() || !state || isFileBusy) {
       return
     }
 
@@ -197,32 +231,57 @@ export function createMobileApp(
     }
   }
 
-  function erase() {
-    if (!eraseArmed) {
-      eraseArmed = true
-      return
-    }
-
+  function disarmErase() {
+    clearTimeout(eraseTimer)
     eraseArmed = false
-    clearTimeout(draftTimer)
-    draft = null
+  }
+
+  function armErase() {
+    eraseArmed = true
+    eraseTimer = setTimeout(() => {
+      disarmErase()
+      invalidate()
+    }, eraseWindowMs)
+  }
+
+  function erase() {
+    disarmErase()
 
     if (!bridge.erase()) {
       error = "Could not delete the tags. Try again."
       return
     }
 
+    clearTimeout(draftTimer)
+    draft = null
     error = ""
     fileMessage = "All tags and notes were deleted from this phone."
     load()
   }
 
+  // Reads the result once, whether the page saw the dialog close or was
+  // restarted while it was open.
+  function takeFileResult() {
+    const result = bridge.takeFileResult()
+
+    if (result) {
+      isFileBusy = false
+      fileMessage = fileMessages[result] ?? ""
+    }
+  }
+
   load()
+  takeFileResult()
+
+  if (fileMessage) {
+    location.hash = settingsHash
+  }
 
   const release = [
     listen(document, "visibilitychange", () => {
       if (document.visibilityState === "hidden") {
         saveDraft()
+        disarmErase()
       } else {
         refreshToday()
       }
@@ -230,19 +289,11 @@ export function createMobileApp(
     }),
     listen(window, "hashchange", () => {
       saveDraft()
-      eraseArmed = false
+      disarmErase()
       invalidate()
     }),
-    listen(window, fileEvent, (event: Event) => {
-      const { detail } = event as CustomEvent<string>
-
-      isFileBusy = false
-      fileMessage =
-        detail === "saved"
-          ? "Saved. Open it on your computer in Phibo's Settings."
-          : detail === "failed"
-            ? "Could not save the file there. Try another place."
-            : ""
+    listen(window, fileEvent, () => {
+      takeFileResult()
       invalidate()
     }),
     listen(window, reminderEvent, (event: Event) => {
@@ -317,6 +368,8 @@ export function createMobileApp(
         name.toLocaleLowerCase().includes(query) ||
         formatTagLabel(name).toLocaleLowerCase().includes(query)
     )
+    const listed =
+      showAllTags || query !== "" ? matches : matches.slice(0, shortListLength)
     const typed = resolveUserTagLabel(search, names)
     const isNew = typed !== null && !names.some((name) => isSameTag(name, typed))
     const note =
@@ -397,7 +450,7 @@ export function createMobileApp(
               },
               h("span", { class: "mobile-chip-name" }, `Add "${formatTagLabel(typed)}"`)
             ),
-          matches.map((name) =>
+          listed.map((name) =>
             h(
               "button",
               {
@@ -409,7 +462,18 @@ export function createMobileApp(
               },
               h("span", { class: "mobile-chip-name" }, formatTagLabel(name))
             )
-          )
+          ),
+          listed.length < matches.length &&
+            h(
+              "button",
+              {
+                key: "all",
+                type: "button",
+                class: "mobile-link",
+                on: { click: () => { showAllTags = true } }
+              },
+              `Show all ${matches.length} tags`
+            )
         )
       ),
       h(
@@ -477,7 +541,9 @@ export function createMobileApp(
           {
             type: "button",
             class: "mobile-button",
-            disabled: isFileBusy || current.tags.length + current.removed.length === 0,
+            disabled:
+              isFileBusy ||
+              current.tags.length + current.removed.length + current.notes.length === 0,
             on: { click: () => void saveTransferFile() }
           },
           isFileBusy ? "Working" : "Save file"
@@ -592,11 +658,36 @@ export function createMobileApp(
       { class: "mobile-section" },
       h("h2", null, title),
       h("p", null, text),
-      h(
-        "button",
-        { type: "button", class: "mobile-button mobile-danger", on: { click: erase } },
-        eraseArmed ? "Tap again to delete" : "Delete all tags"
-      )
+      // "Keep my tags" takes the place of the first button, so a double tap
+      // cannot delete anything.
+      eraseArmed
+        ? [
+            h(
+              "button",
+              { key: "keep", type: "button", class: "mobile-button", on: { click: disarmErase } },
+              "Keep my tags"
+            ),
+            h(
+              "button",
+              {
+                key: "erase",
+                type: "button",
+                class: "mobile-button mobile-danger",
+                on: { click: erase }
+              },
+              "Delete everything now"
+            )
+          ]
+        : h(
+            "button",
+            {
+              key: "arm",
+              type: "button",
+              class: "mobile-button mobile-danger",
+              on: { click: armErase }
+            },
+            "Delete all tags"
+          )
     )
   }
 
@@ -642,6 +733,7 @@ export function createMobileApp(
     destroy() {
       clearInterval(clock)
       clearTimeout(draftTimer)
+      clearTimeout(eraseTimer)
       release.forEach((stop) => stop())
     }
   }
