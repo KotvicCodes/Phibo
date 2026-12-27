@@ -39,8 +39,12 @@ const resumed = async () =>
 beforeAll(async () => {
   await requireEmulator()
   sdk = Number(await shell("getprop ro.build.version.sdk"))
-  await adb("root")
-  await adb("wait-for-device")
+  // The connection drops while adb restarts as root, sometimes too early.
+  await until("root access", async () => {
+    await adb("root")
+    await adb("wait-for-device")
+    return (await shell("id -u")).trim() === "0"
+  })
   // Room for the whole run, so a failure can be traced afterwards.
   await adb("logcat", "-G", "16M")
   await shell(`rm -f ${downloads}/*.phibo`)
