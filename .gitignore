@@ -1,3 +1,7 @@
 node_modules
 .plasmo/
 build/
+.gradle/
+local.properties
+*.jks
+*.keystore

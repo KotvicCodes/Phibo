@@ -1,0 +1,62 @@
+import groovy.json.JsonSlurper
+
+plugins {
+    id "com.android.application"
+}
+
+def appVersion = new JsonSlurper().parse(file("../../package.json")).version as String
+def (major, minor, patch) = appVersion.tokenize(".")*.toInteger()
+def keystorePath = System.getenv("PHIBO_ANDROID_KEYSTORE")
+
+android {
+    namespace = "com.kotviccodes.phibo"
+    compileSdk = 36
+    // The app is plain Java. This keeps Kotlin's library out of the APK.
+    enableKotlin = false
+
+    defaultConfig {
+        applicationId = "com.kotviccodes.phibo"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = major * 1000000 + minor * 1000 + patch
+        versionName = appVersion
+    }
+
+    signingConfigs {
+        if (keystorePath) {
+            release {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("PHIBO_ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("PHIBO_ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("PHIBO_ANDROID_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // Without the release key the APK still installs, but Android will
+            // not accept it as an update to one signed with another key.
+            signingConfig = keystorePath ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    // Holds web/, the page built by scripts/build-android.mjs.
+    sourceSets.main.assets.srcDirs = ["../../build/android"]
+
+    lint {
+        warningsAsErrors = true
+        // Versions are raised on purpose, not when a new one comes out.
+        disable += ["AndroidGradlePluginVersion", "GradleDependency", "OldTargetApi"]
+    }
+}
+
+tasks.configureEach { task ->
+    if (task.name == "preBuild") {
+        task.doFirst {
+            if (!file("../../build/android/web/index.html").exists()) {
+                throw new GradleException("Run npm run build:android first.")
+            }
+        }
+    }
+}
