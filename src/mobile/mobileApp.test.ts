@@ -351,3 +351,12 @@ it("shows when notifications are blocked", async () => {
   expect(text()).toContain("Notifications are blocked")
   expect(document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false)
 })
+
+it("leaves Settings after a restart opened it, when there is no step to go back to", async () => {
+  vi.spyOn(history, "back").mockImplementation(() => {})
+  fileResult = "saved"
+  start()
+  expect(text()).toContain("Open it on your computer")
+  await click("Back to tags")
+  await vi.waitFor(() => expect(text()).toContain("Send and settings"))
+})

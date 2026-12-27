@@ -18,6 +18,7 @@ final class PageClient extends WebViewClient {
     // ".invalid" never resolves, so nothing outside can answer for it.
     private static final String HOST = "phibo.invalid";
     static final String URL = "https://" + HOST + "/index.html";
+    static final String SETTINGS_URL = URL + "#settings";
 
     private static final String POLICY =
             "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "

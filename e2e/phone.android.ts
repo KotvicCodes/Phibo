@@ -202,8 +202,13 @@ it("still reports a saved file when Android closes the app behind the dialog", a
   expect(await importPhoneFile({ text: async () => content }, code)).toMatchObject({ added: 0 })
   await shell(`rm "${downloads}/${second}"`)
   await updatePicker(second)
+  // Nobody has touched the restarted page, and both ways back still work.
   await shell("input keyevent BACK")
   await page.waitForText("Send and settings")
+  await page.click("Send and settings")
+  await page.click("Back to tags")
+  await page.waitForText("Send and settings")
+  expect(await resumed()).toBe(true)
 })
 
 it("recovers when the page's process ends", async () => {

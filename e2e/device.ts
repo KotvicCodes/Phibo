@@ -119,9 +119,7 @@ export async function openPage() {
     const { result, error } = await send("Runtime.evaluate", {
       expression,
       awaitPromise: true,
-      returnByValue: true,
-      // File choosers only open after a user's tap.
-      userGesture: true
+      returnByValue: true
     })
 
     if (error || result.exceptionDetails) {

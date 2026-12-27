@@ -104,8 +104,8 @@ public final class MainActivity extends Activity {
     @Override
     @SuppressLint("GestureBackNavigation")
     public void onBackPressed() {
-        if (page.canGoBack()) {
-            page.goBack();
+        if (PageClient.SETTINGS_URL.equals(page.getUrl())) {
+            page.evaluateJavascript("location.replace('#')", null);
         } else {
             moveTaskToBack(true);
         }

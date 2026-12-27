@@ -283,7 +283,7 @@ export function createMobileApp(
   takeFileResult()
 
   if (fileMessage) {
-    location.hash = settingsHash
+    location.replace(settingsHash)
   }
 
   const release = [
@@ -713,11 +713,9 @@ export function createMobileApp(
               type: "button",
               class: "mobile-link",
               on: {
-                // Through the history, so Android's back button returns too.
-                click: () => {
-                  if (isSettings) history.back()
-                  else location.hash = settingsHash
-                }
+                // Not through the history: it has no step back when a restart
+                // opened Settings. MainActivity's back button does the same.
+                click: () => location.replace(isSettings ? "#" : settingsHash)
               }
             },
             isSettings ? "Back to tags" : "Send and settings"
