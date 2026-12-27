@@ -18,7 +18,7 @@ export interface PhoneImportResult {
 }
 
 export async function importPhoneTags(
-  { tags, removed, notes }: PhoneTags,
+  { tags: fileTags, removed: fileRemoved, notes }: PhoneTags,
   importRunId?: string
 ): Promise<PhoneImportResult> {
   const result = { added: 0, updatedNotes: 0, removed: 0, keptNotes: 0, keptTags: 0 }
@@ -31,6 +31,14 @@ export async function importPhoneTags(
     async (tx) => {
       if (importRunId) await assertImportRunActive(tx, importRunId)
 
+      // A phone file may only change rows that came from a phone.
+      const foreignIds = new Set(
+        (await tx.tagEntries.bulkGet([...fileTags, ...fileRemoved].map((row) => row.id)))
+          .filter((row) => row && row.source !== "user")
+          .map((row) => row!.id)
+      )
+      const tags = fileTags.filter((tag) => !foreignIds.has(tag.id))
+      const removed = fileRemoved.filter((row) => !foreignIds.has(row.id))
       const deletedIds = new Set(await tx.deletedTagIds.primaryKeys())
       const requested = removed.filter((row) => !deletedIds.has(row.id))
       const keptIds = await findLastNoteHolders(

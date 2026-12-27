@@ -48,6 +48,19 @@ describe("phone tag import", () => {
     expect(await stored()).toEqual({ wine: null })
   })
 
+  it("never touches a row that did not come from a phone, even with a phone's id", async () => {
+    const rows = [1, 2].map((n) => ({ ...oura, id: id(n) }))
+    await db.tagEntries.bulkPut(rows)
+
+    expect(
+      await importPhoneTags(
+        file({ tags: [tag(1, "wine")], removed: [{ id: id(2), removedAt: time(3) }], notes: [note("phone", 4)] })
+      )
+    ).toEqual({ added: 0, removed: 0, updatedNotes: 0, keptNotes: 0, keptTags: 0 })
+    expect(await db.tagEntries.toArray()).toEqual(rows)
+    expect(await db.deletedTagIds.toArray()).toEqual([])
+  })
+
   it("gives the same result when files arrive in the wrong order", async () => {
     const older = file({ tags: [tag(1, "wine"), tag(2, "sauna")], notes: [note("old", 2)] })
     const newer = file({ tags: [tag(1, "wine")], removed: [{ id: id(2), removedAt: time(3) }], notes: [note("new", 4)] })
