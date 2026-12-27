@@ -27,8 +27,9 @@ export const wait = (ms: number) => new Promise((done) => setTimeout(done, ms))
 export async function until<T>(
   what: string,
   check: () => Promise<T | false | null | undefined>,
-  timeout = 30_000
+  seen: () => Promise<string> = async () => ""
 ): Promise<T> {
+  const timeout = 30_000
   const end = Date.now() + timeout
   let last: unknown
 
@@ -46,7 +47,9 @@ export async function until<T>(
     await wait(300)
   }
 
-  throw new Error(`Timed out waiting for ${what}. ${last ?? ""}`)
+  const instead = (await seen().catch(String)).replace(/\s+/g, " ").slice(0, 1500)
+
+  throw new Error(`Timed out waiting for ${what}. ${last ?? ""} ${instead && `Found: ${instead}`}`)
 }
 
 // Call before anything else: these tests uninstall Phibo, which would erase
@@ -136,7 +139,7 @@ export async function openPage() {
     evaluate,
     text: () => evaluate<string>("document.body.innerText"),
     waitForText: (text: string) =>
-      until(`"${text}" on the page`, async () => (await page.text()).includes(text)),
+      until(`"${text}" on the page`, async () => (await page.text()).includes(text), page.text),
     click: (name: string) =>
       until(`the "${name}" button`, () =>
         evaluate<boolean>(`(() => {
@@ -146,7 +149,8 @@ export async function openPage() {
           if (!button || button.disabled) return false
           button.click()
           return true
-        })()`)
+        })()`),
+        () => page.text()
       ),
     fill: (selector: string, value: string) =>
       evaluate(`(() => {
@@ -185,9 +189,14 @@ export async function screen() {
   })
 }
 
+const screenTexts = async () =>
+  (await screen()).map((node) => node.text).filter(Boolean).join(" | ")
+
 export async function tapOnScreen(matches: RegExp) {
-  const target = await until(`${matches} on the screen`, async () =>
-    (await screen()).find((node) => node.enabled && matches.test(node.text))
+  const target = await until(
+    `${matches} on the screen`,
+    async () => (await screen()).find((node) => node.enabled && matches.test(node.text)),
+    screenTexts
   )
 
   await shell(`input tap ${target.x} ${target.y}`)
@@ -217,7 +226,7 @@ export async function expectOnScreen(matches: RegExp) {
     const found = (await screen()).filter((node) => matches.test(node.text))
 
     return found.length > 0 && found
-  })
+  }, screenTexts)
 
   expect(nodes.length).toBeGreaterThan(0)
 }
