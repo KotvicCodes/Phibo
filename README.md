@@ -56,7 +56,8 @@ Neither version encrypts its database, so protect it with your computer's disk e
 The desktop app has the same views as the extension. To move over:
 
 1. In the extension, export a tag backup from **Settings**.
-2. In the desktop app, import your Oura export ZIP, then restore the tag backup from **Settings**.
+2. In the desktop app, restore that backup from **Settings** first.
+3. Then import your Oura export ZIP. In the other order, tags you renamed and notes you edited go back to Oura's version.
 
 The two keep separate databases, and settings such as Optimal overrides do not move. The app has no automatic updates, because it never goes online: install a newer version over the old one and your data stays.
 
