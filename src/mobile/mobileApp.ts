@@ -44,7 +44,7 @@ const draftRetryMs = 5_000
 const fileMessages: Record<string, string> = {
   saved: "Saved. Open it on your computer in Phibo's Settings.",
   failed: "The file was not saved. Try another place.",
-  interrupted: "Android closed Phibo while you chose the file. Enter the code and choose it again."
+  unreadable: "Could not read that file. Try copying it to your phone first."
 }
 
 const formatDay = (date: string, options: Intl.DateTimeFormatOptions) =>
@@ -199,22 +199,17 @@ export function createMobileApp(
     }
   }
 
-  async function restoreFile(event: Event) {
-    const input = event.currentTarget as HTMLInputElement
-    const file = input.files?.[0]
-
-    input.value = ""
-
-    if (!file || isFileBusy) {
-      return
-    }
-
+  function openFile() {
     isFileBusy = true
     fileMessage = ""
-    invalidate()
+    bridge.openFile()
+  }
+
+  async function restoreFile(text: string) {
+    isFileBusy = true
 
     try {
-      const restored = await decryptPhoneTags(await file.text(), restoreCode)
+      const restored = await decryptPhoneTags(text, restoreCode)
 
       if (state && commit(restoreTags(state, restored, restoreCode))) {
         fileMessage = "Restored the tags from that file."
@@ -224,7 +219,7 @@ export function createMobileApp(
       fileMessage =
         reason instanceof PhoneTransferError
           ? reason.message
-          : "Could not read that file."
+          : "Could not restore that file."
     } finally {
       isFileBusy = false
       invalidate()
@@ -264,9 +259,23 @@ export function createMobileApp(
   function takeFileResult() {
     const result = bridge.takeFileResult()
 
-    if (result) {
-      isFileBusy = false
-      fileMessage = fileMessages[result] ?? ""
+    if (!result) {
+      return
+    }
+
+    isFileBusy = false
+    fileMessage = fileMessages[result] ?? ""
+
+    if (result === "opened") {
+      const text = bridge.takeOpenedFile()
+
+      if (restoreCode) {
+        void restoreFile(text)
+      } else {
+        // The restart also cleared the code that was typed.
+        fileMessage =
+          "Android closed Phibo while you chose the file. Enter the code and choose it again."
+      }
     }
   }
 
@@ -629,19 +638,14 @@ export function createMobileApp(
           }
         }),
         h(
-          "label",
+          "button",
           {
-            class: [
-              "mobile-button",
-              { "mobile-disabled": isFileBusy || !restoreCode.trim() }
-            ]
-          },
-          "Choose file",
-          h("input", {
-            type: "file",
+            type: "button",
+            class: "mobile-button",
             disabled: isFileBusy || !restoreCode.trim(),
-            on: { change: restoreFile }
-          })
+            on: { click: openFile }
+          },
+          "Choose file"
         )
       ),
       eraseSection(

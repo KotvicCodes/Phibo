@@ -9,6 +9,7 @@ import { addTag, createPhoneState, readPhoneState, setNote } from "./phoneState"
 let mounted: Mounted<MobileAppProps> | undefined
 let disk = ""
 let fileResult = ""
+let openedFile = ""
 let bridge: PhiboBridge
 
 const click = async (name: string) => {
@@ -57,6 +58,8 @@ beforeEach(() => {
     save: vi.fn((state: string) => { disk = state; return true }),
     erase: vi.fn(() => { disk = ""; return true }),
     saveFile: vi.fn(),
+    openFile: vi.fn(),
+    takeOpenedFile: vi.fn(() => openedFile),
     takeFileResult: vi.fn(() => { const result = fileResult; fileResult = ""; return result }),
     getReminder: vi.fn(() => -1),
     setReminder: vi.fn(),
@@ -309,7 +312,8 @@ describe("files", () => {
   it.each([
     ["saved", "Open it on your computer"],
     ["failed", "The file was not saved"],
-    ["interrupted", "choose it again"]
+    ["unreadable", "Could not read that file"],
+    ["opened", "Enter the code and choose it again"]
   ])("still reports %j when Android restarted the app meanwhile", (result, message) => {
     fileResult = result
     start()
@@ -321,9 +325,9 @@ describe("files", () => {
     const content = await encryptPhoneTags(old, old.code)
     const choose = async (code: string) => {
       await type('[aria-label="Code of the file"]', code)
-      const input = document.querySelector<HTMLInputElement>('input[type="file"]')!
-      Object.defineProperty(input, "files", { configurable: true, value: [{ text: async () => content }] })
-      input.dispatchEvent(new Event("change", { bubbles: true }))
+      await click("Choose file")
+      openedFile = content
+      await finishFile("opened")
     }
 
     start()

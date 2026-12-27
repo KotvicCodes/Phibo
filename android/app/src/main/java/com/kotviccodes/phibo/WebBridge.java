@@ -50,8 +50,18 @@ final class WebBridge {
     }
 
     @JavascriptInterface
+    public void openFile() {
+        activity.runOnUiThread(activity::openFile);
+    }
+
+    @JavascriptInterface
     public String takeFileResult() {
-        return activity.takeFileResult();
+        return MainActivity.FILE_RESULT.getAndSet("");
+    }
+
+    @JavascriptInterface
+    public String takeOpenedFile() {
+        return MainActivity.OPENED_FILE.getAndSet("");
     }
 
     @JavascriptInterface

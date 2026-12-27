@@ -17,8 +17,6 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
-import android.webkit.ValueCallback;
-import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
@@ -38,13 +36,15 @@ public final class MainActivity extends Activity {
     private static final int ALLOW_NOTIFICATIONS = 3;
     private static final String PENDING_REMINDER = "pendingReminder";
     // Far above any file Phibo makes.
-    private static final int MAX_REPLACED_BYTES = 32 * 1024 * 1024;
+    private static final int MAX_FILE_BYTES = 32 * 1024 * 1024;
+
+    /** Kept until the page asks, even if Android recreates the activity meanwhile. */
+    static final AtomicReference<String> FILE_RESULT = new AtomicReference<>("");
+
+    static final AtomicReference<String> OPENED_FILE = new AtomicReference<>("");
 
     private WebView page;
-    private ValueCallback<Uri[]> openedFile;
     private int pendingReminder = Reminder.OFF;
-    /** Kept until the page asks, because it may still be loading. */
-    private final AtomicReference<String> fileResult = new AtomicReference<>("");
 
     @Override
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
@@ -63,7 +63,6 @@ public final class MainActivity extends Activity {
         page = new PrivateWebView(this);
         page.setBackgroundColor(getColor(R.color.background));
         page.setWebViewClient(new PageClient(this));
-        page.setWebChromeClient(new FilePicker());
         // Safe here: only the app's own files can load, in a single frame.
         page.addJavascriptInterface(new WebBridge(this), "phiboAndroid");
 
@@ -149,12 +148,8 @@ public final class MainActivity extends Activity {
         tell("phibo-reminder", "changed");
     }
 
-    String takeFileResult() {
-        return fileResult.getAndSet("");
-    }
-
     private void finishFile(String result) {
-        fileResult.set(result);
+        FILE_RESULT.set(result);
         tell("phibo-file", "");
     }
 
@@ -190,21 +185,59 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /**
+     * Read here rather than by the page, because WebView sometimes fails to read
+     * a file it was just given.
+     */
+    void openFile() {
+        try {
+            startActivityForResult(
+                    new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("*/*"),
+                    OPEN_FILE);
+        } catch (ActivityNotFoundException error) {
+            finishFile("unreadable");
+        }
+    }
+
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         Uri target = result == RESULT_OK && data != null ? data.getData() : null;
 
-        if (request == SAVE_FILE) {
-            finishFile(target == null ? "cancelled" : writePendingFile(target));
-            // Best effort: the content is encrypted and overwritten next time.
-            boolean ignored = pendingFile().delete();
-        } else if (request == OPEN_FILE && openedFile != null) {
-            openedFile.onReceiveValue(target == null ? null : new Uri[] {target});
-            openedFile = null;
-        } else if (request == OPEN_FILE && target != null) {
-            // Android restarted the app, and with it the page that asked.
-            finishFile("interrupted");
+        if (request != SAVE_FILE && request != OPEN_FILE) {
+            return;
         }
+
+        // Cloud drives can take a while, which must not freeze the app.
+        new Thread(
+                        () -> {
+                            String outcome =
+                                    target == null
+                                            ? "cancelled"
+                                            : request == SAVE_FILE
+                                                    ? writePendingFile(target)
+                                                    : readOpenedFile(target);
+
+                            if (request == SAVE_FILE) {
+                                // Best effort: it is encrypted and overwritten next time.
+                                boolean ignored = pendingFile().delete();
+                            }
+
+                            runOnUiThread(() -> finishFile(outcome));
+                        })
+                .start();
+    }
+
+    private String readOpenedFile(Uri source) {
+        byte[] content = readIfPossible(source);
+
+        if (content == null) {
+            return "unreadable";
+        }
+
+        OPENED_FILE.set(new String(content, StandardCharsets.UTF_8));
+        return "opened";
     }
 
     private File pendingFile() {
@@ -226,7 +259,7 @@ public final class MainActivity extends Activity {
         }
     }
 
-    /** Null when a storage app does not let a file it just made be read. */
+    /** Null when it cannot be read. Some storage apps refuse that for new files. */
     private byte[] readIfPossible(Uri source) {
         try (InputStream input = getContentResolver().openInputStream(source)) {
             if (input == null) {
@@ -239,7 +272,7 @@ public final class MainActivity extends Activity {
             for (int count = input.read(buffer); count >= 0; count = input.read(buffer)) {
                 content.write(buffer, 0, count);
 
-                if (content.size() > MAX_REPLACED_BYTES) {
+                if (content.size() > MAX_FILE_BYTES) {
                     return null;
                 }
             }
@@ -280,6 +313,10 @@ public final class MainActivity extends Activity {
 
     /** Both arguments are fixed words from this class, never user data. */
     private void tell(String event, String detail) {
+        if (isDestroyed()) {
+            return;
+        }
+
         page.evaluateJavascript(
                 "window.dispatchEvent(new CustomEvent('"
                         + event
@@ -287,30 +324,6 @@ public final class MainActivity extends Activity {
                         + detail
                         + "' }))",
                 null);
-    }
-
-    private final class FilePicker extends WebChromeClient {
-        @Override
-        public boolean onShowFileChooser(
-                WebView view, ValueCallback<Uri[]> callback, FileChooserParams parameters) {
-            if (openedFile != null) {
-                openedFile.onReceiveValue(null);
-            }
-
-            openedFile = callback;
-
-            try {
-                startActivityForResult(
-                        new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                                .addCategory(Intent.CATEGORY_OPENABLE)
-                                .setType("*/*"),
-                        OPEN_FILE);
-                return true;
-            } catch (ActivityNotFoundException error) {
-                openedFile = null;
-                return false;
-            }
-        }
     }
 
     /** Asks keyboards not to learn from tags and notes, and password apps to stay out. */
