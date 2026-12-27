@@ -39,6 +39,10 @@ app.enableSandbox()
 // the session's request filter. With no host resolvable they fail too.
 app.commandLine.appendSwitch("host-resolver-rules", "MAP * ~NOTFOUND")
 
+// Windows looks for a proxy configuration on the local network by default,
+// which is a request of its own. An offline app needs no proxy.
+app.commandLine.appendSwitch("no-proxy-server")
+
 // The spell checker downloads dictionaries as soon as a session exists, so
 // it has to be stopped here rather than once the app is ready.
 app.on("session-created", (created) => {

@@ -98,7 +98,7 @@ export async function saveDownloadsTo(app: ElectronApplication, path: string) {
   }, path)
 }
 
-// Hosts named in a Chromium network log (--log-net-log), including requests
+// Hosts and web addresses named in a Chromium network log (--log-net-log), including requests
 // the browser engine makes for itself. The log is complete once the app quit.
 export async function contactedHosts(logPath: string) {
   const log = await readFile(logPath, "utf8")
@@ -106,7 +106,13 @@ export async function contactedHosts(logPath: string) {
   // Guards against passing because no log was recorded.
   expect(log).toContain('"constants"')
 
-  return [...new Set([...log.matchAll(/"host":"([^"]+)"/g)].map((match) => match[1]))]
+  return [
+    ...new Set(
+      [...log.matchAll(/"(?:host|url)":"([^"]+)"/g)]
+        .map((match) => match[1])
+        .filter((target) => !/^(phibo|blob|data|devtools):/.test(target))
+    )
+  ]
 }
 
 export function runProcess(
