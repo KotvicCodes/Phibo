@@ -1,6 +1,11 @@
-import { readFile } from "node:fs/promises"
+import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { afterEach, beforeEach, expect, it } from "vitest"
+import {
+  createTransferCode,
+  encryptPhoneTags,
+  newPhoneTagId
+} from "../src/lib/tags/phoneTransfer"
 import {
   contactedHosts,
   createProfile,
@@ -104,8 +109,33 @@ it("saves a tag backup, deletes everything, and restores the tags", async () => 
   expect(await storedCounts(page)).toEqual({ days: 0, tags: 0 })
   expect(await page.getByText("Oura key").count()).toBe(0)
 
-  await page.locator('input[type="file"]').setInputFiles(backupPath)
+  await page.getByLabel("Restore tags").setInputFiles(backupPath)
   await page.getByText(`Restored ${before.tags} tags`).waitFor()
   expect(await storedCounts(page)).toEqual({ days: 0, tags: before.tags })
+  expect(problems).toEqual([])
+})
+
+it("imports tags from the phone app", async () => {
+  const { page, problems } = await start()
+  const code = createTransferCode()
+  const path = join(profile.path, "phone.phibo")
+  const createdAt = "2026-01-02T08:00:00.000Z"
+
+  await writeFile(
+    path,
+    await encryptPhoneTags(
+      {
+        tags: [{ id: newPhoneTagId(), date: "2026-01-02", tag: "cold plunge", createdAt }],
+        removed: [],
+        notes: [{ date: "2026-01-02", note: "felt great", updatedAt: createdAt }]
+      },
+      code
+    )
+  )
+  await openView(page, "Settings")
+  await page.getByLabel("Code from the phone app").fill(code)
+  await page.getByLabel("Phone file").setInputFiles(path)
+  await page.getByText("Added 1 tags").waitFor()
+  expect(await storedCounts(page)).toEqual({ days: 0, tags: 1 })
   expect(problems).toEqual([])
 })
