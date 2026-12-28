@@ -4,6 +4,23 @@ Phibo is a local-first desktop app, browser extension, and Android tagging app f
 
 It is built for people who track real-life context in Oura: sleeping solo, room temperature, late meals, workouts, travel, stress, alcohol, supplements, routines, experiments, and anything else that might explain why a night felt different. Phibo turns those tagged nights into honest, readable comparisons without sending health data anywhere.
 
+## Install
+
+Phibo runs in Chrome and other Chromium browsers. No build step is needed:
+
+1. Download the `phibo-<version>-chrome.zip` file from the
+   [latest release](https://github.com/KotvicCodes/Phibo/releases/latest) and
+   unzip it into a folder you will keep. The browser loads Phibo from that folder.
+2. Open `chrome://extensions` and turn on **Developer mode**.
+3. Click **Load unpacked** and select the unzipped folder.
+4. Click the Phibo icon in the toolbar, then **Open Dashboard**.
+
+To update, replace the files in that same folder and reload Phibo on
+`chrome://extensions`. Loading it from a different folder starts with an empty
+database, and removing the extension deletes its data.
+
+To build Phibo from source instead, see [Development](#development).
+
 ## Try It Without Health Data
 
 Use the [synthetic Oura dataset and short import walkthrough](docs/demo/README.md)
