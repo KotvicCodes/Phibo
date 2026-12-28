@@ -94,24 +94,36 @@ function logRowText(day: TagDay) {
 }
 
 interface DayNote {
+  // Id of the first tag that carries the note. It stays the same while the
+  // note is edited, so each editor keeps what was typed into it.
+  owner: string
   text: string
   tags: string[]
 }
 
-// The different notes of a day with the tags that carry each. Oura repeats a
-// note written for several tags, so most days have one.
+// The different notes of a day with the tags that carry each, and one empty
+// note for the tags without any. Oura repeats a note written for several tags,
+// so most days have one.
 function getDayNotes(day: TagDay | null): DayNote[] {
-  const notes = new Map<string, string[]>()
+  const notes = new Map<string, DayNote>()
+  // A saved entry moves to the end of the day's list, so the list's own order
+  // would make the editors swap places.
+  const entries = [...(day?.entries ?? [])].sort(
+    (left, right) => left.tag.localeCompare(right.tag) || left.id.localeCompare(right.id)
+  )
 
-  for (const { comment, tag } of day?.entries ?? []) {
-    if (comment) {
-      notes.set(comment, [...(notes.get(comment) ?? []), tag])
+  for (const { comment, id, tag } of entries) {
+    const text = comment ?? ""
+    const note = notes.get(text)
+
+    if (note) {
+      note.tags.push(tag)
+    } else {
+      notes.set(text, { owner: id, text, tags: [tag] })
     }
   }
 
-  return notes.size > 0
-    ? Array.from(notes, ([text, tags]) => ({ text, tags }))
-    : [{ text: "", tags: [] }]
+  return [...notes.values()]
 }
 
 // Trims the note and repeated spaces but keeps its line breaks.
@@ -742,23 +754,23 @@ export function createTagsView(
                   {
                     key: selectedDay,
                     class: "tags-comment-editor",
-                    open: selectedDayNotes[0].text !== ""
+                    open: selectedDayNotes.some((note) => note.text !== "")
                   },
                   h("summary", null, selectedDayNotes.length > 1 ? "Day notes" : "Day note"),
                   " ",
                   h(
                     "div",
                     { class: "tags-comment-rows" },
-                    selectedDayNotes.map(({ text, tags }, index) => {
-                      const owner =
+                    selectedDayNotes.map(({ owner, text, tags }) => {
+                      const ownerTags =
                         selectedDayNotes.length > 1 ? formatTagList(tags) : null
 
                       return h(
                         "label",
-                        { key: `${index}` },
-                        owner && h("span", { class: "tags-comment-owner" }, owner),
+                        { key: owner },
+                        ownerTags && h("span", { class: "tags-comment-owner" }, ownerTags),
                         h("textarea", {
-                          "aria-label": owner ? `Note for ${owner}` : "Day note",
+                          "aria-label": ownerTags ? `Note for ${ownerTags}` : "Day note",
                           placeholder: "Add a note for this day",
                           rows: Math.min(8, text.split("\n").length),
                           value: text,

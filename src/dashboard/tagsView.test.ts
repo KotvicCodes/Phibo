@@ -163,4 +163,40 @@ describe("day notes", () => {
     await vi.waitFor(() => expect(host.querySelector('[title="big deadline"]')).not.toBeNull())
     expect(field("Wine").value).toBe("two glasses")
   })
+
+  it("offers an empty note for the tags without one", () => {
+    const update = vi.spyOn(store, "updateDayComment").mockResolvedValue({ entries: [], tombstones: [] })
+    const { host } = setup({
+      tagEntries: [
+        { ...entry("one"), tag: "sauna", comment: null },
+        { ...entry("two"), tag: "wine", comment: "two glasses" },
+        { ...entry("three"), tag: "yoga", comment: null }
+      ]
+    })
+    const fields = [...host.querySelectorAll<HTMLTextAreaElement>(".tags-comment-rows textarea")]
+    expect(fields.map((field) => [field.getAttribute("aria-label"), field.value])).toEqual([
+      ["Note for Sauna, Yoga", ""],
+      ["Note for Wine", "two glasses"]
+    ])
+    expect(host.querySelector<HTMLDetailsElement>(".tags-comment-editor")!.open).toBe(true)
+    save(fields[0], "long session")
+    expect(update).toHaveBeenCalledWith("2025-01-01", "long session", "")
+  })
+
+  it("keeps typing in one note while another one is saved", async () => {
+    const stress = { ...entry("one"), tag: "stress", comment: "deadline" }
+    const wine = { ...entry("two"), tag: "wine", comment: "two glasses" }
+    const pending = deferred<Awaited<ReturnType<typeof store.updateDayComment>>>()
+    vi.spyOn(store, "updateDayComment").mockReturnValue(pending.promise)
+    const { host } = setup({ tagEntries: [stress, wine] })
+    const [first, second] = host.querySelectorAll<HTMLTextAreaElement>(".tags-comment-rows textarea")
+    save(first, "big deadline")
+    second.value = "three gla"
+    pending.resolve({ entries: [{ ...stress, comment: "big deadline" }], tombstones: [] })
+    await vi.waitFor(() => expect(host.querySelector('[title="big deadline"]')).not.toBeNull())
+
+    expect([...host.querySelectorAll(".tags-comment-rows textarea")]).toEqual([first, second])
+    expect(second.value).toBe("three gla")
+    expect(second.getAttribute("aria-label")).toBe("Note for Wine")
+  })
 })
