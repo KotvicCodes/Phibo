@@ -709,6 +709,24 @@ describe("each tag keeps its own note (#120)", () => {
     expect(added.comment).toBeNull()
   })
 
+  it("does not copy a note to a new tag after another tag's note was cleared", async () => {
+    await deleteTagEntries(["a2"])
+    await updateDayComment(day, null, "two glasses")
+    expect((await addUserTagEntry({ date: day, tag: "sauna", comment: null })).comment).toBeNull()
+  })
+
+  it("does not copy an edited note to a new tag when another note arrives with it", async () => {
+    const own = (id: string, code: string, comment?: string) => ({ id, day: "2026-01-09", code, comment })
+    const wine = own("w", "tag_generic_alcohol", "a glass")
+
+    await importOuraFiles([enhancedTagCsv([wine, own("t", "tag_generic_stress")])])
+    await updateDayComment("2026-01-09", "two glasses")
+    await importOuraFiles([
+      enhancedTagCsv([wine, own("t", "tag_generic_stress", "deadline"), own("new", "tag_generic_noisy")])
+    ])
+    expect(await notes()).toMatchObject({ w: "two glasses", t: "deadline", new: null })
+  })
+
   it("keeps the own note of a tag that joins an edited day later", async () => {
     await updateDayComment(day, "two glasses!")
     await importOuraFiles([
@@ -777,6 +795,17 @@ describe("renames cover later exports (#121)", () => {
     expect((await row("two"))?.tag).toBe("alcohol")
   })
 
+  it("stays ended when a backup still holds the old name", async () => {
+    await importOuraFiles([enhancedTagCsv([first])])
+    await renameTag("alcohol", "wine")
+    const backup = await backUp()
+
+    await renameTag("wine", "alcohol")
+    await importOuraFiles([enhancedTagCsv([first, later])])
+    await restoreTagBackup(backup)
+    expect(await storedTagLabels()).toEqual(["2026-01-01:alcohol", "2026-01-08:alcohol"])
+  })
+
   it("learns the source name of tags renamed by an earlier version", async () => {
     await db.tagEntries.put({
       id: "one", date: first.day, tag: "wine", comment: null, source: "oura",
@@ -812,6 +841,18 @@ describe("deletions in a backup (#122)", () => {
 
     await importSampleTags()
     expect((await row("oura-1"))?.comment).toBe("edited after coming back")
+  })
+
+  it("do not count as skipped tags when they change a tag that came back", async () => {
+    await importSampleTags()
+    const before = await row("oura-1")
+    await deleteTagEntries(["oura-1"])
+    await renameTag("alcohol", "wine")
+    const backup = await backUp()
+
+    await db.deletedTagIds.clear()
+    await db.tagEntries.put({ ...before!, restoredAt: "2100-01-01T00:00:00.000Z" })
+    expect(await restoreTagBackup(backup)).toMatchObject({ added: 0, deleted: 0, skipped: 2, updated: 1 })
   })
 
   it("still apply to rows that an import brings, and keep a copy of what they remove", async () => {

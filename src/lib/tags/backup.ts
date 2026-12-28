@@ -8,6 +8,7 @@ import {
   withKnownNote,
   withKnownRename
 } from "./store"
+import { getTagIdentityKey } from "./identity"
 import type { DeletedTagIdRow, TagEntryRow } from "../db/types"
 
 interface PhiboTagBackup {
@@ -256,6 +257,14 @@ export async function restoreTagBackup(
     // Rows here can come from a newer export than the backup, so its renames
     // and note edits reach the ones it does not list too.
     const backupRenames = getTagRenames(backupRows)
+
+    // A tag renamed back to the source's name here stays that way.
+    for (const row of knownRows) {
+      if (row.localEdits?.tag && !row.sourceTag) {
+        backupRenames.delete(getTagIdentityKey(row.tag))
+      }
+    }
+
     const hasOwnNote = (row: TagEntryRow) => row.localEdits?.comment === true
     const backupNoteEdits = getNoteEdits(
       backupRows,
@@ -276,10 +285,14 @@ export async function restoreTagBackup(
     await tx.tagEntries.bulkPut([...addedRows, ...updatedRows])
     result.added = addedRows.length
     result.updated = updatedRows.length
+
+    // Only the backup's tags count here, not the deleted ones it remembers.
+    const backupTagIds = new Set(backup.tagEntries.map((row) => row.id))
+
     result.skipped =
       backup.tagEntries.length -
       addedRows.length -
-      updatedRows.filter((row) => backupRowById.has(row.id)).length
+      updatedRows.filter((row) => backupTagIds.has(row.id)).length
   })
 
   return result

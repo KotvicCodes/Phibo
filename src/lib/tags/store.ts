@@ -97,18 +97,21 @@ export async function writeIncomingTagEntries(
   const names = getCustomTagNames(knownRows)
   const renames = getTagRenames(knownRows)
   const newEntries = liveEntries.filter((entry) => !storedById.has(entry.id))
-  const dayNotes = await getDayNoteStates(tx, newEntries.map((entry) => entry.date))
   const noteEdits = getNoteEdits([...storedRows, ...snapshots], incomingById)
 
-  await tx.tagEntries.bulkPut([
-    ...updatedRows,
-    ...newEntries.map((entry) => {
+  // Written first, so the day notes below include the notes that arrive now.
+  await tx.tagEntries.bulkPut(updatedRows)
+
+  const dayNotes = await getDayNoteStates(tx, newEntries.map((entry) => entry.date))
+
+  await tx.tagEntries.bulkPut(
+    newEntries.map((entry) => {
       const name = names.get(getCustomTagId(entry.id) ?? "")
       const named = name && isUnnamedCustomTag(entry.tag) ? { ...entry, tag: name } : entry
 
       return withKnownNote(withKnownRename(named, renames), noteEdits, dayNotes)
     })
-  ])
+  )
 }
 
 // Names of custom tags by id, for rows from an export that lacks them.
@@ -213,11 +216,14 @@ export interface DayNoteState {
 }
 
 function toDayNoteState(rows: TagEntryRow[]): DayNoteState {
-  const notes = new Set(rows.flatMap((row) => row.comment || []))
+  // A cleared note counts too: the note left on another tag is not the day's.
+  const notes = new Set(
+    rows.flatMap((row) => row.comment || (row.localEdits?.comment ? "" : []))
+  )
   const shared = notes.size <= 1
 
   return {
-    note: shared ? ([...notes][0] ?? null) : null,
+    note: shared ? ([...notes][0] || null) : null,
     edited: rows.some((row) => row.localEdits?.comment),
     shared
   }
