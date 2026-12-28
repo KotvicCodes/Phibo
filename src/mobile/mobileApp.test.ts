@@ -88,18 +88,34 @@ describe("tagging", () => {
     expect(saved().removed).toHaveLength(1)
   })
 
-  it("moves on to the new day after midnight, but not away from a past day", async () => {
+  it("does not leave a past day when a new one starts", async () => {
     start()
+    await click("Earlier week")
     vi.setSystemTime(new Date(2026, 0, 11, 8))
     await vi.advanceTimersByTimeAsync(30_000)
+    document.dispatchEvent(new Event("visibilitychange"))
+    await Promise.resolve()
     await click("Add Stress")
-    expect(saved().tags[0].date).toBe("2026-01-11")
+    expect(saved().tags[0].date).toBe("2026-01-03")
+  })
 
-    await click("Earlier week")
-    vi.setSystemTime(new Date(2026, 0, 12, 8))
+  it("does not switch days under someone who is using the app at midnight", async () => {
+    start()
+    await type("textarea", "went to bed")
+    vi.setSystemTime(new Date(2026, 0, 11, 0, 1))
     await vi.advanceTimersByTimeAsync(30_000)
+    await type("textarea", "went to bed late")
     await click("Add Stress")
-    expect(saved().tags[1].date).toBe("2026-01-04")
+    hide()
+
+    expect(saved().tags[0].date).toBe("2026-01-10")
+    expect(saved().notes).toMatchObject([{ date: "2026-01-10", note: "went to bed late" }])
+    expect(document.querySelector("h1")!.textContent).not.toContain("Today")
+
+    vi.mocked(Object.getOwnPropertyDescriptor(document, "visibilityState")!.get!).mockReturnValue("visible")
+    document.dispatchEvent(new Event("visibilitychange"))
+    await Promise.resolve()
+    expect(document.querySelector("h1")!.textContent).toContain("Today")
   })
 
   it("notices the new day as soon as the app is opened again", async () => {
@@ -152,6 +168,15 @@ describe("notes", () => {
 
     expect(saved().notes).toMatchObject([{ date: "2026-01-10", note: "felt ill" }])
     expect(text()).toContain("Add a tag too.")
+  })
+
+  it("keeps the space typed before a pause", async () => {
+    start()
+    await type("textarea", "felt ")
+    await vi.advanceTimersByTimeAsync(800)
+
+    expect(saved().notes).toMatchObject([{ note: "felt" }])
+    expect(document.querySelector("textarea")!.value).toBe("felt ")
   })
 
   it("stays with its day when another day is opened right away", async () => {

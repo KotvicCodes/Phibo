@@ -68,6 +68,8 @@ export function createMobileApp(
   let today = formatInputDate(new Date())
   let selectedDate = today
   let weekEnd = today
+  // Whether to move on with the calendar, or stay on a day that was picked.
+  let followsToday = true
   let search = ""
   let showAllTags = false
   // The note being typed, until it is saved. It keeps its own date, so
@@ -117,24 +119,36 @@ export function createMobileApp(
     return true
   }
 
-  // False while the note could not be stored. It is then tried again.
-  function saveDraft() {
+  // Stores the note but keeps the typed text on screen: the stored one is
+  // trimmed, which would remove the space before the next word. False while it
+  // could not be stored. It is then tried again.
+  function storeDraft() {
     clearTimeout(draftTimer)
 
-    if (!state || !draft) {
+    if (!state || !draft || commit(setNote(state, draft.date, draft.text))) {
       return true
     }
 
-    if (commit(setNote(state, draft.date, draft.text))) {
-      draft = null
-      return true
-    }
-
-    draftTimer = setTimeout(() => {
-      saveDraft()
-      invalidate()
-    }, draftRetryMs)
+    scheduleDraft(draftRetryMs)
     return false
+  }
+
+  function scheduleDraft(delay: number) {
+    clearTimeout(draftTimer)
+    draftTimer = setTimeout(() => {
+      storeDraft()
+      invalidate()
+    }, delay)
+  }
+
+  // For when typing has ended.
+  function saveDraft() {
+    if (!storeDraft()) {
+      return false
+    }
+
+    draft = null
+    return true
   }
 
   // Stays on the day while its note is not stored, so it is not lost.
@@ -144,6 +158,7 @@ export function createMobileApp(
     }
 
     selectedDate = date
+    followsToday = date === today
     search = ""
     showAllTags = false
     return true
@@ -157,19 +172,21 @@ export function createMobileApp(
     }
   }
 
-  // The app can stay open for days, so "today" is checked on every return.
-  function refreshToday() {
+  // The app can stay open for days, so "today" is checked regularly. The open
+  // day only changes on a return to the app: at midnight someone may be typing.
+  function refreshToday(isReturn: boolean) {
     const now = formatInputDate(new Date())
 
-    if (now === today) {
-      return
+    if (now !== today) {
+      if (weekEnd === today) weekEnd = now
+      today = now
+      invalidate()
     }
 
-    if (selectedDate !== today || selectDate(now)) {
-      if (weekEnd === today) weekEnd = now
+    if (isReturn && followsToday && selectedDate !== today && selectDate(today)) {
+      weekEnd = today
+      invalidate()
     }
-    today = now
-    invalidate()
   }
 
   function add(tag: string) {
@@ -302,7 +319,7 @@ export function createMobileApp(
         saveDraft()
         disarmErase()
       } else {
-        refreshToday()
+        refreshToday(true)
       }
       invalidate()
     }),
@@ -324,7 +341,7 @@ export function createMobileApp(
       invalidate()
     })
   ]
-  const clock = setInterval(refreshToday, 30_000)
+  const clock = setInterval(() => refreshToday(false), 30_000)
 
   function weekStrip(current: PhoneState) {
     const days = Array.from({ length: 7 }, (_, index) => shiftDate(weekEnd, index - 6))
@@ -515,11 +532,7 @@ export function createMobileApp(
                   date: selectedDate,
                   text: (event.currentTarget as HTMLTextAreaElement).value
                 }
-                clearTimeout(draftTimer)
-                draftTimer = setTimeout(() => {
-                  saveDraft()
-                  invalidate()
-                }, 800)
+                scheduleDraft(800)
               },
               blur: saveDraft
             }
