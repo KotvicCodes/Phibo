@@ -55,13 +55,13 @@ Neither version encrypts its database, so protect it with your computer's disk e
 
 The desktop app has the same views as the extension. To move over:
 
-1. In the extension, export a tag backup from **Settings**.
+1. In the extension, close any other Phibo tabs, then export a tag backup from **Settings**.
 2. In the desktop app, restore that backup from **Settings** first.
 3. Then import your Oura export ZIP. In the other order, tags you renamed and notes you edited go back to Oura's version.
 
 The two keep separate databases, and settings such as Optimal overrides do not move. The app has no automatic updates, because it never goes online: install a newer version over the old one and your data stays.
 
-Installers for macOS, Windows, and Debian or Ubuntu are built by every CI run as `phibo-desktop-*` artifacts. They are not signed with a paid developer certificate yet, so the first launch takes an extra step:
+Installers for macOS, Windows, and Debian or Ubuntu are the `phibo-desktop-*` artifacts of the [CI runs on `main`](https://github.com/KotvicCodes/Phibo/actions/workflows/ci.yml?query=branch%3Amain). Install only those. Pull requests produce `untrusted-test-build-*` artifacts, which can contain code nobody has reviewed. The installers are not signed with a paid developer certificate yet, so the first launch takes an extra step:
 
 - **macOS:** try to open Phibo, then choose **Open Anyway** in System Settings, Privacy & Security.
 - **Windows:** in the SmartScreen warning, choose **More info**, then **Run anyway**.
@@ -157,7 +157,9 @@ The unpacked Chrome extension output is generated under:
 build/chrome-mv3-dev
 ```
 
-Load that folder in Chrome or another Chromium browser as an unpacked extension. After code changes, reload the unpacked extension in the browser.
+Load that folder in Chrome or another Chromium browser as an unpacked extension. The build is repeated on every code change; reload the unpacked extension in the browser to see it.
+
+`scripts/build-extension.mjs` builds the extension with [Vite](https://vite.dev) and writes the Chrome manifest from `package.json`, where the `manifest` field holds the permissions. Keep the output folder where it is once you use the extension: Chrome ties the local database to that path.
 
 Create a production build:
 
@@ -165,7 +167,7 @@ Create a production build:
 npm run build
 ```
 
-Create a packaged extension archive:
+Create an extension archive from the production build:
 
 ```sh
 npm run package
@@ -241,12 +243,7 @@ CI does not need an Oura account, API key, or personal health data.
 The loaded-extension scenarios in [TESTING.md](TESTING.md), including browser
 download dialogs and extension reloads, still need manual verification.
 
-For changes that need extension reload testing, also run the dev server until it prints `Extension re-packaged`, then stop it:
-
-```sh
-npm run dev
-pkill -f "plasmo dev"
-```
+For changes that need extension reload testing, also run `npm run dev` until it prints `built in`, then stop it with Ctrl+C.
 
 ## Project Structure
 
@@ -262,9 +259,10 @@ src/desktop/                         Desktop app: Electron main process, securit
 src/mobile/                          Phone app page: tagging, notes, files for the computer
 android/                             Phone app shell: storage, reminder, system dialogs (plain Java)
 e2e/                                 End-to-end tests of the desktop and Android apps
-src/popup/                           Extension popup (index.tsx is plain TS, no JSX)
-src/tabs/dashboard.ts                Dashboard tab entry point
+src/popup/                           Extension popup page and entry point
+src/tabs/                            Dashboard tab page and entry point
 assets/                              Extension icons and mark
+scripts/                             Extension build and packaging, checks, demo data
 ```
 
 ## Notes For Contributors

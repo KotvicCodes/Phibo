@@ -29,13 +29,20 @@ export async function launch(profile: string, extraArgs: string[] = []) {
     args: [appFolder, `--user-data-dir=${profile}`, ...extraArgs, ...sandboxArgs],
     executablePath: electronPath
   })
-  const page = await app.firstWindow()
-  const problems = watchProblems(page)
 
-  page.setDefaultTimeout(15_000)
-  await page.getByRole("button", { name: "Import data" }).waitFor()
+  try {
+    const page = await app.firstWindow()
+    const problems = watchProblems(page)
 
-  return { app, page, problems }
+    page.setDefaultTimeout(15_000)
+    await page.getByRole("button", { name: "Import data" }).waitFor()
+
+    return { app, page, problems }
+  } catch (error) {
+    // The caller never receives this app, so nothing else can close it.
+    await app.close()
+    throw error
+  }
 }
 
 export function watchProblems(page: Page) {
@@ -103,8 +110,9 @@ export async function saveDownloadsTo(app: ElectronApplication, path: string) {
 export async function contactedHosts(logPath: string) {
   const log = await readFile(logPath, "utf8")
 
-  // Guards against passing because no log was recorded.
-  expect(log).toContain('"constants"')
+  // A missing or cut-off log would name no hosts and pass for silence.
+  // Parsing rejects a cut-off one.
+  expect((JSON.parse(log) as { events: unknown[] }).events.length).toBeGreaterThan(0)
 
   return [
     ...new Set(

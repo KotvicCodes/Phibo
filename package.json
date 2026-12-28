@@ -1,16 +1,16 @@
 {
   "name": "phibo",
   "displayName": "Phibo",
-  "version": "0.5.21",
+  "version": "0.5.22",
   "description": "Local-first Oura dashboard for exploring how your daily tags relate to sleep, readiness, and activity.",
   "private": true,
   "engines": {
     "node": "^26.0.0"
   },
   "scripts": {
-    "dev": "plasmo dev",
-    "build": "plasmo build",
-    "package": "plasmo package",
+    "dev": "node scripts/build-extension.mjs --dev",
+    "build": "node scripts/build-extension.mjs",
+    "package": "node scripts/package-extension.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit --skipLibCheck",
     "audit:css": "node scripts/audit-shared-css.mjs",
@@ -21,9 +21,6 @@
     "build:android": "node scripts/build-android.mjs",
     "package:android": "npm run build:android && java -jar android/gradle/wrapper/gradle-wrapper.jar -p android lintDebug assembleDebug assembleRelease",
     "test:android": "vitest run --config vitest.android.config.mts"
-  },
-  "dependencies": {
-    "plasmo": "^0.90.5"
   },
   "devDependencies": {
     "@types/chrome": "^0.3.9",

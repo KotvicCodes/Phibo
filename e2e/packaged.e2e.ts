@@ -23,7 +23,20 @@ beforeEach(async () => {
   profile = await createProfile()
 })
 
-afterEach(() => profile.remove())
+// A failed test can leave its app running, which would hold on to the profile.
+afterEach(async () => {
+  await Promise.all([...runningApps].map(stopApp))
+  await profile.remove()
+})
+
+const runningApps = new Set<ChildProcess>()
+
+async function stopApp(child: ChildProcess) {
+  const exited = new Promise<void>((done) => child.once("exit", () => done()))
+
+  child.kill("SIGKILL")
+  await exited
+}
 
 async function launchPackaged(extraArgs: string[] = []) {
   const child = spawn(
@@ -31,6 +44,10 @@ async function launchPackaged(extraArgs: string[] = []) {
     [`--user-data-dir=${profile.path}`, "--remote-debugging-port=0", ...extraArgs, ...sandboxArgs],
     { stdio: ["ignore", "ignore", "pipe"] }
   )
+
+  runningApps.add(child)
+  child.once("exit", () => runningApps.delete(child))
+
   const endpoint = await readEndpoint(child)
   const browser = await chromium.connectOverCDP(endpoint)
   const context = browser.contexts()[0]
