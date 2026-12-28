@@ -7,6 +7,7 @@ import {
 } from "../lib/analysis/insightConfidence"
 import { calculateTagEffectsMemoized } from "../lib/analysis/tagEffects"
 import type { DailyMetricRow, TagEntryRow } from "../lib/db/types"
+import { mountComponent, type Component } from "../ui/component"
 import { createExploreView } from "./exploreView"
 import { createInsightsView } from "./insightsView"
 import { createOptimalView } from "./optimalView"
@@ -80,13 +81,26 @@ it.each(views.flatMap((name) => [false, true].map((started) => ({ name, started 
   expect(invalidate).not.toHaveBeenCalled()
 })
 
-it.each(views)("still completes analysis for a live %s view", (name) => {
+it.each(views)("shows the finished analysis after the last step in a live %s view", async (name) => {
   localStorage.setItem(exploreTagsSettingKey, JSON.stringify(["Coffee"]))
+  const host = document.createElement("div")
   const invalidate = vi.fn()
-  const view = factories[name](invalidate)
-  view.render()
-  while (idle.length) idle.shift()!()
+  const mounted = mountComponent(
+    host,
+    (_props: null, render) => factories[name](() => { invalidate(); render() }) as unknown as Component<null>,
+    null
+  )
+  const isComputing = () => host.textContent!.includes("Computing adjusted effects")
+
+  if (name !== "explore") expect(isComputing()).toBe(true)
+  let rendersBeforeLastStep = 0
+  while (idle.length) {
+    rendersBeforeLastStep = invalidate.mock.calls.length
+    idle.shift()!()
+    await Promise.resolve()
+  }
   expect(calculateTagEffectsMemoized).toHaveBeenCalledTimes(name === "optimal" ? 3 : 2)
-  expect(invalidate).toHaveBeenCalled()
-  view.destroy()
+  expect(invalidate.mock.calls.length).toBeGreaterThan(rendersBeforeLastStep)
+  expect(isComputing()).toBe(false)
+  mounted.destroy()
 })
