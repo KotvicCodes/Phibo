@@ -581,6 +581,20 @@ export function benjaminiHochberg(
   return qValues
 }
 
+// Cauchy combination of two p-values. Unlike Fisher's method it stays valid
+// when the tests depend on each other.
+export function combinePValues(first: number, second: number): number {
+  // Capped below 1, where the transform would let one test cancel the other.
+  const score = [first, second].reduce(
+    (sum, p) => sum + Math.tan((0.5 - Math.min(p, 0.99)) * Math.PI) / 2,
+    0
+  )
+  // The arctangent rounds to zero for tiny p-values, the reciprocal does not.
+  return score > 1e6
+    ? 1 / (score * Math.PI)
+    : 0.5 - Math.atan(score) / Math.PI
+}
+
 // Two-sided normal tail probability for a z-score, so coefficient
 // significance can enter the same Benjamini-Hochberg machinery the
 // permutation families use. Abramowitz and Stegun 7.1.26 for erf, accurate

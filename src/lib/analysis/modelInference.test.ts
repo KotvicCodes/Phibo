@@ -224,6 +224,66 @@ describe("steady-state contrast (#14) and its multiplicity (#15)", () => {
   })
 })
 
+describe("power of the steady-state badge (#104)", () => {
+  // One tag with a large effect, three with a moderate one, and eight without
+  // any, on persistent scores. `carryOver` is the next-day share of each effect.
+  function badgeRates(carryOver: number, histories = 40) {
+    const effects = [6, -2, 2, -2, 0, 0, 0, 0, 0, 0, 0, 0]
+    let found = 0
+    let falseBadges = 0
+
+    for (let history = 0; history < histories; history += 1) {
+      const rng = createSeededRng(5000 + history)
+      const metrics: DailyMetricRow[] = []
+      const tags: TagEntryRow[] = []
+      let noise = 0
+      let previous = effects.map(() => 0)
+
+      for (let index = 0; index < 365; index += 1) {
+        const date = isoDate(index)
+        const today = effects.map((effect, tag) => {
+          if (rng() >= 0.15 + (tag % 4) * 0.1) return 0
+          tags.push(tagRow(date, `tag${tag}`))
+          return effect
+        })
+        noise = 0.6 * noise + gaussian(rng) * 5
+        metrics.push(
+          sleepDay(
+            date,
+            today.reduce((sum, effect) => sum + effect, 78 + noise) +
+              previous.reduce((sum, effect) => sum + effect * carryOver, 0)
+          )
+        )
+        previous = today
+      }
+
+      const model = calculateTagEffects(metrics, tags, "sleepScore")!
+      effects.forEach((effect, tag) => {
+        if (model.effects.get(`tag${tag}`)!.steadyStateConfidence === "low") return
+        if (effect === 0) falseBadges += 1
+        else found += 1
+      })
+    }
+
+    return { found: found / (4 * histories), falseBadges: falseBadges / (8 * histories) }
+  }
+
+  it("finds more of the effects that have no next-day part", () => {
+    const rates = badgeRates(0)
+
+    // The contrast on its own finds 39% of them.
+    expect(rates.found).toBeGreaterThan(0.45)
+    expect(rates.falseBadges).toBeLessThan(0.08)
+  })
+
+  it("does not badge effects that the next day cancels", () => {
+    const rates = badgeRates(-1)
+
+    expect(rates.found).toBeLessThan(0.1)
+    expect(rates.falseBadges).toBeLessThan(0.08)
+  })
+})
+
 describe("one badge per quantity (#25)", () => {
   it("rates the card and the detail Steady state row from the model's own counts", () => {
     const rng = createSeededRng(7)

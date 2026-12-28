@@ -6,6 +6,7 @@ import { fitRidge, selectRidgeLambda } from "./regression"
 import { groupTagsByName } from "./shared"
 import {
   benjaminiHochberg,
+  combinePValues,
   confidenceFromPValue,
   type ConfidenceLevel
 } from "./stats"
@@ -84,6 +85,39 @@ export function modelPValue(
   z: number
 ): number | null {
   return fixedBPValue(z, model.fixedBShare ?? 0)
+}
+
+// Two-sided p-value of a tag's same-day plus next-day contrast, from the
+// ratio of each value over its standard error.
+//
+// Most tags have no next-day effect, and then the next-day column only adds
+// noise: the contrast's error is about 1.7 times the same-day one, so real
+// effects of two or three points rarely earned a badge (#104). When the
+// next-day estimate does not point the other way, the same-day test is
+// therefore combined with the contrast's own (the Cauchy combination, which
+// allows for tests that depend on each other). When it does point the other
+// way, the contrast stands alone, because a next-day effect that is not
+// significant is still no evidence that it is zero.
+//
+// Checked on 450 synthetic histories of 365 days with 14 tags: at the medium
+// cut, a +2 effect on 30% of days was found in 34% of them instead of 20%,
+// and tags without an effect stayed at 4%. In 400 more, tags whose next day
+// cancels the same day stayed at 4% or less. Guarding less strictly found
+// more, but let more of those through. A shorter Newey-West window found no
+// more, and an adaptive Benjamini-Hochberg correction raised the badges of
+// tags without an effect from 5% to 8%.
+function contrastPValue(
+  model: Pick<TagEffectsModel, "fixedBShare">,
+  z: { contrast: number; sameDay: number | null; nextDay: number | null }
+): number | null {
+  const pValue = modelPValue(model, z.contrast)
+  if (z.sameDay === null || z.nextDay === null || z.sameDay * z.nextDay < 0) {
+    return pValue
+  }
+  const sameDayPValue = modelPValue(model, z.sameDay)
+  return pValue === null || sameDayPValue === null
+    ? pValue
+    : combinePValues(pValue, sameDayPValue)
 }
 
 const MIN_MODELED_DAYS = 60
@@ -524,6 +558,10 @@ export function calculateTagEffects(
       column.count
     ])
   }
+  const columnZ = (index: number | null) =>
+    index !== null && inference.standardErrors[index] > 0
+      ? inference.coefficients[index] / inference.standardErrors[index]
+      : null
   const steadyStates = Array.from(effects.values()).map((effect) => {
     const indices = [effect.sameDayIndex, effect.nextDayIndex].filter(
       (index): index is number => index !== null
@@ -543,7 +581,11 @@ export function calculateTagEffects(
       standardError > 0 &&
       indices.every((index) => enoughEpisodes(index)) &&
       sameDirection(sum, testSum)
-        ? fixedBPValue(testSum / standardError, inference.fixedBShare)
+        ? contrastPValue(inference, {
+            contrast: testSum / standardError,
+            sameDay: columnZ(effect.sameDayIndex),
+            nextDay: columnZ(effect.nextDayIndex)
+          })
         : null
     return { effect, usable, sum, testSum, standardError, pValue }
   })
@@ -762,7 +804,13 @@ export function weightedSteadyStateEffect(
   model: TagEffectsModel,
   tag: string,
   weights: { sameDay: number; nextDay: number }
-): { effect: number; testEffect: number; standardError: number | null } | null {
+): {
+  effect: number
+  testEffect: number
+  standardError: number | null
+  // Null without a standard error.
+  pValue: number | null
+} | null {
   const effect = model.effects.get(tag)
   if (effect == null || effect.steadyStateEffect === null) return null
   const terms: Array<{
@@ -799,7 +847,7 @@ export function weightedSteadyStateEffect(
     covariance === null ||
     indices.some((index) => index == null || covariance[index] === undefined)
   ) {
-    return { effect: value, testEffect: testValue, standardError: null }
+    return { effect: value, testEffect: testValue, standardError: null, pValue: null }
   }
   let variance = 0
   terms.forEach((row, rowIndex) => {
@@ -810,10 +858,35 @@ export function weightedSteadyStateEffect(
         covariance[indices[rowIndex] as number][indices[columnIndex] as number]
     })
   })
+  const standardError = Math.sqrt(Math.max(0, variance))
+  // A weight does not change a column's own ratio, except that a column with
+  // no weight has no part in this combination.
+  const columnZ = (index: number | null, testValue: number | null, weight: number) => {
+    const columnVariance = index === null ? 0 : covariance[index][index]
+    return testValue !== null && weight > 0 && columnVariance > 0
+      ? testValue / Math.sqrt(columnVariance)
+      : null
+  }
   return {
     effect: value,
     testEffect: testValue,
-    standardError: Math.sqrt(Math.max(0, variance))
+    standardError,
+    pValue:
+      standardError > 0
+        ? contrastPValue(model, {
+            contrast: testValue / standardError,
+            sameDay: columnZ(
+              effect.sameDayIndex,
+              effect.sameDayTestEffect ?? effect.sameDayEffect,
+              weights.sameDay
+            ),
+            nextDay: columnZ(
+              effect.nextDayIndex,
+              effect.nextDayTestEffect ?? effect.nextDayEffect,
+              weights.nextDay
+            )
+          })
+        : null
   }
 }
 
