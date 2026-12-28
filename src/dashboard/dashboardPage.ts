@@ -167,13 +167,10 @@ export function createDashboardPage(
   const getEffectiveEntries = memo(getEffectiveTagEntries)
   const getTaggedDates = memo(getTaggedMetricDates)
   const getPairedMetrics = memo(pairNightsWithPreviousDay)
-  const filterTaggedDays = (
-    metrics: DailyMetricRow[],
-    exclude: boolean,
-    tagged: Set<string>
-  ) => (exclude ? metrics.filter((day) => tagged.has(day.date)) : metrics)
-  const getAnalysisDailyMetrics = memo(filterTaggedDays)
-  const getAnalyzedDays = memo(filterTaggedDays)
+  const getAnalysisDailyMetrics = memo(
+    (metrics: DailyMetricRow[], exclude: boolean, tagged: Set<string>) =>
+      exclude ? metrics.filter((day) => tagged.has(day.date)) : metrics
+  )
   const getAvailableTagList = memo((entries: TagEntryRow[]) =>
     sortTagsForDisplay(getAvailableTags(entries))
   )
@@ -729,7 +726,9 @@ export function createDashboardPage(
         rows = await readLocalData()
       } while (localEditCount !== editsBeforeReading)
     } catch (error) {
+      // An older load that still succeeds must not hide this failure.
       if (load > newestFinishedLoad) {
+        newestFinishedLoad = load
         loadFailed = true
         invalidate()
       }
@@ -886,12 +885,6 @@ export function createDashboardPage(
       })
     }
 
-    const analyzedDayCount = getAnalyzedDays(
-      dailyMetrics,
-      excludeUntaggedDays,
-      getTaggedDates(effectiveTagEntries)
-    ).length
-
     return use(createSettingsView, {
       supportsApiSync,
       dailyMetrics,
@@ -903,8 +896,9 @@ export function createDashboardPage(
       tagTimingMode,
       exploreFavoriteMetrics,
       exploreHiddenMetrics,
-      analysisDayCount: analyzedDayCount,
-      excludedUntaggedDayCount: dailyMetrics.length - analyzedDayCount,
+      // Counted from the rows the analysis reads, not from the stored days.
+      analysisDayCount: analysisDailyMetrics.length,
+      excludedUntaggedDayCount: pairedMetrics.length - analysisDailyMetrics.length,
       updateExcludeUntaggedDays,
       updateShowTagCounts,
       updateTagTimingMode,

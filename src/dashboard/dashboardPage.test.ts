@@ -194,6 +194,21 @@ describe("storage that cannot be read (#109)", () => {
     expect(row()).toContain("Coffee")
   })
 
+  it("keeps the notice when an older load succeeds after a newer one failed", async () => {
+    await db.tagEntries.put(entry("coffee"))
+    const { host } = setup()
+    await vi.waitFor(() => expect(host.querySelector('[data-date="2025-01-01"]')).not.toBeNull())
+    const older = holdNextReload()
+    changeInOtherTab({ wiped: false })
+    await vi.waitFor(() => expect(older.read).toHaveBeenCalled())
+    vi.spyOn(loaders, "loadStoredDailyMetrics").mockRejectedValueOnce(new Error("synthetic"))
+    changeInOtherTab({ wiped: false })
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).not.toBeNull())
+    older.release()
+    await new Promise((done) => setTimeout(done, 30))
+    expect(host.querySelector('[role="alert"]')).not.toBeNull()
+  })
+
   it("removes data deleted in another tab even when the refresh fails", async () => {
     await db.tagEntries.put(entry("coffee"))
     const { host } = setup()
@@ -203,6 +218,21 @@ describe("storage that cannot be read (#109)", () => {
     await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).not.toBeNull())
     expect(host.textContent).not.toContain("Coffee")
   })
+})
+
+it("counts the days the analysis reads in Settings", async () => {
+  // Same-day tagging: the tag of the 2nd belongs to the night of the 3rd,
+  // which has a row of its own because the 2nd has an activity score.
+  localStorage.setItem("phibo.tagTimingMode", "sameDay")
+  await db.dailyMetrics.bulkPut(
+    ["2025-01-01", "2025-01-02"].map(
+      (date) => ({ date, sleepScore: 80, activityScore: 70, syncedAt: date }) as never
+    )
+  )
+  await db.tagEntries.put(entry("coffee", "Coffee", "2025-01-02"))
+  const { host } = setup("settings")
+  await vi.waitFor(() => expect(host.textContent).toContain("1 of 3 days"))
+  expect(host.textContent).toContain("2 untagged days excluded.")
 })
 
 describe("import messages (#129)", () => {

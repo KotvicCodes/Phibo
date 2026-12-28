@@ -463,7 +463,10 @@ export function createSettingsView(
       const backupText = withBackup ? "Started a tag backup download. " : ""
 
       if (removedIds.size === 0) {
-        dedupeMessage = `${backupText}No duplicates were left to remove.`
+        // Another tab changed the tags, so the list here is out of date.
+        const notice = await reloadAfterSaving()
+
+        dedupeMessage = `${backupText}No duplicates were left to remove.${notice}`
         return
       }
 
@@ -1181,7 +1184,7 @@ export function createSettingsView(
           h(
             "strong",
             null,
-            `${props.analysisDayCount} of ${props.dailyMetrics.length} days`
+            `${props.analysisDayCount} of ${props.analysisDayCount + props.excludedUntaggedDayCount} days`
           ),
           " ",
           h(

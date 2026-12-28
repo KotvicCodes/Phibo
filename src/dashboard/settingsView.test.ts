@@ -226,6 +226,8 @@ describe("results and focus after a saved change", () => {
     await vi.waitFor(() => expect(host.textContent).toContain("No duplicates were left to remove."))
     expect(button("Undo")).toBeUndefined()
     expect(await db.tagEntries.count()).toBe(1)
+    // The list was out of date, so it is read again.
+    await vi.waitFor(() => expect(button("Remove 1 duplicates")).toBeUndefined())
   })
 
   it("keeps focus in the cleanup dialog while waiting, then moves it to Undo (#88, #89)", async () => {
