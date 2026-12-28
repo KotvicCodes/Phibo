@@ -14,7 +14,7 @@ score effect, and Travel deliberately has too few days for a reliable estimate.
 
 ## Import in a few clicks
 
-1. Install/load Phibo using the [development instructions](../../README.md#development).
+1. Install Phibo from the latest release using the [install steps](../../README.md#install).
    Use a separate browser profile for this demo: imports merge into the current
    local database, so importing alongside your own records would mix the samples.
 2. Open the extension popup and click **Open Dashboard**.

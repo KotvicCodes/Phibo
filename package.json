@@ -20,14 +20,14 @@
     "test:desktop": "vitest run --config vitest.desktop.config.mts"
   },
   "devDependencies": {
-    "@types/chrome": "^0.3.9",
+    "@types/chrome": "^0.3.10",
     "@types/node": "^26.6.12",
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
-    "fake-indexeddb": "^6.2.8",
+    "fake-indexeddb": "^6.2.9",
     "happy-dom": "^21.0.4",
     "playwright-core": "^1.66.1",
-    "typescript": "^6.0.3",
+    "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vitest": "^5.1.2"
   },
