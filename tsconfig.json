@@ -14,9 +14,8 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noEmit": true,
-    "jsx": "preserve",
     "types": ["chrome", "node"]
   },
-  "include": [".plasmo/index.d.ts", "src/**/*", "plasmo.config.ts"],
+  "include": ["src/**/*"],
   "exclude": ["node_modules", "build"]
 }
