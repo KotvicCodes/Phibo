@@ -2,6 +2,7 @@ import "fake-indexeddb/auto"
 
 import { readFile } from "node:fs/promises"
 import { afterEach, expect, it } from "vitest"
+import { demoArchive } from "../../../scripts/generate-demo-data.mjs"
 import { db } from "../db"
 import { calculateTagEffects } from "../analysis/tagEffects"
 import { importOuraFiles } from "./import"
@@ -10,6 +11,12 @@ afterEach(async () => {
   await Promise.all([
     db.dailyMetrics.clear(), db.tagEntries.clear(), db.importRuns.clear()
   ])
+})
+
+it("matches the archive the demo script generates, on any Node.js version (#96)", async () => {
+  const committed = await readFile(new URL("../../../docs/demo/phibo-synthetic-oura.zip", import.meta.url))
+
+  expect(committed.equals(demoArchive)).toBe(true)
 })
 
 it("imports the downloadable demo ZIP through the real importer and supports analysis", async () => {
