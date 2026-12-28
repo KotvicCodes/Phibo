@@ -12,6 +12,7 @@ import { build } from "vite"
 const root = join(import.meta.dirname, "..")
 const packagePath = join(root, "package.json")
 const iconSizes = [16, 32, 48, 64, 128]
+const iconSource = (size) => join(root, "assets", "icons", `icon${size}.png`)
 
 export const extensionDir = join(root, "build", "chrome-mv3-prod")
 const devExtensionDir = join(root, "build", "chrome-mv3-dev")
@@ -42,6 +43,7 @@ function extensionFiles(dev) {
     name: "phibo-extension-files",
     buildStart() {
       this.addWatchFile(packagePath)
+      iconSizes.forEach((size) => this.addWatchFile(iconSource(size)))
     },
     generateBundle() {
       this.emitFile({
@@ -54,7 +56,7 @@ function extensionFiles(dev) {
         this.emitFile({
           type: "asset",
           fileName: `icons/icon${size}.png`,
-          source: readFileSync(join(root, "assets", "icons", `icon${size}.png`))
+          source: readFileSync(iconSource(size))
         })
       }
     }
