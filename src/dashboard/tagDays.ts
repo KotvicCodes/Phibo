@@ -3,6 +3,7 @@ import type {
   DeletedTagIdRow,
   TagEntryRow
 } from "../lib/db/types"
+import { getRangeEnd } from "../lib/calendarDate"
 import { canonicalizeTagEntries } from "../lib/tags/identity"
 import { formatDate, formatInputDate, formatMonth, shiftDate } from "./format"
 import { scoreRangeTone, type ScoreRangeTone } from "./scoreTones"
@@ -58,6 +59,35 @@ export function getTaggedMetricDates(entries: TagEntryRow[]) {
 
 export type TagTimingMode = "morning" | "sameDay"
 
+// Every day a tag covers. A tag that lasts several days is one stored row.
+function getEntryDates(entry: TagEntryRow) {
+  const dates = [entry.date]
+  const end = getRangeEnd(entry.date, entry.endDate)
+
+  for (let date = entry.date; end && date < end; ) {
+    date = shiftDate(date, 1)
+    dates.push(date)
+  }
+
+  return dates
+}
+
+// Replaces changed rows and adds new ones, in date order. Matching by id
+// keeps a row single when a reload already brought it in.
+export function mergeTagEntries(entries: TagEntryRow[], changed: TagEntryRow[]) {
+  const changedIds = new Set(changed.map((entry) => entry.id))
+
+  return [...entries.filter((entry) => !changedIds.has(entry.id)), ...changed].sort(
+    (left, right) => left.date.localeCompare(right.date)
+  )
+}
+
+export function mergeDeletedRows(rows: DeletedTagIdRow[], changed: DeletedTagIdRow[]) {
+  const changedIds = new Set(changed.map((row) => row.id))
+
+  return [...rows.filter((row) => !changedIds.has(row.id)), ...changed]
+}
+
 // Oura sleep dates refer to the morning the night ended. Same-day tagging
 // means the user tags during the day before sleep, so the entry applies to
 // the following Oura sleep date.
@@ -67,13 +97,12 @@ export function getEffectiveTagEntries(
   entries: TagEntryRow[],
   timingMode: TagTimingMode
 ) {
-  return canonicalizeTagEntries(entries).map((entry) => ({
-    ...entry,
-    date:
-      timingMode === "sameDay"
-        ? shiftDate(entry.date, 1)
-        : entry.date
-  }))
+  return canonicalizeTagEntries(entries).flatMap((entry) =>
+    getEntryDates(entry).map((date) => ({
+      ...entry,
+      date: timingMode === "sameDay" ? shiftDate(date, 1) : date
+    }))
+  )
 }
 
 // The Oura export can log the same tag several times on one day. Chips are
@@ -116,7 +145,7 @@ function buildDayChipGroups(day: TagDay) {
 
   for (const group of active.values()) {
     group.title = group.entries
-      .map((entry) => entry.comment)
+      .flatMap((entry) => [formatRange(entry), entry.comment])
       .filter((comment): comment is string => Boolean(comment))
       .join("; ")
   }
@@ -132,6 +161,14 @@ function buildDayChipGroups(day: TagDay) {
   day.deletedGroups = Array.from(deleted.values())
 }
 
+function formatRange(entry: TagEntryRow) {
+  return entry.endDate
+    ? `${formatDate(entry.date)} to ${formatDate(entry.endDate)}`
+    : null
+}
+
+// A tag that lasts several days is listed on each of them. Its chip acts on
+// the whole tag, wherever it is clicked.
 export function buildTagDays(
   entries: TagEntryRow[],
   deletedRows: DeletedTagIdRow[]
@@ -149,12 +186,12 @@ export function buildTagDays(
   }
 
   for (const entry of entries) {
-    getDay(entry.date).entries.push(entry)
+    getEntryDates(entry).forEach((date) => getDay(date).entries.push(entry))
   }
 
   for (const row of deletedRows) {
     if (row.entry) {
-      getDay(row.entry.date).deleted.push(row)
+      getEntryDates(row.entry).forEach((date) => getDay(date).deleted.push(row))
     }
   }
 

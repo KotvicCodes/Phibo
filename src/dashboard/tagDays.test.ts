@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest"
 import type { DeletedTagIdRow, TagEntryRow } from "../lib/db/types"
-import { reconcileSessionDeletedRows, reconcileTagFilter } from "./tagDays"
+import {
+  buildTagDays,
+  getEffectiveTagEntries,
+  reconcileSessionDeletedRows,
+  reconcileTagFilter
+} from "./tagDays"
 
 function entry(id: string, tag: string, source?: "user"): TagEntryRow {
   return {
@@ -56,5 +61,30 @@ describe("refreshing session state after another tab's change", () => {
     expect(
       reconcileTagFilter(["Wine"], [], [row(entry("oura-2", "Wine"))])
     ).toEqual(["Wine"])
+  })
+})
+
+describe("tags lasting several days (#126)", () => {
+  const vacation = { ...entry("v", "Vacation"), endDate: "2026-11-23" }
+
+  it("count on every day of the range in both timing modes", () => {
+    const dates = (mode: "morning" | "sameDay") =>
+      getEffectiveTagEntries([vacation, entry("t", "Tea")], mode).map((row) => `${row.tag} ${row.date}`)
+
+    expect(dates("morning")).toEqual([
+      "Vacation 2026-11-20", "Vacation 2026-11-21", "Vacation 2026-11-22", "Vacation 2026-11-23",
+      "Tea 2026-11-20"
+    ])
+    expect(dates("sameDay")).toEqual([
+      "Vacation 2026-11-21", "Vacation 2026-11-22", "Vacation 2026-11-23", "Vacation 2026-11-24",
+      "Tea 2026-11-21"
+    ])
+  })
+
+  it("show on each day as the same stored tag, active or deleted", () => {
+    const active = buildTagDays([vacation], [])
+    expect(active.map((day) => day.date)).toEqual(["2026-11-23", "2026-11-22", "2026-11-21", "2026-11-20"])
+    expect(active.every((day) => day.activeGroups[0].entries[0] === vacation)).toBe(true)
+    expect(buildTagDays([], [row(vacation)]).filter((day) => day.deletedGroups.length === 1)).toHaveLength(4)
   })
 })
