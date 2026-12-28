@@ -327,13 +327,12 @@ function isCoveredBy(entry: TagEntryRow, other: TagEntryRow) {
 }
 
 // Renames every entry carrying a label, including deletion tombstone
-// snapshots so crossed-out tags follow the rename. The Settings UI blocks
-// renaming onto another tag's name, so this never has to merge two tags.
+// snapshots so crossed-out tags follow the rename. A name another tag uses
+// merges the two; the Settings UI asks before doing that.
 export async function renameTag(fromLabel: string, toLabel: string) {
   const fromKey = fromLabel.toLocaleLowerCase()
-  let renamedCount = 0
 
-  await db.transaction("rw", tagTableNames, async (tx) => {
+  return db.transaction("rw", tagTableNames, async (tx) => {
     const renamedEntries = (await tx.tagEntries.toArray())
       .filter((entry) => entry.tag.toLocaleLowerCase() === fromKey)
       .map((entry) => withRenamedTag(entry, toLabel))
@@ -346,10 +345,9 @@ export async function renameTag(fromLabel: string, toLabel: string) {
 
     await tx.tagEntries.bulkPut(renamedEntries)
     await tx.deletedTagIds.bulkPut(renamedTombstones)
-    renamedCount = renamedEntries.length
-  })
 
-  return { renamedCount }
+    return { entries: renamedEntries, tombstones: renamedTombstones }
+  })
 }
 
 // Remembers the source's name. Renaming back to it ends the mapping but
@@ -384,10 +382,12 @@ export async function updateDayComment(
   previous?: string | null
 ) {
   return db.transaction("rw", tagTableNames, async (tx) => {
-    const dayEntries = await tx.tagEntries.getAllByIndex("date", date)
+    const dayEntries = (
+      await tx.tagEntries.getAllByIndex("date", IDBKeyRange.upperBound(date))
+    ).filter((entry) => isEntryOnDay(entry, date))
     const edited = previous === undefined ? getFirstNote(dayEntries) : previous || null
     const editNote = (entry: TagEntryRow) =>
-      entry.date === date && (entry.comment || null) === edited
+      isEntryOnDay(entry, date) && (entry.comment || null) === edited
         ? [withEditedNote(entry, comment)]
         : []
     const entries = dayEntries.flatMap(editNote)
@@ -400,6 +400,12 @@ export async function updateDayComment(
 
     return { entries, tombstones }
   })
+}
+
+// True for the tag's own day and, for a tag that lasts longer, every day up
+// to its last one.
+export function isEntryOnDay(entry: TagEntryRow, date: string) {
+  return entry.date <= date && date <= (entry.endDate ?? entry.date)
 }
 
 function getFirstNote(entries: TagEntryRow[]) {

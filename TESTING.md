@@ -37,8 +37,9 @@ guard against silent data loss. Run those before the rest.
       and confirm the crossed chip carries the new name and the old name
       stays out of the picker and filter lists.
 - [ ] Do a case-only rename (for example "sick" to "Sick") and confirm the
-      new casing is kept verbatim, while renaming to another tag's name is
-      blocked in any casing ("SICK" when "Sick" exists).
+      new casing is kept verbatim, while typing another tag's name in any
+      casing ("SICK" when "Sick" exists) changes nothing until you click
+      **Merge**.
 
 ## Add tags popup rules
 - [ ] Type an existing tag with different casing (for example "Sick") and
@@ -54,6 +55,8 @@ guard against silent data loss. Run those before the rest.
 
 ## Day note
 - [ ] Type a day note and confirm it survives a reload.
+- [ ] On a day whose tags have different notes, edit one of them, reload, and
+      confirm the other notes are unchanged.
 - [ ] Write a day note, then add another tag to that day and confirm the new
       tag's entry carries the note too (export a tag backup and check the
       new entry's comment field matches the day's other entries).

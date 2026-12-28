@@ -256,13 +256,19 @@ export async function restoreTagBackup(
     // Rows here can come from a newer export than the backup, so its renames
     // and note edits reach the ones it does not list too.
     const backupRenames = getTagRenames(backupRows)
-    const backupNoteEdits = getNoteEdits(backupRows, localById)
+    const hasOwnNote = (row: TagEntryRow) => row.localEdits?.comment === true
+    const backupNoteEdits = getNoteEdits(
+      backupRows,
+      new Map([...localById].filter(([, row]) => !hasOwnNote(row)))
+    )
     const updatedRows = [...localById.values()].flatMap((local) => {
-      const edited = withKnownNote(
-        withKnownRename(withBackupEdits(local, backupRowById.get(local.id)), backupRenames),
-        backupNoteEdits,
-        new Map()
+      const merged = withKnownRename(
+        withBackupEdits(local, backupRowById.get(local.id)),
+        backupRenames
       )
+      const edited = hasOwnNote(merged)
+        ? merged
+        : withKnownNote(merged, backupNoteEdits, new Map())
 
       return isSameRow(local, edited) ? [] : [edited]
     })

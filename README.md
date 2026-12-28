@@ -73,8 +73,7 @@ Neither version encrypts its database, so protect it with your computer's disk e
 The desktop app has the same views as the extension. To move over:
 
 1. In the extension, close any other Phibo tabs, then export a tag backup from **Settings**.
-2. In the desktop app, restore that backup from **Settings** first.
-3. Then import your Oura export ZIP. In the other order, tags you renamed and notes you edited go back to Oura's version.
+2. In the desktop app, restore that backup from **Settings** and import your Oura export ZIP, in any order. Your renamed tags and edited notes stay.
 
 The two keep separate databases, and settings such as Optimal overrides do not move. The app has no automatic updates, because it never goes online: install a newer version over the old one and your data stays.
 
@@ -141,7 +140,7 @@ Other export files (raw heart rate and temperature time series, intraday stress,
 
 **Optimal** projects the best achievable day for a chosen target (sleep, readiness, activity, night, or total) from your eligible tags, letting you force-include or exclude tags and never estimating past your own best observed days.
 
-**Tags** lists your tags with per-tag day counts and lets you manage them.
+**Tags** lists your tags with per-tag day counts and lets you manage them. Each tag keeps its own note, a tag that lasts several days counts on all of them, and a renamed tag keeps its new name in later imports.
 
 **Settings** controls the analysis sample. By default, Phibo excludes days with no tags, because an untagged day can mean either "nothing happened" or "the user forgot to tag it."
 

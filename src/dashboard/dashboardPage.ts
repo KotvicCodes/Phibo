@@ -142,6 +142,9 @@ export function createDashboardPage(
   // Set once the stored tags have been read, so a view can tell an empty
   // tag list from one that has not loaded yet.
   let tagsLoaded = false
+  // Counts changes made on this page, so a reload that was already reading
+  // can tell that its rows are outdated.
+  let localEditCount = 0
 
   let importModal: Component<ImportModalProps> | null = null
   let currentView: ActiveView | null = null
@@ -640,12 +643,18 @@ export function createDashboardPage(
     )
   }
 
+  // Reads everything again if the user changed something meanwhile, because
+  // the rows read before the change would undo it on screen.
   async function loadLocalOuraData() {
-    const [savedMetrics, savedTags, savedDeletedRows] = await Promise.all([
-      loadStoredDailyMetrics(),
-      loadStoredTagEntries(),
-      db.deletedTagIds.toArray()
-    ])
+    let editsBeforeReading: number
+    let rows: Awaited<ReturnType<typeof readLocalData>>
+
+    do {
+      editsBeforeReading = localEditCount
+      rows = await readLocalData()
+    } while (localEditCount !== editsBeforeReading)
+
+    const [savedMetrics, savedTags, savedDeletedRows] = rows
 
     tagEntries = savedTags
     tagsLoaded = true
@@ -655,6 +664,14 @@ export function createDashboardPage(
     dailyMetrics =
       savedMetrics.length > 0 ? withDerivedMetricFields(savedMetrics) : []
     invalidate()
+  }
+
+  function readLocalData() {
+    return Promise.all([
+      loadStoredDailyMetrics(),
+      loadStoredTagEntries(),
+      db.deletedTagIds.toArray()
+    ])
   }
 
   // Another dashboard tab (the popup opens a new one each time) can import,
@@ -751,6 +768,7 @@ export function createDashboardPage(
         tagSortMode,
         setTagSortMode,
         onChange: (patch) => {
+          if (patch.tagEntries || patch.deletedTagRows) localEditCount += 1
           tagEntries = patch.tagEntries ?? tagEntries
           deletedTagRows = patch.deletedTagRows ?? deletedTagRows
           sessionDeletedTagRows =
@@ -784,7 +802,9 @@ export function createDashboardPage(
       isImportOrSyncRunning: isImporting || isSyncing,
       onDataDeleted: handleDataDeleted,
       onTagRenamed: handleTagRenamed,
+      reloadData: loadLocalOuraData,
       onChange: (patch) => {
+        localEditCount += 1
         dailyMetrics = patch.dailyMetrics ?? dailyMetrics
         tagEntries = patch.tagEntries ?? tagEntries
         deletedTagRows = patch.deletedTagRows ?? deletedTagRows

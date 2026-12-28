@@ -1,5 +1,10 @@
 import { formatSkippedTagRecords, type OuraImportResult } from "../lib/oura/import"
 
+// Added to the result of an import, sync, restore, or phone import that was
+// saved, when only showing it failed.
+export const refreshFailedNotice =
+  " The data is saved, but this page could not refresh. Reopen Phibo to see it."
+
 // The message after a finished import. Counts only: names, notes, and dates
 // from the export never appear in it.
 export function describeImportResult(result: OuraImportResult) {

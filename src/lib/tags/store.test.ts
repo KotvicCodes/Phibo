@@ -6,10 +6,11 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { buildAllKnownTags } from "../../dashboard/tagDays"
 import { db } from "../db"
 import { importOuraFiles } from "../oura/import"
-import { buildTagBackup, restoreTagBackup } from "./backup"
+import { buildTagBackup, parseTagBackup, restoreTagBackup } from "./backup"
 import { mapTagEntries } from "../oura/normalizer"
 import {
   addUserTagEntry,
+  deleteDuplicateTagEntries,
   deleteTagEntries,
   filterTombstonedTagEntries,
   findDuplicateTagEntryIds,
@@ -230,7 +231,7 @@ describe("store helpers", () => {
     expect(active?.tag).toBe("wine")
   })
 
-  it("updateDayComment writes the note onto every entry of the day", async () => {
+  it("updateDayComment writes a first note onto every entry of the day", async () => {
     await importSampleTags()
     await updateDayComment("2026-01-02", "rough night")
     const dayEntries = await db.tagEntries.getAllByIndex("date", "2026-01-02")
@@ -648,4 +649,251 @@ describe("new tags adopt the committed day note", () => {
     await deleteTagEntries(["existing"])
     expect((await db.tagEntries.get(added.id))?.comment).toBe(note)
   })
+})
+
+async function row(id: string) {
+  return db.tagEntries.get(id)
+}
+
+async function backUp() {
+  return parseTagBackup(
+    JSON.stringify(
+      buildTagBackup(await db.tagEntries.toArray(), await db.deletedTagIds.toArray())
+    )
+  ).backup
+}
+
+describe("each tag keeps its own note (#120)", () => {
+  const day = "2026-01-05"
+  const file = (extra: Parameters<typeof enhancedTagCsv>[0] = []) =>
+    enhancedTagCsv([
+      { id: "a", day, code: "tag_generic_alcohol", comment: "two glasses" },
+      { id: "s", day, code: "tag_generic_stress", comment: "deadline" },
+      { id: "a2", day, code: "tag_generic_alcohol", comment: "one more" },
+      { id: "n", day, code: "tag_generic_nightmares" },
+      ...extra
+    ])
+  const notes = async () =>
+    Object.fromEntries((await db.tagEntries.toArray()).map((entry) => [entry.id, entry.comment]))
+  const source = { a: "two glasses", s: "deadline", a2: "one more", n: null }
+
+  beforeEach(async () => {
+    await importOuraFiles([file()])
+  })
+
+  it("edits only the tags that hold the edited note", async () => {
+    await updateDayComment(day, "two glasses!")
+    expect(await notes()).toEqual({ ...source, a: "two glasses!" })
+    await updateDayComment(day, "big deadline", "deadline")
+    expect(await notes()).toEqual({ ...source, a: "two glasses!", s: "big deadline" })
+
+    // Importing again keeps both the edits and the notes nobody edited.
+    await importOuraFiles([file()])
+    expect(await notes()).toEqual({ ...source, a: "two glasses!", s: "big deadline" })
+  })
+
+  it("changes nothing when the edited note is gone", async () => {
+    const { entries } = await updateDayComment(day, "new", "changed in another tab")
+    expect(entries).toEqual([])
+    expect(await notes()).toEqual(source)
+  })
+
+  it("gives a restored tag its own note back", async () => {
+    const { sessionRows } = await deleteTagEntries(["s"])
+    await restoreTagEntries(sessionRows)
+    expect(await notes()).toEqual(source)
+  })
+
+  it("does not copy one tag's note to a tag the user adds", async () => {
+    const added = await addUserTagEntry({ date: day, tag: "sauna", comment: null })
+    expect(added.comment).toBeNull()
+  })
+
+  it("keeps the own note of a tag that joins an edited day later", async () => {
+    await updateDayComment(day, "two glasses!")
+    await importOuraFiles([
+      file([
+        { id: "new", day, code: "tag_generic_noisy", comment: "party next door" },
+        { id: "copy", day, code: "tag_generic_late_meal", comment: "two glasses" }
+      ])
+    ])
+    expect(await notes()).toMatchObject({ new: "party next door", copy: "two glasses!" })
+  })
+})
+
+describe("duplicate cleanup", () => {
+  const copy = (id: string, patch: object = {}) => ({
+    id, date: "2026-01-05", tag: "alcohol", comment: null, source: "oura" as const,
+    sourceUpdatedAt: null, syncedAt: "2026-01-05", ...patch
+  })
+
+  it("keeps the copy with a note, and both when the notes differ (#120)", () => {
+    expect(findDuplicateTagEntryIds([copy("a"), copy("b", { comment: "x" })])).toEqual(["a"])
+    expect(
+      findDuplicateTagEntryIds([
+        copy("a", { comment: "x" }), copy("b", { comment: "y" }), copy("c", { comment: "x" })
+      ])
+    ).toEqual(["c"])
+    expect(findDuplicateTagEntryIds([copy("a"), copy("b", { endDate: "2026-01-07" })])).toEqual(["a"])
+    expect(findDuplicateTagEntryIds([copy("a"), copy("b"), copy("c")])).toEqual(["b", "c"])
+  })
+
+  it("never removes the last copy after another tab removed the others (#81, #92)", async () => {
+    await db.tagEntries.bulkPut([copy("a"), copy("b"), copy("c")])
+    await deleteTagEntries(["a"])
+
+    const { tombstones } = await deleteDuplicateTagEntries(["b", "c", "gone"])
+    expect(tombstones.map((item) => item.id)).toEqual(["b"])
+    expect((await db.tagEntries.toArray()).map((entry) => entry.id)).toEqual(["c"])
+  })
+})
+
+describe("renames cover later exports (#121)", () => {
+  const first = { id: "one", day: "2026-01-01", code: "tag_generic_alcohol" }
+  const later = { id: "two", day: "2026-01-08", code: "tag_generic_alcohol" }
+
+  it("stores new rows under the user's name, also after a backup round trip", async () => {
+    await importOuraFiles([enhancedTagCsv([first])])
+    await renameTag("alcohol", "wine")
+    const backup = await backUp()
+
+    await importOuraFiles([enhancedTagCsv([first, later])])
+    expect((await row("two"))?.tag).toBe("wine")
+
+    await db.tagEntries.clear()
+    await restoreTagBackup(backup)
+    await importOuraFiles([enhancedTagCsv([later])])
+    expect((await row("two"))?.tag).toBe("wine")
+  })
+
+  it("ends when the tag is renamed back", async () => {
+    await importOuraFiles([enhancedTagCsv([first])])
+    await renameTag("alcohol", "wine")
+    await renameTag("wine", "red wine")
+    await renameTag("red wine", "alcohol")
+    expect(await row("one")).not.toHaveProperty("sourceTag")
+
+    await importOuraFiles([enhancedTagCsv([first, later])])
+    expect((await row("two"))?.tag).toBe("alcohol")
+  })
+
+  it("learns the source name of tags renamed by an earlier version", async () => {
+    await db.tagEntries.put({
+      id: "one", date: first.day, tag: "wine", comment: null, source: "oura",
+      sourceUpdatedAt: null, syncedAt: first.day, localEdits: { tag: true }
+    })
+    await importOuraFiles([enhancedTagCsv([first, later])])
+    expect(await storedTagLabels()).toEqual(["2026-01-01:wine", "2026-01-08:wine"])
+  })
+
+  it("follows a renamed tag that was then deleted", async () => {
+    await importOuraFiles([enhancedTagCsv([first])])
+    await deleteTagEntries(["one"])
+    await renameTag("alcohol", "wine")
+    await importOuraFiles([enhancedTagCsv([first, later])])
+    expect(await storedTagLabels()).toEqual(["2026-01-08:wine"])
+  })
+})
+
+describe("deletions in a backup (#122)", () => {
+  it.each([true, false])("leave a tag the user brought back alone (snapshot: %s)", async (snapshot) => {
+    await importSampleTags()
+    const { sessionRows } = await deleteTagEntries(["oura-1"])
+    const backup = await backUp()
+    if (!snapshot) backup.deletedTagIds = backup.deletedTagIds.map(({ entry: _entry, ...rest }) => rest)
+
+    await restoreTagEntries(sessionRows)
+    // The new sync time must not make the tag look newly imported.
+    await importSampleTags()
+    await updateDayComment("2026-01-01", "edited after coming back")
+
+    expect(await restoreTagBackup(backup)).toMatchObject({ deleted: 0 })
+    expect((await row("oura-1"))?.comment).toBe("edited after coming back")
+
+    await importSampleTags()
+    expect((await row("oura-1"))?.comment).toBe("edited after coming back")
+  })
+
+  it("still apply to rows that an import brings, and keep a copy of what they remove", async () => {
+    await importSampleTags()
+    await deleteTagEntries(["oura-1"])
+    const backup = await backUp()
+    backup.deletedTagIds = backup.deletedTagIds.map(({ entry: _entry, ...rest }) => ({
+      ...rest, deletedAt: "2026-01-02T00:00:00.000Z"
+    }))
+    const reset = () => Promise.all([db.tagEntries.clear(), db.deletedTagIds.clear()])
+
+    await reset()
+    await restoreTagBackup(backup)
+    await importSampleTags()
+    expect(await row("oura-1")).toBeUndefined()
+
+    await reset()
+    await importSampleTags()
+    expect(await restoreTagBackup(backup)).toMatchObject({ deleted: 1 })
+    expect(await row("oura-1")).toBeUndefined()
+    expect((await db.deletedTagIds.get("oura-1"))?.entry?.tag).toBe("alcohol")
+  })
+})
+
+describe("older tag rows (#124)", () => {
+  const version = (updated: string, comment: string, tag = "tag_generic_alcohol") =>
+    csvFile("enhancedtag.csv", [
+      "id,day,tag_type_code,comment,updated_at",
+      `a,2026-01-05,${tag},${comment},${updated}`
+    ])
+  const newer = () => version("2026-01-06T09:00:00+02:00", "newer")
+  const older = () => version("2026-01-05T09:00:00Z", "older", "tag_generic_stress")
+
+  it("keep the newer row in every import order", async () => {
+    for (const imports of [
+      [[newer()], [older()]], [[older()], [newer()]], [[newer(), older()]], [[older(), newer()]]
+    ]) {
+      await db.tagEntries.clear()
+      for (const files of imports) await importOuraFiles(files)
+      expect(await row("a")).toMatchObject({ comment: "newer", tag: "alcohol" })
+    }
+  })
+})
+
+describe("tags lasting several days (#126)", () => {
+  const file = (end: string) =>
+    csvFile("enhancedtag.csv", [
+      "id,start_day,end_day,tag_type_code,custom_name",
+      `v,2026-01-01,${end},custom,Vacation`
+    ])
+
+  it("store one row with its last day, which survives a backup", async () => {
+    await importOuraFiles([file("2026-01-06")])
+    expect(await db.tagEntries.toArray()).toMatchObject([{ id: "v", endDate: "2026-01-06" }])
+
+    const backup = await backUp()
+    await db.tagEntries.clear()
+    await restoreTagBackup(backup)
+    expect((await row("v"))?.endDate).toBe("2026-01-06")
+  })
+
+  it.each(["", "2026-01-01", "2025-12-30", "2026-02-31", "9999-12-31"])(
+    "are single days when they end on %j", async (end) => {
+      await importOuraFiles([file(end)])
+      expect(await row("v")).not.toHaveProperty("endDate")
+    }
+  )
+
+  it("take a note written on any of their days", async () => {
+    await importOuraFiles([file("2026-01-06")])
+    await updateDayComment("2026-01-04", "at the sea")
+    expect((await row("v"))?.comment).toBe("at the sea")
+    await updateDayComment("2026-01-07", "later")
+    expect((await row("v"))?.comment).toBe("at the sea")
+  })
+})
+
+it("keeps line breaks in a note through a backup (#132)", async () => {
+  await importSampleTags()
+  await updateDayComment("2026-01-01", "first line\nsecond line!")
+  const backup = await backUp()
+  await db.tagEntries.clear()
+  await restoreTagBackup(backup)
+  expect((await row("oura-1"))?.comment).toBe("first line\nsecond line!")
 })
