@@ -506,3 +506,95 @@ describe("tags.csv in an export ZIP", () => {
     }
   )
 })
+
+describe("custom tags in an export ZIP", () => {
+  // Real Oura exports are tab-separated; these use made-up ids and names.
+  const tagHeader = "id\tday\tmigrated_note_id\ttags\ttext\ttimestamp"
+  const customTagHeader = "id\tname"
+  const sauna = "9057793a-a0e4-4645-831b-556970851d7d"
+  const coldPlunge = "0132e5fd-c4fd-4b3d-a633-7eff941aa835"
+  const tagCsv = [
+    tagHeader,
+    `t1\t2026-01-01\t\t["${sauna}"]\t\t2026-01-01T21:00:00+01:00`,
+    `t2\t2026-01-02\t\t["tag_generic_tea","${coldPlunge.toUpperCase()}"]\tfelt good\t2026-01-02T21:00:00+01:00`
+  ].join("\n")
+  const customTagCsv = [
+    customTagHeader,
+    `${sauna}\tSauna`,
+    `${coldPlunge}\tCold plunge`
+  ].join("\n")
+
+  function importZip(entries: Record<string, string>) {
+    const bytes = createZip(
+      Object.entries(entries).map(([name, data]) => ({ name, data }))
+    )
+
+    return importOuraFiles([new File([bytes], "export.zip")])
+  }
+
+  async function storedTags() {
+    return (await db.tagEntries.toArray())
+      .map(({ id, tag, comment }) => ({ id, tag, comment }))
+      .sort((a, b) => a.id.localeCompare(b.id))
+  }
+
+  it("names custom tags from customtagtype.csv", async () => {
+    const result = await importZip({
+      "App Data/tag.csv": tagCsv,
+      "App Data/customtagtype.csv": customTagCsv
+    })
+
+    expect(result.filesImported).toBe(2)
+    expect(result.unsupportedFiles).toBe(0)
+    expect(await storedTags()).toEqual([
+      { id: `t1:${sauna}`, tag: "Sauna", comment: null },
+      { id: `t2:${coldPlunge.toUpperCase()}`, tag: "Cold plunge", comment: "felt good" },
+      { id: "t2:tag_generic_tea", tag: "tea", comment: "felt good" }
+    ])
+  })
+
+  it("shows a short placeholder instead of the raw id when no name is known", async () => {
+    await importZip({ "App Data/tag.csv": tagCsv })
+
+    expect((await storedTags()).map((entry) => entry.tag)).toEqual([
+      "Custom tag 9057793a",
+      "Custom tag 0132e5fd",
+      "tea"
+    ])
+  })
+
+  it("renames rows stored under the raw id but keeps the user's own rename", async () => {
+    await db.tagEntries.bulkPut([
+      {
+        id: `t1:${sauna}`,
+        date: "2026-01-01",
+        tag: sauna,
+        comment: null,
+        source: "oura",
+        sourceUpdatedAt: null,
+        syncedAt: "2026-01-01T00:00:00.000Z"
+      },
+      {
+        id: `t2:${coldPlunge.toUpperCase()}`,
+        date: "2026-01-02",
+        tag: "Ice bath",
+        comment: "felt good",
+        source: "oura",
+        sourceUpdatedAt: null,
+        syncedAt: "2026-01-01T00:00:00.000Z",
+        localEdits: { tag: true }
+      }
+    ])
+
+    await importZip({
+      "App Data/tag.csv": tagCsv,
+      "App Data/customtagtype.csv": customTagCsv
+    })
+
+    expect(await db.tagEntries.count()).toBe(3)
+    expect((await db.tagEntries.get(`t1:${sauna}`))?.tag).toBe("Sauna")
+    expect(
+      (await db.tagEntries.get(`t2:${coldPlunge.toUpperCase()}`))?.tag
+    ).toBe("Ice bath")
+  })
+})

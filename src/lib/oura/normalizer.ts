@@ -1,7 +1,7 @@
 import { isCalendarDate } from "../calendarDate"
 import type { DailyMetricRow, TagEntryRow } from "../db/types"
 
-type OuraRecord = Record<string, unknown>
+export type OuraRecord = Record<string, unknown>
 
 const canonicalOuraTagLabels = new Map(
   [
@@ -516,7 +516,28 @@ export function mergeWithStoredRow(
   return mergedRow as unknown as DailyMetricRow
 }
 
-export function mapTagEntries(tags: OuraTag[]) {
+// Oura's export lists the user's custom tags in customtagtype.csv (`id`,
+// `name`), while tag.csv refers to them only by that id. Build the lookup
+// used to turn those ids back into the names the user gave them.
+export function buildCustomTagNames(rows: OuraRecord[]) {
+  const names = new Map<string, string>()
+
+  for (const row of rows) {
+    const id = getString(row, "id", "ID")
+    const name = getString(row, "name", "Name")
+
+    if (id && name) {
+      names.set(id.toLowerCase(), name)
+    }
+  }
+
+  return names
+}
+
+export function mapTagEntries(
+  tags: OuraTag[],
+  customTagNames: ReadonlyMap<string, string> = new Map()
+) {
   const syncedAt = new Date().toISOString()
   // Rows lacking both an id and a StartTime share the same fallback id per
   // day and label; count occurrences so duplicates do not collapse in
@@ -524,46 +545,48 @@ export function mapTagEntries(tags: OuraTag[]) {
   // stored rows and tombstones still match.
   const fallbackIdCounts = new Map<string, number>()
 
-  return tags.flatMap(expandLegacyTagRecord).flatMap((tag): TagEntryRow[] => {
-    const date = getRecordDay(tag)
-    const namedLabel =
-      getString(tag, "custom_tag_name", "CustomTagName", "CustomName") ??
-      getString(tag, "tag_type_code", "TagTypeCode")
-    const textValue = getString(tag, "text")
-    const label = normalizeTagLabel(namedLabel ?? textValue)
+  return tags
+    .flatMap((tag) => expandLegacyTagRecord(tag, customTagNames))
+    .flatMap((tag): TagEntryRow[] => {
+      const date = getRecordDay(tag)
+      const namedLabel =
+        getString(tag, "custom_tag_name", "CustomTagName", "CustomName") ??
+        getString(tag, "tag_type_code", "TagTypeCode")
+      const textValue = getString(tag, "text")
+      const label = normalizeTagLabel(namedLabel ?? textValue)
 
-    if (!date || !label) {
-      return []
-    }
-
-    let id = getString(tag, "id", "ID", "EnhancedTagKey")
-
-    if (!id) {
-      const fallbackId = `${date}-${label}-${getString(tag, "StartTime") ?? ""}`
-      const occurrence = fallbackIdCounts.get(fallbackId) ?? 0
-
-      fallbackIdCounts.set(fallbackId, occurrence + 1)
-      id = occurrence === 0 ? fallbackId : `${fallbackId}-${occurrence + 1}`
-    }
-
-    return [
-      {
-        id,
-        date,
-        tag: label,
-        // Only fall back to "text" as the comment when it did not already
-        // serve as the label; otherwise the label would repeat as its own
-        // comment.
-        comment:
-          getString(tag, "comment", "Comment") ??
-          (namedLabel ? textValue : null),
-        source: "oura",
-        sourceUpdatedAt:
-          getString(tag, "updated_at", "UpdatedAt", "InsertedDate") ?? null,
-        syncedAt
+      if (!date || !label) {
+        return []
       }
-    ]
-  })
+
+      let id = getString(tag, "id", "ID", "EnhancedTagKey")
+
+      if (!id) {
+        const fallbackId = `${date}-${label}-${getString(tag, "StartTime") ?? ""}`
+        const occurrence = fallbackIdCounts.get(fallbackId) ?? 0
+
+        fallbackIdCounts.set(fallbackId, occurrence + 1)
+        id = occurrence === 0 ? fallbackId : `${fallbackId}-${occurrence + 1}`
+      }
+
+      return [
+        {
+          id,
+          date,
+          tag: label,
+          // Only fall back to "text" as the comment when it did not already
+          // serve as the label; otherwise the label would repeat as its own
+          // comment.
+          comment:
+            getString(tag, "comment", "Comment") ??
+            (namedLabel ? textValue : null),
+          source: "oura",
+          sourceUpdatedAt:
+            getString(tag, "updated_at", "UpdatedAt", "InsertedDate") ?? null,
+          syncedAt
+        }
+      ]
+    })
 }
 
 // Oura's legacy `tag` collection stores labels in a `tags` string array and
@@ -572,7 +595,13 @@ export function mapTagEntries(tags: OuraTag[]) {
 // Each entry's id pairs the record id with its label, not its array
 // position, so reordering or removing labels in an updated record cannot
 // hand one label's id (and any deletion tombstone) to another.
-function expandLegacyTagRecord(tag: OuraTag): OuraTag[] {
+// Custom tags appear in that array as the id of their customtagtype row; the
+// entry id keeps that raw id, so a later import that can resolve the name
+// updates the same row instead of adding a second one.
+function expandLegacyTagRecord(
+  tag: OuraTag,
+  customTagNames: ReadonlyMap<string, string>
+): OuraTag[] {
   const legacyLabels = parseLegacyTagLabels(tag.tags ?? tag.Tags)
 
   if (
@@ -599,8 +628,26 @@ function expandLegacyTagRecord(tag: OuraTag): OuraTag[] {
     ...rest,
     ...(id ? { id: `${id}:${label}` } : {}),
     comment,
-    tag_type_code: label
+    ...(customTagIdPattern.test(label)
+      ? { custom_tag_name: getCustomTagName(label, customTagNames) }
+      : { tag_type_code: label })
   }))
+}
+
+const customTagIdPattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+// Falls back to a short, readable placeholder when the export has no name for
+// the id (customtagtype.csv missing, or the custom tag was deleted in Oura),
+// keeping distinct unknown tags apart so each can be renamed in Settings.
+function getCustomTagName(
+  id: string,
+  customTagNames: ReadonlyMap<string, string>
+) {
+  return (
+    customTagNames.get(id.toLowerCase()) ??
+    `Custom tag ${id.slice(0, 8).toLowerCase()}`
+  )
 }
 
 // JSON imports carry the legacy `tags` field as a real array, but CSV exports

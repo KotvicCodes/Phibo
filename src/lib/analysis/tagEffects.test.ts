@@ -4,6 +4,8 @@ import type { DailyMetricRow, TagEntryRow } from "../db/types"
 
 import {
   sameDirection,
+  testBacksShownValue,
+  pooledSteadyStateAssessments,
   adjustedHeadlineEffect,
   adjustedHeadlineEffectWithSe,
   calculateTagEffects,
@@ -293,6 +295,46 @@ describe("annual seasonality controls", () => {
     const model = calculateTagEffects(metrics, tags, "sleepScore")!
     const effect = model.effects.get("winter habit")!
     expect(effect.sameDayEffect!).toBeGreaterThan(4)
+  })
+})
+
+describe("ridge penalty selection on short persistent histories", () => {
+  // 120 days of AR(1) sleep (phi 0.6, innovation SD 5) with one tag on a
+  // random 15% of nights that costs 6 points. Cross-validation over one
+  // contiguous fifth at a time made the unpenalized season and trend
+  // columns extrapolate across the gap, and it picked the top of the grid
+  // (lambda 1024, which keeps about 4% of the effect) in about a quarter of
+  // such histories (#101).
+  function buildPersistent(seed: number) {
+    const rng = createSeededRng(seed)
+    const gauss = () =>
+      Math.sqrt(-2 * Math.log(Math.max(rng(), 1e-12))) *
+      Math.cos(2 * Math.PI * rng())
+    const metrics: DailyMetricRow[] = []
+    const tags: TagEntryRow[] = []
+    let noise = 0
+    for (let i = 0; i < 120; i += 1) {
+      const date = isoDate(i)
+      noise = 0.6 * noise + 5 * gauss()
+      const tagged = rng() < 0.15
+      if (tagged) tags.push(tagRow(date, "alcohol"))
+      metrics.push(metricRow(date, 78 + noise + (tagged ? -6 : 0)))
+    }
+    return { metrics, tags }
+  }
+
+  it("keeps a strong effect instead of shrinking it away", () => {
+    let topOfGrid = 0
+    let total = 0
+    const runs = 40
+    for (let seed = 1; seed <= runs; seed += 1) {
+      const { metrics, tags } = buildPersistent(seed)
+      const model = calculateTagEffects(metrics, tags, "sleepScore")!
+      if (model.lambda === 1024) topOfGrid += 1
+      total += model.effects.get("alcohol")!.sameDayEffect!
+    }
+    expect(topOfGrid).toBeLessThanOrEqual(2)
+    expect(total / runs).toBeLessThan(-4)
   })
 })
 
@@ -799,5 +841,43 @@ describe("sameDirection", () => {
     expect(sameDirection(-2, -0.1)).toBe(true)
     expect(sameDirection(2, -5)).toBe(false)
     expect(sameDirection(0, 5)).toBe(false)
+  })
+})
+
+describe("testBacksShownValue", () => {
+  it("requires the shown and tested values to share a nonzero sign", () => {
+    expect(testBacksShownValue(3, 5)).toBe(true)
+    expect(testBacksShownValue(-2, -0.1)).toBe(true)
+    expect(testBacksShownValue(2, -5)).toBe(false)
+    expect(testBacksShownValue(0, 5)).toBe(false)
+  })
+
+  it("refuses a shown value shrunk below half of the tested one (#102)", () => {
+    expect(testBacksShownValue(-0.2, -5.1)).toBe(false)
+    expect(testBacksShownValue(2.4, 5)).toBe(false)
+    expect(testBacksShownValue(2.5, 5)).toBe(true)
+    expect(testBacksShownValue(-4, -5)).toBe(true)
+  })
+
+  it("lowers a pooled badge without dropping its p-value from the family (#102)", () => {
+    const shrunk = guardEffect({
+      tag: "shrunk",
+      steadyStateEffect: -0.2,
+      steadyStateTestEffect: -5,
+      steadyStatePValue: 0.0001,
+      steadyStateSupport: { tagged: 40, comparison: 200 }
+    })
+    const kept = guardEffect({
+      tag: "kept",
+      steadyStateEffect: -4,
+      steadyStateTestEffect: -5,
+      steadyStatePValue: 0.0001,
+      steadyStateSupport: { tagged: 40, comparison: 200 }
+    })
+    const assessments = pooledSteadyStateAssessments([guardModel([shrunk, kept])])
+    expect(assessments.get("sleepScore:shrunk")?.level).toBe("low")
+    expect(assessments.get("sleepScore:shrunk")?.pValue).toBe(0.0001)
+    expect(assessments.get("sleepScore:shrunk")?.familySize).toBe(2)
+    expect(assessments.get("sleepScore:kept")?.level).toBe("high")
   })
 })

@@ -97,14 +97,19 @@ Phibo then fetches daily sleep, readiness, activity, sleep sessions, enhanced ta
 
 ## Development
 
-Use Node.js 24 LTS for development. The supported Node.js versions are
-22.12 or later in the 22.x line, 24.x, and 26 or later, as required by Vitest 5.
-Node.js 20 is not supported.
+Use Node.js 26 LTS for development, tests, and builds. The project supports
+the 26.x line, selected by `.nvmrc` and the `package.json` engine requirement.
+If you use nvm, select it before installing dependencies:
+
+```sh
+nvm install
+nvm use
+```
 
 Install dependencies:
 
 ```sh
-npm install
+npm ci
 ```
 
 Start the extension dev build:
@@ -138,7 +143,7 @@ npm run package
 Before shipping code changes, run:
 
 ```sh
-npx tsc --noEmit --skipLibCheck
+npm run typecheck
 npm run audit:css
 npm run build
 ```
@@ -150,6 +155,18 @@ Run the test suite (the analysis math is heavily covered):
 ```sh
 npm test
 ```
+
+GitHub Actions runs the entire test suite on Node.js 26 for every
+pull request and push to `main`, and can also be started manually. A separate
+Node.js 26 job runs the type check, CSS audit, production build, version
+consistency check, and extension packaging. Its verified Chrome extension ZIP
+is available as the `phibo-chrome-mv3` workflow artifact for seven days.
+Both jobs select Node.js from `.nvmrc` to match local development.
+Tests use synthetic fixtures, mocked API responses, and isolated IndexedDB;
+CI does not need an Oura account, API key, or personal health data.
+
+The loaded-extension scenarios in [TESTING.md](TESTING.md), including browser
+download dialogs and extension reloads, still need manual verification.
 
 For changes that need extension reload testing, also run the dev server until it prints `Extension re-packaged`, then stop it:
 

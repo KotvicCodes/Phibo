@@ -1,5 +1,8 @@
 # Manual test checklist
 
+Run the automated suite with `npm test` on Node.js 26 before this checklist.
+See [Verification](README.md#verification) for the remaining automated checks.
+
 Scenarios to verify by hand in the loaded extension (`build/chrome-mv3-dev`).
 Check items off as they pass.
 
