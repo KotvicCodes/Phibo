@@ -3,6 +3,7 @@ package com.kotviccodes.phibo;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
@@ -142,9 +143,13 @@ public final class MainActivity extends Activity {
 
     void setReminder(int minutes) {
         if (minutes != Reminder.OFF
-                && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                        != PackageManager.PERMISSION_GRANTED) {
+                && !getSystemService(NotificationManager.class).areNotificationsEnabled()) {
+            // Before Android 13 only the system's settings can allow them again.
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                tell("phibo-reminder", "denied");
+                return;
+            }
+
             pendingReminder = minutes;
             requestPermissions(
                     new String[] {Manifest.permission.POST_NOTIFICATIONS}, ALLOW_NOTIFICATIONS);

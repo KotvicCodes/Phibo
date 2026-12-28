@@ -622,9 +622,10 @@ export function createMobileApp(
               value: toTime(reminder),
               on: {
                 change: (event) => {
-                  const [hours, minutes] = (event.currentTarget as HTMLInputElement).value
-                    .split(":")
-                    .map(Number)
+                  const input = event.currentTarget as HTMLInputElement
+                  const [hours, minutes] = input.value.split(":").map(Number)
+
+                  input.value = toTime(reminder)
 
                   if (Number.isInteger(hours) && Number.isInteger(minutes)) {
                     bridge.setReminder(hours * 60 + minutes)

@@ -395,6 +395,24 @@ it("shows when notifications are blocked", async () => {
   expect(document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false)
 })
 
+it("keeps showing the stored reminder time until a new one is accepted", async () => {
+  vi.mocked(bridge.getReminder).mockReturnValue(21 * 60)
+  start()
+  await openSettings()
+  const time = document.querySelector<HTMLInputElement>('input[type="time"]')!
+  time.value = "08:30"
+  time.dispatchEvent(new Event("change", { bubbles: true }))
+  expect(bridge.setReminder).toHaveBeenCalledWith(8 * 60 + 30)
+  window.dispatchEvent(new CustomEvent("phibo-reminder", { detail: "denied" }))
+  await Promise.resolve()
+  expect(time.value).toBe("21:00")
+
+  vi.mocked(bridge.getReminder).mockReturnValue(8 * 60 + 30)
+  window.dispatchEvent(new CustomEvent("phibo-reminder", { detail: "changed" }))
+  await Promise.resolve()
+  expect(time.value).toBe("08:30")
+})
+
 it("leaves Settings after a restart opened it, when there is no step to go back to", async () => {
   vi.spyOn(history, "back").mockImplementation(() => {})
   fileResult = "saved"

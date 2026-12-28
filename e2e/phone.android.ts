@@ -368,6 +368,31 @@ it("reminds daily, also after a restart, without naming any tag", async () => {
   page = await openPage()
 })
 
+// Android 13 and later ask for permission instead, which the test above grants.
+it("refuses a reminder that Android would never show", async () => {
+  if (sdk >= 33) return
+
+  const toggleNotifications = async () => {
+    await shell(
+      `am start -W -a android.settings.APP_NOTIFICATION_SETTINGS --es android.provider.extra.APP_PACKAGE ${appId}`
+    )
+    await tapOnScreen(/^All Phibo notifications$/)
+    await wait(500)
+    await startApp()
+  }
+
+  await page.click("Send and settings")
+  await toggleNotifications()
+  await page.evaluate("phiboAndroid.setReminder(20 * 60)")
+  await page.waitForText("Notifications are blocked")
+  expect(await page.evaluate("phiboAndroid.getReminder()")).toBe(21 * 60)
+
+  await toggleNotifications()
+  await page.evaluate("phiboAndroid.setReminder(20 * 60)")
+  await until("the new time", () => page.evaluate("phiboAndroid.getReminder() === 20 * 60"))
+  await page.click("Back to tags")
+})
+
 it("never replaces stored tags it cannot read", async () => {
   page.close()
   await stopApp()
