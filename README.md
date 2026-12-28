@@ -105,7 +105,7 @@ How it protects your tags:
 
 **The phone holds the only copy of tags you have not saved to a file yet.** Uninstalling the app deletes them. Keep the code with your passwords: **Restore from a file** needs it.
 
-Every CI run builds the APK as the `phibo-android` artifact, for Android 8 and later. Copy it to the phone and open it; Android asks once to allow installs from that source. Until a release key is set up (see [Development](#development)), each build is signed with a different temporary key, so Android refuses to install a newer build over an older one. Save a file first, then uninstall, install, and restore.
+The APK, for Android 8 and later, is the `phibo-android` artifact of the [CI runs on `main`](https://github.com/KotvicCodes/Phibo/actions/workflows/ci.yml?query=branch%3Amain). Install only that one: `untrusted-test-build-android` comes from a pull request and can contain code nobody has reviewed. Copy it to the phone and open it; Android asks once to allow installs from that source. Until a release key is set up (see [Development](#development)), each build is signed with a different temporary key, so Android refuses to install a newer build over an older one. Save a file first, then uninstall, install, and restore.
 
 ## Supported Oura Imports
 
