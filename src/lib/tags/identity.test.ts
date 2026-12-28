@@ -133,6 +133,17 @@ describe("names the user types", () => {
     expect(resolveUserTagLabel(typed, [])).toBeNull()
   })
 
+  it.each([
+    ["Sleep solo", "slept alone"],
+    ["MORNING SUNLIGHT", "sunrise exposure"],
+    ["evening  sunlight", "sunset exposure"]
+  ])("finds the tag shown as %s (#131)", (typed, stored) => {
+    expect(resolveUserTagLabel(typed, ["tea", stored])).toBe(stored)
+    expect(resolveUserTagLabel(typed, ["tea"])).toBe(stored)
+    // A tag stored under exactly that name is still that tag.
+    expect(resolveUserTagLabel(typed, [stored, typed.replace("  ", " ")])).toBe(typed.replace("  ", " "))
+  })
+
   it("reuses the spelling of a tag that already exists", () => {
     expect(resolveUserTagLabel("sAuNa", ["Sauna"])).toBe("Sauna")
   })

@@ -12,8 +12,20 @@ export function isSameTag(left: string, right: string) {
   return getTagIdentityKey(left) === getTagIdentityKey(right)
 }
 
+// Oura's tags that its app shows under another name than the export uses.
+export const displayTagLabels: ReadonlyMap<string, string> = new Map([
+  ["slept alone", "Sleep Solo"],
+  ["sunrise exposure", "Morning Sunlight"],
+  ["sunset exposure", "Evening Sunlight"]
+])
+
+const storedTagLabels = new Map(
+  Array.from(displayTagLabels, ([stored, shown]) => [getTagIdentityKey(shown), stored])
+)
+
 // The label to store for a name the user typed: the existing spelling of the
-// same tag, or a new one matched against Oura's own tags.
+// same tag, or a new one matched against Oura's own tags. A name that is only
+// shown on screen leads back to the label stored under it.
 export function resolveUserTagLabel(input: string, existingTags: string[]) {
   const trimmed = input.replace(/\s+/g, " ").trim()
 
@@ -21,12 +33,13 @@ export function resolveUserTagLabel(input: string, existingTags: string[]) {
     return null
   }
 
-  const existingMatch = existingTags.find(
-    (tag) => tag.toLowerCase() === trimmed.toLowerCase()
-  )
+  const storedLabel = storedTagLabels.get(getTagIdentityKey(trimmed))
+  const existingMatch =
+    existingTags.find((tag) => isSameTag(tag, trimmed)) ??
+    existingTags.find((tag) => storedLabel !== undefined && isSameTag(tag, storedLabel))
 
-  if (existingMatch) {
-    return existingMatch
+  if (existingMatch ?? storedLabel) {
+    return existingMatch ?? storedLabel ?? null
   }
 
   // Names like "_" have nothing left once Oura's prefixes are removed.

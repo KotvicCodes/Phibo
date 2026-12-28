@@ -1,15 +1,11 @@
+import { displayTagLabels } from "../lib/tags/identity"
+
 export type TagSortMode = "alpha" | "count"
 
 export const tagSortModes: { id: TagSortMode; label: string }[] = [
   { id: "alpha", label: "A–Z" },
   { id: "count", label: "Most tagged" }
 ]
-
-const displayTagLabels = new Map([
-  ["slept alone", "Sleep Solo"],
-  ["sunrise exposure", "Morning Sunlight"],
-  ["sunset exposure", "Evening Sunlight"]
-])
 
 export function formatTagLabel(tag: string) {
   const trimmedTag = tag.trim()
