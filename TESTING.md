@@ -154,6 +154,9 @@ Needs a real Oura account and your own Oura application (see README).
 - [ ] Connect for real, then confirm scores, tags, and the optional metric
       groups for the range appear, and that the import history shows an API
       sync entry.
+- [ ] Sync a range ending today and confirm last night's sleep is included.
+- [ ] Sync a range that an earlier file import already covers and confirm no
+      day gains a second copy of its tags.
 - [ ] Untick a scope such as SpO2 on the consent page and confirm the sync
       still succeeds and the message names the skipped data type.
 - [ ] With DevTools, set the stored `expiresAt` in the past, sync, and
