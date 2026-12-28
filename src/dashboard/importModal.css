@@ -107,6 +107,7 @@
 
 .import-oauth-steps {
   display: grid;
+  grid-column: 1 / -1;
   gap: 0.25rem;
   padding-left: 1.25rem;
 }
@@ -247,6 +248,11 @@
   gap: 0.3rem;
 }
 
+/* The client secret fills its row, so the dates and button share the next. */
+.import-oauth-steps ~ label:nth-of-type(2) {
+  grid-column: 2 / -1;
+}
+
 .import-sync-form span {
   color: #6f786f;
   font-size: 0.72rem;
@@ -329,5 +335,9 @@
   .import-sync-form.import-connected,
   .import-connection-status {
     grid-template-columns: 1fr;
+  }
+
+  .import-oauth-steps ~ label:nth-of-type(2) {
+    grid-column: auto;
   }
 }
