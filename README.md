@@ -135,7 +135,9 @@ The unpacked Chrome extension output is generated under:
 build/chrome-mv3-dev
 ```
 
-Load that folder in Chrome or another Chromium browser as an unpacked extension. After code changes, reload the unpacked extension in the browser.
+Load that folder in Chrome or another Chromium browser as an unpacked extension. The build is repeated on every code change; reload the unpacked extension in the browser to see it.
+
+`scripts/build-extension.mjs` builds the extension with [Vite](https://vite.dev) and writes the Chrome manifest from `package.json`, where the `manifest` field holds the permissions. Keep the output folder where it is once you use the extension: Chrome ties the local database to that path.
 
 Create a production build:
 
@@ -143,7 +145,7 @@ Create a production build:
 npm run build
 ```
 
-Create a packaged extension archive:
+Create an extension archive from the production build:
 
 ```sh
 npm run package
@@ -202,12 +204,7 @@ CI does not need an Oura account, API key, or personal health data.
 The loaded-extension scenarios in [TESTING.md](TESTING.md), including browser
 download dialogs and extension reloads, still need manual verification.
 
-For changes that need extension reload testing, also run the dev server until it prints `Extension re-packaged`, then stop it:
-
-```sh
-npm run dev
-pkill -f "plasmo dev"
-```
+For changes that need extension reload testing, also run `npm run dev` until it prints `built in`, then stop it with Ctrl+C.
 
 ## Project Structure
 
@@ -221,9 +218,10 @@ src/lib/oura/                        Oura import, sync, and normalization
 src/lib/db/                          IndexedDB layer, database schema, and types
 src/desktop/                         Desktop app: Electron main process, security rules, page entry
 e2e/                                 End-to-end tests of the desktop app
-src/popup/                           Extension popup (index.tsx is plain TS, no JSX)
-src/tabs/dashboard.ts                Dashboard tab entry point
+src/popup/                           Extension popup page and entry point
+src/tabs/                            Dashboard tab page and entry point
 assets/                              Extension icons and mark
+scripts/                             Extension build and packaging, checks, demo data
 ```
 
 ## Notes For Contributors
