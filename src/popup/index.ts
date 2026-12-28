@@ -1,12 +1,9 @@
-// Toolbar popup entry. Plain TypeScript without JSX: with no UI framework
-// installed, Plasmo only discovers popup entries with a .tsx or .jsx
-// extension, then simply imports this module.
+// Toolbar popup entry, loaded by index.html next to it.
 import { mountComponent } from "../ui/component"
 import { createPopupPage } from "./popupPage"
 
-document.title = "Phibo"
 mountComponent(
-  document.getElementById("__plasmo") ?? document.body,
+  document.getElementById("app") ?? document.body,
   createPopupPage,
   {}
 )
