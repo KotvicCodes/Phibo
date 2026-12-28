@@ -356,9 +356,9 @@ export function mergeDailyMetrics(input: OuraMetricInput) {
     const row = getDailyRow(rowsByDate, day, syncedAt)
     // Durations are summed across the day's sessions and rate-like metrics
     // are weighted by sleep duration, so naps contribute proportionally
-    // instead of overwriting the main night. Bedtimes, latency, and score
-    // deltas only make sense for a single night, so they come from the
-    // longest session.
+    // instead of overwriting the main night. Bedtimes, latency, resting
+    // heart rate, and score deltas describe a single night, so they come
+    // from the longest session.
     const mainSession = getLongestSleepSession(sessions)
 
     row.averageBreath =
@@ -400,6 +400,7 @@ export function mergeDailyMetrics(input: OuraMetricInput) {
       getSessionSum(sessions, "restless_periods", "RestlessPeriods") ??
       row.restlessPeriods
     row.restingHeartRate =
+      getNumber(mainSession, "lowest_heart_rate", "LowestHeartRate") ??
       getSessionMin(sessions, "lowest_heart_rate", "LowestHeartRate") ??
       row.restingHeartRate
     row.sleepLatencyMinutes = secondsToMinutes(

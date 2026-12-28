@@ -173,6 +173,28 @@ describe("sleep efficiency across sessions", () => {
   })
 })
 
+describe("resting heart rate across sessions (#51)", () => {
+  const session = (id: string, minutes: number, lowest?: number) => ({
+    id,
+    day: "2026-03-01",
+    total_sleep_duration: minutes * 60,
+    ...(lowest ? { lowest_heart_rate: lowest } : {})
+  })
+  const restingHeartRate = (...sleepSessions: object[]) =>
+    mergeDailyMetrics({
+      ...emptyInput,
+      sleepSessions: sleepSessions as OuraMetricInput["sleepSessions"]
+    })[0].restingHeartRate
+
+  it("comes from the main sleep, not from a nap", () => {
+    expect(restingHeartRate(session("nap", 30, 44), session("night", 420, 50))).toBe(50)
+  })
+
+  it("falls back to another session when the main one has no value", () => {
+    expect(restingHeartRate(session("nap", 30, 44), session("night", 420))).toBe(44)
+  })
+})
+
 describe("workout days", () => {
   const sleep = [
     { day: "2026-03-01", score: 80 },
