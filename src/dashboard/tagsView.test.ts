@@ -103,4 +103,64 @@ describe("tag editor state", () => {
     expect(add).toHaveBeenCalledTimes(3)
   })
 
+  it("keeps a query typed while an added tag is being saved (#93)", async () => {
+    const pending = deferred<TagEntryRow>()
+    vi.spyOn(store, "addUserTagEntry").mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ ...entry("two"), tag: "yoga" })
+    const { host } = setup()
+    host.querySelector<HTMLButtonElement>(".tags-add")!.click(); await Promise.resolve()
+    const search = host.querySelector<HTMLInputElement>(".tags-picker-modal input")!
+    const type = async (text: string) => {
+      search.value = text; search.dispatchEvent(new Event("input", { bubbles: true })); await Promise.resolve()
+    }
+    await type("sauna")
+    host.querySelector<HTMLButtonElement>(".tags-create")!.click()
+    await type("yoga")
+    pending.resolve({ ...entry("one"), tag: "sauna" })
+    await vi.waitFor(() => expect(host.querySelector(".tags-chip-list")!.textContent).toContain("Sauna"))
+    expect(search.value).toBe("yoga")
+    host.querySelector<HTMLButtonElement>(".tags-create")!.click()
+    await vi.waitFor(() => expect(search.value).toBe(""))
+  })
+
+  it("offers an existing tag, not a second one, for the name shown on screen (#131)", async () => {
+    const { host } = setup({ tagEntries: [{ ...entry("one", "2025-01-02"), tag: "slept alone" }] })
+    host.querySelector<HTMLButtonElement>(".tags-add")!.click(); await Promise.resolve()
+    const search = host.querySelector<HTMLInputElement>(".tags-picker-modal input")!
+    search.value = "Sleep solo"; search.dispatchEvent(new Event("input", { bubbles: true })); await Promise.resolve()
+    expect(host.querySelector(".tags-create")).toBeNull()
+    expect(host.querySelector(".tags-picker-modal .tag-picker button")!.textContent).toBe("Sleep Solo")
+  })
+})
+
+describe("day notes", () => {
+  const save = (field: HTMLTextAreaElement, text: string) => {
+    field.value = text
+    field.dispatchEvent(new Event("change", { bubbles: true }))
+  }
+
+  it("keeps line breaks and trims the rest (#132)", async () => {
+    const update = vi.spyOn(store, "updateDayComment").mockResolvedValue({ entries: [], tombstones: [] })
+    const note = "first line\nsecond line"
+    const { host } = setup({ tagEntries: [{ ...entry("one"), comment: note }] })
+    const field = host.querySelector<HTMLTextAreaElement>('[aria-label="Day note"]')!
+    expect(field.value).toBe(note)
+    save(field, "  first   line \r\n second line!\n ")
+    expect(update).toHaveBeenCalledWith("2025-01-01", "first line\nsecond line!", note)
+    await vi.waitFor(() => expect(host.textContent).toContain("changed in another tab"))
+  })
+
+  it("shows and edits each tag's own note (#120)", async () => {
+    const wine = { ...entry("one"), tag: "wine", comment: "two glasses" }
+    const stress = { ...entry("two"), tag: "stress", comment: "deadline" }
+    vi.spyOn(store, "updateDayComment").mockResolvedValue({
+      entries: [{ ...stress, comment: "big deadline" }], tombstones: []
+    })
+    const { host } = setup({ tagEntries: [wine, stress] })
+    const field = (tag: string) =>
+      host.querySelector<HTMLTextAreaElement>(`[aria-label="Note for ${tag}"]`)!
+    save(field("Stress"), "big deadline")
+    expect(store.updateDayComment).toHaveBeenCalledWith("2025-01-01", "big deadline", "deadline")
+    await vi.waitFor(() => expect(host.querySelector('[title="big deadline"]')).not.toBeNull())
+    expect(field("Wine").value).toBe("two glasses")
+  })
 })

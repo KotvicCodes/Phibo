@@ -20,6 +20,8 @@ import {
   buildTagDays,
   buildTagStripDays,
   filterTagsByQuery,
+  mergeDeletedRows,
+  mergeTagEntries,
   type DeletedTagChipGroup,
   type TagChipGroup
 } from "./tagDays"
@@ -87,16 +89,34 @@ function logRowText(day: TagDay) {
   return text
 }
 
-function withSnapshotNote(
-  rows: DeletedTagIdRow[],
-  date: string,
-  comment: string | null
-) {
-  return rows.map((row) =>
-    row.entry?.date === date
-      ? { ...row, entry: { ...row.entry, comment } }
-      : row
-  )
+interface DayNote {
+  text: string
+  tags: string[]
+}
+
+// The different notes of a day with the tags that carry each. Oura repeats a
+// note written for several tags, so most days have one.
+function getDayNotes(day: TagDay | null): DayNote[] {
+  const notes = new Map<string, string[]>()
+
+  for (const { comment, tag } of day?.entries ?? []) {
+    if (comment) {
+      notes.set(comment, [...(notes.get(comment) ?? []), tag])
+    }
+  }
+
+  return notes.size > 0
+    ? Array.from(notes, ([text, tags]) => ({ text, tags }))
+    : [{ text: "", tags: [] }]
+}
+
+// Trims the note and repeated spaces but keeps its line breaks.
+function normalizeNote(value: string) {
+  return value
+    .replace(/\r\n?/g, "\n")
+    .replace(/[^\S\n]+/g, " ")
+    .replace(/ ?\n ?/g, "\n")
+    .trim()
 }
 
 // Reports an element's clientWidth now and whenever it resizes.
@@ -140,7 +160,6 @@ export function createTagsView(
   // Derived values the handlers read, refreshed on every render.
   let tagStripDays: ReturnType<typeof buildTagStripDays> = []
   let selectedTagDay: ReturnType<typeof buildTagDays>[number] | null = null
-  let selectedDayComment = ""
   let tagPickerCreateLabel: string | null = null
 
   // Works like a two-way binding: the local copy updates at once and the
@@ -314,12 +333,10 @@ export function createTagsView(
         return
       }
       // The store adopts the day's current note inside the insert transaction.
-      const entry = await addUserTagEntry({ date, tag, comment: selectedDayComment || null })
+      const entry = await addUserTagEntry({ date, tag, comment: null })
       tagsMessage = ""
       set({
-        tagEntries: [...props.tagEntries, entry].sort((left, right) =>
-          left.date.localeCompare(right.date)
-        )
+        tagEntries: mergeTagEntries(props.tagEntries, [entry])
       })
     } catch {
       tagsMessage = "Could not save that tag. Try again."
@@ -334,8 +351,15 @@ export function createTagsView(
       return
     }
 
+    const submittedSearch = tagPickerSearch
+
     await toggleTagInPicker(tagPickerCreateLabel)
-    tagPickerSearch = ""
+
+    // Keep what was typed for the next tag while this one was being saved.
+    if (tagPickerSearch === submittedSearch) {
+      tagPickerSearch = ""
+    }
+
     invalidate()
   }
 
@@ -354,7 +378,7 @@ export function createTagsView(
         tagEntries: props.tagEntries.filter(
           (entry) => !removedIds.has(entry.id)
         ),
-        deletedTagRows: [...props.deletedTagRows, ...result.tombstones],
+        deletedTagRows: mergeDeletedRows(props.deletedTagRows, result.tombstones),
         sessionDeletedTagRows: [
           ...props.sessionDeletedTagRows,
           ...result.sessionRows
@@ -383,10 +407,7 @@ export function createTagsView(
       }
 
       if (result.restoredEntries.length > 0) {
-        patch.tagEntries = [
-          ...props.tagEntries,
-          ...result.restoredEntries
-        ].sort((left, right) => left.date.localeCompare(right.date))
+        patch.tagEntries = mergeTagEntries(props.tagEntries, result.restoredEntries)
       }
 
       tagsMessage = ""
@@ -397,32 +418,34 @@ export function createTagsView(
     }
   }
 
-  async function saveDayComment(event: Event, date: string) {
+  async function saveDayComment(event: Event, date: string, previous: string) {
     const input = event.currentTarget
 
-    if (!(input instanceof HTMLInputElement)) {
+    if (!(input instanceof HTMLTextAreaElement)) {
       return
     }
 
-    const comment = input.value.replace(/\s+/g, " ").trim() || null
+    const comment = normalizeNote(input.value) || null
     // The change event fires on blur, often from clicking another day, so
     // the selection can move while the write is pending. Capture the day
     // the editor belonged to and use it for both the write and the update.
     try {
-      await updateDayComment(date, comment)
-      tagsMessage = ""
+      const { entries, tombstones } = await updateDayComment(date, comment, previous)
+
+      // Deleted snapshots that hold the note change too, matching the store,
+      // so a later restore keeps the new text.
+      const changedRows = new Map(tombstones.map((row) => [row.id, row]))
+      const withChangedRows = (rows: DeletedTagIdRow[]) =>
+        rows.map((row) => changedRows.get(row.id) ?? row)
+
+      tagsMessage =
+        entries.length > 0
+          ? ""
+          : "That note was changed in another tab, so your edit was not saved. Check it and try again."
       set({
-        tagEntries: props.tagEntries.map((entry) =>
-          entry.date === date ? { ...entry, comment } : entry
-        ),
-        // Deleted snapshots of the day carry the new note too, matching
-        // the store, so a later restore keeps it.
-        deletedTagRows: withSnapshotNote(props.deletedTagRows, date, comment),
-        sessionDeletedTagRows: withSnapshotNote(
-          props.sessionDeletedTagRows,
-          date,
-          comment
-        )
+        tagEntries: mergeTagEntries(props.tagEntries, entries),
+        deletedTagRows: withChangedRows(props.deletedTagRows),
+        sessionDeletedTagRows: withChangedRows(props.sessionDeletedTagRows)
       })
     } catch {
       tagsMessage = "Could not save that note. Try again."
@@ -507,9 +530,7 @@ export function createTagsView(
 
     selectedTagDay =
       tagDays.find((day) => day.date === props.tagsViewDate) ?? null
-    // Oura keeps one note per day, duplicated across the day's tag rows.
-    selectedDayComment =
-      selectedTagDay?.entries.find((entry) => entry.comment)?.comment ?? ""
+    const selectedDayNotes = getDayNotes(selectedTagDay)
 
     // The picker offers every label ever seen, including fully deleted
     // ones, so a tag whose last instance was deleted stays one click away.
@@ -714,19 +735,31 @@ export function createTagsView(
                   {
                     key: selectedDay,
                     class: "tags-comment-editor",
-                    open: Boolean(selectedDayComment)
+                    open: selectedDayNotes[0].text !== ""
                   },
-                  h("summary", null, "Day note"),
+                  h("summary", null, selectedDayNotes.length > 1 ? "Day notes" : "Day note"),
                   " ",
                   h(
                     "div",
                     { class: "tags-comment-rows" },
-                    h("input", {
-                      type: "text",
-                      "aria-label": "Day note",
-                      placeholder: "Add a note for this day",
-                      value: selectedDayComment,
-                      on: { change: (event) => saveDayComment(event, selectedDay) }
+                    selectedDayNotes.map(({ text, tags }, index) => {
+                      const owner =
+                        selectedDayNotes.length > 1 ? formatTagList(tags) : null
+
+                      return h(
+                        "label",
+                        { key: `${index}` },
+                        owner && h("span", { class: "tags-comment-owner" }, owner),
+                        h("textarea", {
+                          "aria-label": owner ? `Note for ${owner}` : "Day note",
+                          placeholder: "Add a note for this day",
+                          rows: Math.min(8, text.split("\n").length),
+                          value: text,
+                          on: {
+                            change: (event) => saveDayComment(event, selectedDay, text)
+                          }
+                        })
+                      )
                     })
                   )
                 )
