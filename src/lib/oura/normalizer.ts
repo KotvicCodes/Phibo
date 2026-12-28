@@ -540,8 +540,56 @@ export function buildCustomTagNames(rows: OuraRecord[]) {
 
 export function mapTagEntries(
   tags: OuraTag[],
+  customTagNames?: ReadonlyMap<string, string>
+) {
+  return mapTagRecords(tags, customTagNames).entries
+}
+
+// Maps tag records to rows and counts the ones that give no tag, so the
+// import can say so: notes without a tag, and labels it could not read.
+export function mapTagRecords(
+  tags: OuraTag[],
   customTagNames: ReadonlyMap<string, string> = new Map()
 ) {
+  let notesWithoutTag = 0
+  let unreadableTags = 0
+  const labeledTags = tags.flatMap((tag) => {
+    const expanded = expandLegacyTagRecord(tag, customTagNames)
+
+    // Records with an invalid date are counted as such, not twice.
+    if (getRecordDay(tag)) {
+      if (expanded === "unreadable") {
+        unreadableTags += 1
+      } else if (
+        !expanded.some((record) => getTagRecordLabel(record)) &&
+        getString(tag, "comment", "Comment", "text")
+      ) {
+        notesWithoutTag += 1
+      }
+    }
+
+    return expanded === "unreadable" ? [] : expanded
+  })
+
+  return {
+    entries: mapLabeledTagRecords(labeledTags),
+    notesWithoutTag,
+    unreadableTags
+  }
+}
+
+function getNamedTagLabel(tag: OuraTag) {
+  return (
+    getString(tag, "custom_tag_name", "CustomTagName", "CustomName") ??
+    getString(tag, "tag_type_code", "TagTypeCode")
+  )
+}
+
+function getTagRecordLabel(tag: OuraTag) {
+  return normalizeTagLabel(getNamedTagLabel(tag) ?? getString(tag, "text"))
+}
+
+function mapLabeledTagRecords(tags: OuraTag[]) {
   const syncedAt = new Date().toISOString()
   // Rows lacking both an id and a StartTime share the same fallback id per
   // day and label; count occurrences so duplicates do not collapse in
@@ -550,14 +598,11 @@ export function mapTagEntries(
   const fallbackIdCounts = new Map<string, number>()
 
   return tags
-    .flatMap((tag) => expandLegacyTagRecord(tag, customTagNames))
     .flatMap((tag): TagEntryRow[] => {
       const date = getRecordDay(tag)
-      const namedLabel =
-        getString(tag, "custom_tag_name", "CustomTagName", "CustomName") ??
-        getString(tag, "tag_type_code", "TagTypeCode")
+      const namedLabel = getNamedTagLabel(tag)
       const textValue = getString(tag, "text")
-      const label = normalizeTagLabel(namedLabel ?? textValue)
+      const label = getTagRecordLabel(tag)
 
       if (!date || !label) {
         return []
@@ -603,18 +648,22 @@ export function mapTagEntries(
 // Custom tags appear in that array as the id of their customtagtype row; the
 // entry id keeps that raw id, so a later import that can resolve the name
 // updates the same row instead of adding a second one.
+// A record whose list cannot be read is reported instead: its note must not
+// turn into a tag name.
 function expandLegacyTagRecord(
   tag: OuraTag,
   customTagNames: ReadonlyMap<string, string>
-): OuraTag[] {
+): OuraTag[] | "unreadable" {
+  const hasLabelList = "tags" in tag || "Tags" in tag
+
+  if (!hasLabelList || getNamedTagLabel(tag)) {
+    return [tag]
+  }
+
   const legacyLabels = parseLegacyTagLabels(tag.tags ?? tag.Tags)
 
-  if (
-    !Array.isArray(legacyLabels) ||
-    getString(tag, "custom_tag_name", "CustomTagName", "CustomName") ||
-    getString(tag, "tag_type_code", "TagTypeCode")
-  ) {
-    return [tag]
+  if (!legacyLabels) {
+    return "unreadable"
   }
 
   const labels = Array.from(
@@ -657,23 +706,85 @@ function getCustomTagName(
 
 // JSON imports carry the legacy `tags` field as a real array, but CSV exports
 // serialize it as a list literal: JSON (`["a"]`) or Python repr (`['a']`).
-// Decode it only here so other fields keep their raw string values.
-function parseLegacyTagLabels(value: unknown) {
+// Decode it only here so other fields keep their raw string values. Null
+// means the value is there but unreadable; a blank one is an empty list.
+function parseLegacyTagLabels(value: unknown): unknown[] | null {
+  if (value == null || Array.isArray(value)) {
+    return value ?? []
+  }
+
   if (typeof value !== "string") {
-    return value
+    return null
   }
 
   const trimmedValue = value.trim()
 
-  if (!trimmedValue.startsWith("[") || !trimmedValue.endsWith("]")) {
-    return value
+  if (trimmedValue === "") {
+    return []
   }
 
   try {
-    return JSON.parse(trimmedValue)
+    const parsed: unknown = JSON.parse(trimmedValue)
+
+    return Array.isArray(parsed) ? parsed : null
   } catch {
-    return parseOuraObjectLiteral(trimmedValue) ?? value
+    return parsePythonStringList(trimmedValue)
   }
+}
+
+const pythonString = /'((?:[^'\\]|\\[^])*)'|"((?:[^"\\]|\\[^])*)"|None/y
+const pythonEscape = /\\(?:x([0-9a-f]{2})|u([0-9a-f]{4})|U([0-9a-f]{8})|([^]))/gi
+const pythonControlEscapes: Record<string, string> = { n: "\n", r: "\r", t: "\t" }
+
+// Reads a Python list of strings, where a string takes double quotes when it
+// contains an apostrophe. Replacing quotes instead would break such labels.
+function parsePythonStringList(value: string): string[] | null {
+  if (!value.startsWith("[") || !value.endsWith("]")) {
+    return null
+  }
+
+  const body = value.slice(1, -1).trim()
+  const labels: string[] = []
+  let cursor = 0
+
+  while (cursor < body.length) {
+    pythonString.lastIndex = cursor
+    const match = pythonString.exec(body)
+
+    if (!match) {
+      return null
+    }
+
+    const text = match[1] ?? match[2]
+
+    if (text !== undefined) {
+      labels.push(
+        text.replace(pythonEscape, (_escape, x, u, U, character: string) => {
+          const code = x ?? u ?? U
+
+          return code
+            ? toCharacter(Number.parseInt(code, 16))
+            : (pythonControlEscapes[character] ?? character)
+        })
+      )
+    }
+
+    cursor = pythonString.lastIndex
+    const separator = /\s*(?:,\s*|$)/y
+    separator.lastIndex = cursor
+
+    if (!separator.test(body)) {
+      return null
+    }
+
+    cursor = separator.lastIndex
+  }
+
+  return labels
+}
+
+function toCharacter(code: number) {
+  return code <= 0x10ffff ? String.fromCodePoint(code) : "\ufffd"
 }
 
 function getDailyRow(

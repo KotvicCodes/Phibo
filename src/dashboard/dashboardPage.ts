@@ -35,6 +35,7 @@ import {
 } from "./exploreCharts"
 import { createExploreView } from "./exploreView"
 import { daysAgo, formatInputDate } from "./format"
+import { describeImportResult } from "./importMessage"
 import { createImportModal, type ImportModalProps } from "./importModal"
 import { createInsightsView } from "./insightsView"
 import {
@@ -354,27 +355,7 @@ export function createDashboardPage(
       const result = await importOuraFiles(files)
 
       await loadLocalOuraData()
-      const skippedParts = [
-        result.skippedFiles > 0
-          ? `${result.skippedFiles} unreadable ${pluralize(result.skippedFiles, "file")}`
-          : null,
-        result.unsupportedFiles > 0
-          ? `${result.unsupportedFiles} unrecognized ${pluralize(result.unsupportedFiles, "file")}`
-          : null,
-        result.invalidDateRows > 0
-          ? `${result.invalidDateRows} ${pluralize(result.invalidDateRows, "row")} with an invalid date`
-          : null
-      ].filter((part): part is string => part !== null)
-      const skippedText =
-        skippedParts.length > 0 ? ` Skipped ${skippedParts.join(" and ")}.` : ""
-      const ignoredText =
-        result.ignoredFiles > 0
-          ? ` ${result.ignoredFiles} other export files hold data Phibo does not use (raw time series, device info, or empty files).`
-          : ""
-      importMessage =
-        result.tagEntries.length > 0
-          ? `Imported ${result.dailyMetrics.length} days and ${result.tagEntries.length} tags from ${result.filesImported} Oura files.${skippedText}${ignoredText}`
-          : `Imported ${result.dailyMetrics.length} days. No tags were found in this export; existing local tags remain available.${skippedText}${ignoredText}`
+      importMessage = describeImportResult(result)
     } catch (error) {
       // Only fixed text and counts are shown; anything else could quote
       // file names or file content.
@@ -622,10 +603,6 @@ export function createDashboardPage(
     return error instanceof Error
       ? "Could not reach Oura. Check your connection and try again."
       : "Sync failed."
-  }
-
-  function pluralize(count: number, noun: string) {
-    return count === 1 ? noun : `${noun}s`
   }
 
   function handleDataDeleted() {

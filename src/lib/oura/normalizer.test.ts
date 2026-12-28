@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest"
 
-import { mapTagEntries, mergeDailyMetrics, type OuraMetricInput } from "./normalizer"
+import {
+  mapTagEntries,
+  mapTagRecords,
+  mergeDailyMetrics,
+  type OuraMetricInput
+} from "./normalizer"
 
 const emptyInput: OuraMetricInput = {
   cardiovascularAge: [],
@@ -27,6 +32,48 @@ describe("tag records without an id", () => {
       ["2026-01-02-dreams-", "Dreams 👍"],
       ["2026-01-02-dreams--2", "dreams"]
     ])
+  })
+})
+
+describe("legacy tag lists", () => {
+  const read = (tags: string) =>
+    mapTagRecords([{ id: "t", day: "2026-01-02", text: "my private note", tags }])
+
+  it.each([
+    [`["kid's party", 'tag_generic_travel']`, ["kid's party", "travel"]],
+    [`['kid\\'s party', 'say \\"hi\\"']`, ["kid's party", 'say "hi"']],
+    [`['caf\\xe9', '\\u0161um', 'back\\\\slash']`, ["café", "šum", "back\\slash"]],
+    [`['one', None, "two",]`, ["one", "two"]],
+    [`["kid's party", "a \\"b\\""]`, ["kid's party", 'a "b"']]
+  ])("reads %s (#112)", (tags, labels) => {
+    const { entries, notesWithoutTag, unreadableTags } = read(tags)
+
+    expect(entries.map((entry) => entry.tag)).toEqual(labels)
+    expect(entries.every((entry) => entry.comment === "my private note")).toBe(true)
+    expect([notesWithoutTag, unreadableTags]).toEqual([0, 0])
+  })
+
+  it.each([`['open`, `['a' 'b']`, `['a'`, "tag_generic_alcohol", "{'a': 1}", "7"])(
+    "counts the unreadable list %s and never uses the note as a label (#112)",
+    (tags) => {
+      expect(read(tags)).toEqual({ entries: [], notesWithoutTag: 0, unreadableTags: 1 })
+    }
+  )
+})
+
+describe("notes without a tag (#127)", () => {
+  it("counts enhanced and legacy records that hold only a note", () => {
+    const { entries, ...counts } = mapTagRecords([
+      { id: "a", start_day: "2026-01-02", tag_type_code: null, comment: "only a note" },
+      { id: "b", day: "2026-01-02", text: "only a note", tags: "[]" },
+      { id: "c", day: "2026-01-02", text: "only a note", tags: [] },
+      { id: "d", day: "2026-01-02", text: "", tags: [] },
+      { id: "e", day: "not a day", text: "only a note", tags: [] },
+      { id: "f", start_day: "2026-01-02", tag_type_code: "tag_generic_tea", comment: "green" }
+    ])
+
+    expect(entries.map((entry) => entry.id)).toEqual(["f"])
+    expect(counts).toEqual({ notesWithoutTag: 3, unreadableTags: 0 })
   })
 })
 
