@@ -148,3 +148,8 @@ describe("names the user types", () => {
     expect(resolveUserTagLabel("sAuNa", ["Sauna"])).toBe("Sauna")
   })
 })
+
+it.each(["Stress на роботі", "Dreams 👍", "Dreams 👎"])("keeps %s typed in the picker apart from the built-in tag (#128)", (label) => {
+  // Typed names are stored in lower case.
+  expect(resolveUserTagLabel(label, ["stress", "dreams"])).toBe(label.toLocaleLowerCase())
+})

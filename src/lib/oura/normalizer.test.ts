@@ -21,6 +21,18 @@ const emptyInput: OuraMetricInput = {
   workouts: []
 }
 
+describe("labels that contain a built-in name (#128)", () => {
+  it.each(["Stress на роботі", "Dreams 👍", "Dreams 👎"])("keeps %s from an import", (label) => {
+    expect(mapTagEntries([{ id: "t", day: "2026-01-02", tag_type_code: label }])[0].tag).toBe(label)
+  })
+
+  it("still resolves built-in codes", () => {
+    const [row] = mapTagEntries([{ id: "t", day: "2026-01-02", tag_type_code: "tag_generic_late_meal" }])
+
+    expect(row.tag).toBe("late meal")
+  })
+})
+
 describe("tag records without an id", () => {
   it("keep the id of earlier versions when their label is corrected", () => {
     const rows = mapTagEntries([
