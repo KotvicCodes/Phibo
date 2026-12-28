@@ -61,6 +61,14 @@ guard against silent data loss. Run those before the rest.
       tag's entry carries the note too (export a tag backup and check the
       new entry's comment field matches the day's other entries).
 
+## Failures and long sessions
+- [ ] Open the import dialog, press Escape, and confirm it closes, the focus
+      returns to **Import data**, and a tag search behind it is unchanged.
+- [ ] Leave Tags open past midnight and confirm the new day is listed and
+      selected, unless you picked another day.
+- [ ] Block site storage for the dashboard, reload, and confirm it says the
+      saved data could not be read and offers **Retry**, not an empty page.
+
 ## View-switch persistence
 - [ ] On Explore, select a calendar day and expand an impact group; switch
       to another view and back and confirm the selected day and expanded
@@ -122,6 +130,9 @@ guard against silent data loss. Run those before the rest.
 - [ ] Set an Optimal include or exclude override and pick a non-default
       target, reload the extension, and confirm both survive and the
       "vs optimal" line still reflects the override.
+- [ ] Switch Tag timing in Settings and confirm Explore's activity metrics
+      still compare a tag with the day it was about: the day before the
+      matching night in both modes.
 - [ ] Sign-guard check (v0.4.20): find a tag with a strongly negative
       observed effect (like Beer was) and confirm it never appears as
       rewarding on Insights, is never selected into Optimal's tag set, and
