@@ -36,7 +36,6 @@ import {
   confidenceBadgeLabel,
   formatComparisonAverage,
   formatDelta,
-  formatInputDate,
   formatMetricDelta,
   formatNullableDelta,
   formatScoreTrend,
@@ -78,6 +77,7 @@ export interface InsightsViewProps {
   // empty: the newest imported day. Manual exports lag behind today, so the
   // anchor sticks to the last day with data.
   dailyMetrics: DailyMetricRow[]
+  today: string
   // Owned by the dashboard so the selection survives switching views.
   selectedInsightKey: string
   setSelectedInsightKey: (key: string) => void
@@ -86,9 +86,10 @@ export interface InsightsViewProps {
 function createSummary(
   label: string,
   key: SummaryScoreKey,
-  metrics: DailyMetricRow[]
+  metrics: DailyMetricRow[],
+  today: string
 ): MetricSummary {
-  const summary = summarizeScoreWeek(metrics, key)
+  const summary = summarizeScoreWeek(metrics, key, today)
 
   return {
     detail: formatScoreWeekDetail(summary),
@@ -124,10 +125,10 @@ function insightKey(item: TagInsight) {
   return `${item.tag}-${item.metric}`
 }
 
-const getSummaries = memo((metrics: DailyMetricRow[]) => [
-  createSummary("Sleep", "sleepScore", metrics),
-  createSummary("Readiness", "readinessScore", metrics),
-  createSummary("Activity", "activityScore", metrics)
+const getSummaries = memo((metrics: DailyMetricRow[], today: string) => [
+  createSummary("Sleep", "sleepScore", metrics, today),
+  createSummary("Readiness", "readinessScore", metrics, today),
+  createSummary("Activity", "activityScore", metrics, today)
 ])
 
 export function createInsightsView(
@@ -784,7 +785,7 @@ export function createInsightsView(
     const latestMetricDate =
       analysisMetrics.at(-1)?.date ??
       dailyMetrics.at(-1)?.date ??
-      formatInputDate(new Date())
+      props.today
     const discoveries = getDiscoveries(analysisEntries, latestMetricDate)
     const selectedComparisons = selectedInsight
       ? getSelectedComparisons(
@@ -826,7 +827,7 @@ export function createInsightsView(
     // so they read every imported day: the exclude-untagged setting would
     // otherwise count excluded days as unscored and anchor the window on
     // the latest tagged day instead of the latest day with data.
-    const summaries = getSummaries(dailyMetrics)
+    const summaries = getSummaries(dailyMetrics, props.today)
 
     return [
       h(

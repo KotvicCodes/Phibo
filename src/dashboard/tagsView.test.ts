@@ -18,9 +18,9 @@ let mounted: Mounted<TagsViewProps> | undefined
 function setup(overrides: Partial<TagsViewProps> = {}) {
   const host = document.createElement("div"); document.body.append(host)
   let props: TagsViewProps = {
-    tagEntries: [], deletedTagRows: [], sessionDeletedTagRows: [], tagsViewDate: "2025-01-01",
+    tagEntries: [], deletedTagRows: [], sessionDeletedTagRows: [], today: "2025-01-10", tagsViewDate: "2025-01-01",
     tagsFilterSearch: "", tagsFilterTags: [], dailyMetrics: [], availableTags: [], tagNightCounts: new Map(),
-    showTagCounts: false, tagSortMode: "alpha", setTagSortMode: vi.fn(),
+    showTagCounts: false, tagSortMode: "alpha", setTagSortMode: vi.fn(), setDayInUse: vi.fn(),
     onChange: (patch) => { props = { ...props, ...patch }; mounted!.update(props) }, ...overrides
   }
   mounted = mountComponent(host, createTagsView, props)

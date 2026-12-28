@@ -55,6 +55,7 @@ describe("insights discoveries", () => {
     const entries: TagEntryRow[] = []
     const base = {
       analysisEntries: entries,
+      today: "2025-01-10",
       selectedInsightKey: "",
       setSelectedInsightKey: () => undefined
     }
@@ -79,6 +80,7 @@ describe("insights discoveries", () => {
     const entries: TagEntryRow[] = []
     const base = {
       analysisEntries: entries,
+      today: "2025-01-10",
       selectedInsightKey: "",
       setSelectedInsightKey: () => undefined
     }

@@ -1,5 +1,5 @@
 import type { AuthTokenRow } from "../lib/db/types"
-import type { Component } from "../ui/component"
+import { listen, type Component } from "../ui/component"
 import { action, h } from "../ui/dom"
 import { trapFocus } from "./focusTrap"
 import { formatConnectionDate } from "./format"
@@ -41,6 +41,23 @@ export function createImportModal(
 ): Component<ImportModalProps> {
   let props = initialProps
   let importFileInput: HTMLInputElement | null = null
+
+  // Captured before the view behind the dialog sees it, so Escape does not
+  // also clear that view's tag search.
+  const stopKeydown = listen(
+    window,
+    "keydown",
+    (event) => {
+      if (event.key !== "Escape" || event.isComposing) {
+        return
+      }
+
+      event.preventDefault()
+      event.stopPropagation()
+      props.onClose()
+    },
+    { capture: true }
+  )
 
   function handleBackdropClick(event: MouseEvent) {
     if (event.target === event.currentTarget) {
@@ -423,6 +440,8 @@ export function createImportModal(
       props = next
     },
     render,
-    destroy() {}
+    destroy() {
+      stopKeydown()
+    }
   }
 }

@@ -43,7 +43,7 @@ const entries: TagEntryRow[] = [{
 const common = { analysisMetrics: metrics, dailyMetrics: metrics, analysisEntries: entries }
 const factories = {
   insights: (invalidate: () => void) => createInsightsView({
-    ...common, selectedInsightKey: "", setSelectedInsightKey: vi.fn()
+    ...common, today: "2025-01-10", selectedInsightKey: "", setSelectedInsightKey: vi.fn()
   }, invalidate),
   optimal: (invalidate: () => void) => createOptimalView(common, invalidate),
   explore: (invalidate: () => void) => createExploreView({

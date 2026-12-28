@@ -5,7 +5,7 @@ import type {
 } from "../lib/db/types"
 import { getRangeEnd } from "../lib/calendarDate"
 import { canonicalizeTagEntries } from "../lib/tags/identity"
-import { formatDate, formatInputDate, formatMonth, shiftDate } from "./format"
+import { formatDate, formatMonth, shiftDate } from "./format"
 import { scoreRangeTone, type ScoreRangeTone } from "./scoreTones"
 import { formatTagLabel, sortTagsForDisplay } from "./tagLabels"
 
@@ -209,9 +209,9 @@ export function buildTagDays(
 // match the list order.
 export function buildAllLogDays(
   metrics: DailyMetricRow[],
-  days: TagDay[]
+  days: TagDay[],
+  today: string
 ): TagDay[] {
-  const today = formatInputDate(new Date())
   const startCandidates = [metrics[0]?.date, days.at(-1)?.date]
     .filter((date): date is string => Boolean(date))
     .sort()
@@ -243,9 +243,9 @@ export function buildTagStripDays(
   metrics: DailyMetricRow[],
   days: TagDay[],
   filteredDays: TagDay[],
-  filterActive: boolean
+  filterActive: boolean,
+  today: string
 ): TagStripDay[] {
-  const today = formatInputDate(new Date())
   const startCandidates = [metrics[0]?.date, days.at(-1)?.date]
     .filter((date): date is string => Boolean(date))
     .sort()

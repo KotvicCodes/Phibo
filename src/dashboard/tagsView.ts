@@ -51,12 +51,16 @@ export interface TagsViewState {
 }
 
 export interface TagsViewProps extends TagsViewState {
+  today: string
   dailyMetrics: DailyMetricRow[]
   availableTags: string[]
   tagNightCounts: Map<string, number>
   showTagCounts: boolean
   tagSortMode: TagSortMode
   setTagSortMode: (mode: TagSortMode) => void
+  // Tells the dashboard that a note or the tag picker is open, so the
+  // selected day must not change at midnight.
+  setDayInUse: (inUse: boolean) => void
   onChange: (patch: Partial<TagsViewState>) => void
 }
 
@@ -298,12 +302,14 @@ export function createTagsView(
 
   function openTagPicker() {
     isTagPickerOpen = true
+    props.setDayInUse(true)
     tagPickerSearch = ""
     frame(() => tagPickerSearchInput?.focus())
   }
 
   function closeTagPicker() {
     isTagPickerOpen = false
+    props.setDayInUse(false)
   }
 
   function handleTagPickerBackdropClick(event: MouseEvent) {
@@ -569,7 +575,7 @@ export function createTagsView(
     const filteredTagDays = getFilteredTagDays(tagDays, props.tagsFilterTags)
     // With no filter active the log lists every day in the data range, so
     // untagged days can be opened and tagged straight from the list.
-    const allLogDays = getAllLogDays(props.dailyMetrics, tagDays)
+    const allLogDays = getAllLogDays(props.dailyMetrics, tagDays, props.today)
     // The log always renders every day and hides non-matching rows with
     // CSS, so toggling a filter flips classes instead of rebuilding ~1500
     // row subtrees.
@@ -580,7 +586,8 @@ export function createTagsView(
       props.dailyMetrics,
       tagDays,
       filteredTagDays,
-      isFiltering
+      isFiltering,
+      props.today
     )
     scrollWhenSelectionChanges(props.tagsViewDate, tagStripDays)
 
@@ -756,6 +763,8 @@ export function createTagsView(
                           rows: Math.min(8, text.split("\n").length),
                           value: text,
                           on: {
+                            focus: () => props.setDayInUse(true),
+                            blur: () => props.setDayInUse(false),
                             change: (event) => saveDayComment(event, selectedDay, text)
                           }
                         })
@@ -1038,6 +1047,7 @@ export function createTagsView(
     render,
     destroy() {
       stopKeydown()
+      props.setDayInUse(false)
 
       for (const id of pendingFrames) {
         cancelAnimationFrame(id)
