@@ -281,6 +281,34 @@ describe("readZip", () => {
     expect(readZip(bytes)).toEqual([])
   })
 
+  it("scans for ZIP64 end records once, whatever the number of end record candidates (#82)", () => {
+    // Each candidate is a saturated end record behind a locator that points
+    // nowhere, so none of them can be resolved without scanning.
+    const candidate = Buffer.alloc(42)
+    candidate.writeUInt32LE(0x07064b50, 0)
+    candidate.writeUInt32LE(0x06054b50, 20)
+    candidate.fill(0xff, 28, 40)
+    const bytes = Buffer.concat([Buffer.alloc(100_000), ...Array(1000).fill(candidate)])
+    const read = DataView.prototype.getUint32
+    let reads = 0
+    const spy = vi.spyOn(DataView.prototype, "getUint32")
+    spy.mockImplementation(function (this: DataView, offset, littleEndian) {
+      reads += 1
+
+      if (reads > 1_000_000) {
+        throw new Error("Scanned the archive more than once")
+      }
+
+      return read.call(this, offset, littleEndian)
+    })
+
+    try {
+      expect(() => readZip(bytes)).toThrow(ZipFormatError)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it.each([0, 1])("rejects a directory whose entry count is understated as %s", (count) => {
     const bytes = createZip([
       { name: "a.csv", data: sample },
