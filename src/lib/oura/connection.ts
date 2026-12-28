@@ -3,6 +3,8 @@ import type { AuthTokenRow } from "../db/types"
 import {
   buildAuthorizeUrl,
   createAuthorizationState,
+  createCodeChallenge,
+  createCodeVerifier,
   exchangeAuthorizationCode,
   needsRefresh,
   OuraAuthError,
@@ -57,8 +59,10 @@ export async function authorizeWithOura(
   deps: OuraAuthFlowDeps = chromeAuthFlowDeps()
 ) {
   const state = createAuthorizationState()
+  const codeVerifier = createCodeVerifier()
   const url = buildAuthorizeUrl({
     clientId: client.clientId,
+    codeChallenge: await createCodeChallenge(codeVerifier),
     redirectUri: deps.redirectUri,
     state
   })
@@ -81,6 +85,7 @@ export async function authorizeWithOura(
   return exchangeAuthorizationCode({
     ...client,
     code,
+    codeVerifier,
     redirectUri: deps.redirectUri
   })
 }

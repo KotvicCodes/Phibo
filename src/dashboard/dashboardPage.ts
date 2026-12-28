@@ -649,6 +649,8 @@ export function createDashboardPage(
         return "Oura sign-in was declined. Nothing was saved."
       case "cancelled":
         return "Oura sign-in did not finish. If Oura showed an error, check that the redirect URI below is registered on your application exactly."
+      case "invalid_scope":
+        return "Your Oura application does not allow every scope Phibo asks for. Enable the scopes listed below on it, then connect again."
       case "state_mismatch":
       case "invalid_response":
       case "authorization_failed":

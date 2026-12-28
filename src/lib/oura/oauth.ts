@@ -44,6 +44,7 @@ export type OuraAuthErrorCode =
   | "invalid_client"
   | "invalid_grant"
   | "invalid_response"
+  | "invalid_scope"
   | "network"
   | "not_connected"
   | "state_mismatch"
@@ -80,6 +81,7 @@ export interface OuraTokenSet {
 
 export function buildAuthorizeUrl(input: {
   clientId: string
+  codeChallenge: string
   redirectUri: string
   scopes?: OuraScope[]
   state: string
@@ -91,6 +93,8 @@ export function buildAuthorizeUrl(input: {
   url.searchParams.set("redirect_uri", input.redirectUri)
   url.searchParams.set("scope", (input.scopes ?? OURA_SYNC_SCOPES).join(" "))
   url.searchParams.set("state", input.state)
+  url.searchParams.set("code_challenge", input.codeChallenge)
+  url.searchParams.set("code_challenge_method", "S256")
 
   return url.toString()
 }
@@ -101,6 +105,28 @@ export function createAuthorizationState() {
   crypto.getRandomValues(bytes)
 
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")
+}
+
+// PKCE (RFC 7636): only the sign-in that made the verifier can trade the
+// returned code for tokens.
+export function createCodeVerifier() {
+  return toBase64Url(crypto.getRandomValues(new Uint8Array(32)))
+}
+
+export async function createCodeChallenge(verifier: string) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(verifier)
+  )
+
+  return toBase64Url(new Uint8Array(digest))
+}
+
+function toBase64Url(bytes: Uint8Array) {
+  return btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "")
 }
 
 // Reads the authorization code from the URL Oura redirected back to.
@@ -121,7 +147,9 @@ export function parseAuthorizationRedirect(
 
   if (error) {
     throw new OuraAuthError(
-      error === "access_denied" ? "access_denied" : "authorization_failed"
+      error === "access_denied" || error === "invalid_scope"
+        ? error
+        : "authorization_failed"
     )
   }
 
@@ -139,13 +167,18 @@ export function parseAuthorizationRedirect(
 }
 
 export function exchangeAuthorizationCode(
-  input: OuraClientCredentials & { code: string; redirectUri: string },
+  input: OuraClientCredentials & {
+    code: string
+    codeVerifier: string
+    redirectUri: string
+  },
   now = new Date()
 ) {
   return requestToken(
     {
       grant_type: "authorization_code",
       code: input.code,
+      code_verifier: input.codeVerifier,
       redirect_uri: input.redirectUri,
       client_id: input.clientId,
       client_secret: input.clientSecret

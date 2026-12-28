@@ -8,6 +8,7 @@ import {
   getFreshConnection,
   isOAuthConnection
 } from "./connection"
+import { createCodeChallenge } from "./oauth"
 
 const client = { clientId: "client", clientSecret: "secret" }
 const redirectUri = "https://ext.chromiumapp.org/oura"
@@ -40,13 +41,21 @@ it("signs in with a state check and trades the code for tokens", async () => {
 
   expect(tokens).toMatchObject({ accessToken: "at", refreshToken: "rt", scopes: ["daily", "tag"] })
   expect(new URL(launch.mock.calls[0][0]).searchParams.get("redirect_uri")).toBe(redirectUri)
-  expect(Object.fromEntries(fetchMock.mock.calls[0][1]?.body as URLSearchParams)).toEqual({
+
+  const body = Object.fromEntries(
+    fetchMock.mock.calls[0][1]?.body as URLSearchParams
+  )
+  expect(body).toEqual({
     grant_type: "authorization_code",
     code: "the-code",
+    code_verifier: expect.any(String),
     redirect_uri: redirectUri,
     client_id: "client",
     client_secret: "secret"
   })
+  expect(
+    new URL(launch.mock.calls[0][0]).searchParams.get("code_challenge")
+  ).toBe(await createCodeChallenge(String(body.code_verifier)))
 })
 
 it("treats a closed sign-in window as cancelled", async () => {

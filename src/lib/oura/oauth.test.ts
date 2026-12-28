@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   buildAuthorizeUrl,
+  createCodeChallenge,
+  createCodeVerifier,
   needsRefresh,
   OuraAuthError,
   parseAuthorizationRedirect,
@@ -19,6 +21,7 @@ describe("authorization request", () => {
     const url = new URL(
       buildAuthorizeUrl({
         clientId: "client",
+        codeChallenge: "challenge-1",
         redirectUri: "https://ext.chromiumapp.org/oura",
         state: "state-1"
       })
@@ -30,8 +33,30 @@ describe("authorization request", () => {
       client_id: "client",
       redirect_uri: "https://ext.chromiumapp.org/oura",
       scope: "daily tag workout spo2 heart_health",
-      state: "state-1"
+      state: "state-1",
+      code_challenge: "challenge-1",
+      code_challenge_method: "S256"
     })
+  })
+
+  // The verifier and challenge pair printed in Oura's authentication docs.
+  it("derives the PKCE challenge Oura documents", async () => {
+    expect(
+      await createCodeChallenge(
+        "QUW2bsoMYITWSSPUgCDEc4CXCBfcVyu8TkujreHe8CXP4K4d4463gRztuxfo96YP"
+      )
+    ).toBe("43Kb1gELSIjkvwzrPtAg0Lz2HqCG3BtS_SUMAQhjv7c")
+    expect(createCodeVerifier()).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(createCodeVerifier()).not.toBe(createCodeVerifier())
+  })
+
+  it("names a scope the application does not allow", () => {
+    expect(() =>
+      parseAuthorizationRedirect(
+        "https://ext.chromiumapp.org/oura?error=invalid_scope&state=s1",
+        "s1"
+      )
+    ).toThrow(expect.objectContaining({ code: "invalid_scope" }))
   })
 
   it("returns the code only when the state matches", () => {
