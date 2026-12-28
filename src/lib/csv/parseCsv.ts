@@ -25,7 +25,7 @@ export function guessCsvDelimiter(text: string, delimiters: string[]): string {
   let bestDelimiter = ""
   let bestDelta = Infinity
   let bestAverage = 0
-  const lineEnding = guessCsvLineEnding(text)
+  const lineEnding = guessCsvLineEnding(text, delimiters)
 
   for (const delimiter of delimiters) {
     const rows = readCsvRows(text, delimiter, 10, lineEnding).filter((row) => !isBlankRow(row))
@@ -49,8 +49,8 @@ export function guessCsvDelimiter(text: string, delimiters: string[]): string {
 // Sampling uses the former parser's single inferred row ending. A quoted LF
 // in a CRLF file must stay inside an unquoted field for a wrong candidate,
 // otherwise its field counts can look more consistent than the real one.
-function guessCsvLineEnding(text: string): string {
-  const sample = text.slice(0, 1024 * 1024).replace(/"[\s\S]*?"/g, "")
+function guessCsvLineEnding(text: string, delimiters: string[]): string {
+  const sample = withoutQuotedFields(text.slice(0, 1024 * 1024), delimiters)
   const carriageReturns = sample.split("\r")
   const firstLineFeed = sample.indexOf("\n")
 
@@ -64,6 +64,35 @@ function guessCsvLineEnding(text: string): string {
   const crlfCount = carriageReturns.filter((part) => part.startsWith("\n")).length
 
   return crlfCount >= carriageReturns.length / 2 ? "\r\n" : "\r"
+}
+
+// Drops quoted fields. A quote opens one only at the start of a field, so a
+// stray quote inside an unquoted field cannot pair up with a later opener.
+// The delimiter is not known yet, so any candidate counts as a field start.
+function withoutQuotedFields(sample: string, delimiters: string[]) {
+  const fieldStarts = new Set([...delimiters, "\r", "\n"])
+  let kept = ""
+  let keptUpTo = 0
+  let opener = sample.indexOf('"')
+
+  while (opener !== -1) {
+    if (opener > 0 && !fieldStarts.has(sample[opener - 1])) {
+      opener = sample.indexOf('"', opener + 1)
+      continue
+    }
+
+    let closer = sample.indexOf('"', opener + 1)
+
+    while (closer !== -1 && sample[closer + 1] === '"') {
+      closer = sample.indexOf('"', closer + 2)
+    }
+
+    kept += sample.slice(keptUpTo, opener)
+    keptUpTo = closer === -1 ? sample.length : closer + 1
+    opener = sample.indexOf('"', keptUpTo)
+  }
+
+  return kept + sample.slice(keptUpTo)
 }
 
 function readCsvRows(text: string, delimiter: string, maxRows: number, guess: string | false): string[][] {
