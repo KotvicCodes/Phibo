@@ -154,8 +154,13 @@ export function createSettingsView(
   }
 
   async function downloadTagBackup() {
-    const allTagEntries = await db.tagEntries.getAllByIndex("date")
-    const allDeletedTagIds = await db.deletedTagIds.toArray()
+    // One transaction, so a tag that another tab deletes or restores meanwhile
+    // cannot be missing from both lists.
+    const [allTagEntries, allDeletedTagIds] = await db.transaction(
+      "r",
+      ["tagEntries", "deletedTagIds"],
+      (tx) => Promise.all([tx.tagEntries.getAllByIndex("date"), tx.deletedTagIds.toArray()])
+    )
     const backup = buildTagBackup(allTagEntries, allDeletedTagIds)
     const blob = new Blob([JSON.stringify(backup, null, 2)], {
       type: "application/json"
