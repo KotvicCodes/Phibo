@@ -179,7 +179,7 @@ it("keeps Restore tags focusable and natively disables it during restoration", a
   input.dispatchEvent(new Event("change", { bubbles: true }))
   await Promise.resolve()
   expect(input.disabled).toBe(true)
-  pending.resolve({ added: 0, skipped: 0, deleted: 0, invalidRows: 0 })
+  pending.resolve({ added: 0, updated: 0, skipped: 0, deleted: 0, invalidRows: 0 })
   await vi.waitFor(() => expect(input.disabled).toBe(false))
 })
 

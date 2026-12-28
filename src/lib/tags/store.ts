@@ -1,17 +1,12 @@
+import { compareTimes } from "../calendarDate"
 import { db, type PhiboTables } from "../db"
 import type { DeletedTagIdRow, TagEntryRow } from "../db/types"
+import { getCustomTagId, isUnnamedCustomTag } from "../oura/normalizer"
+import { getTagIdentityKey, isSameTag } from "./identity"
 
 type TagTables = Pick<PhiboTables, "deletedTagIds" | "tagEntries">
 
 const tagTableNames = ["tagEntries", "deletedTagIds"] as const
-
-export async function getDeletedTagIdSet(
-  tables: Pick<PhiboTables, "deletedTagIds"> = db
-) {
-  const ids = await tables.deletedTagIds.primaryKeys()
-
-  return new Set(ids)
-}
 
 export function filterTombstonedTagEntries(
   entries: TagEntryRow[],
@@ -25,23 +20,36 @@ export function filterTombstonedTagEntries(
 }
 
 // Keeps the user's own edits when a source row arrives again: a renamed
-// label or an edited day note stays, while fields the user never touched
-// take the source's latest values.
+// label or an edited note stays, while fields the user never touched take the
+// source's latest values. A row older than the stored one changes nothing.
 export function mergeIncomingTagEntry(
   stored: TagEntryRow | undefined,
   incoming: TagEntryRow
 ): TagEntryRow {
-  const localEdits = stored?.localEdits
-
-  if (!stored || !localEdits) {
+  if (!stored) {
     return incoming
   }
 
+  const { localEdits, restoredAt } = stored
+  const isOlder = compareTimes(incoming.sourceUpdatedAt, stored.sourceUpdatedAt) < 0
+  // Null for a row renamed before the source's name was kept.
+  const storedSource = stored.sourceTag ?? (localEdits?.tag ? null : stored.tag)
+  // An export without the custom tag's name has only a placeholder for it.
+  const keepSource =
+    storedSource !== null &&
+    !isUnnamedCustomTag(storedSource) &&
+    (isOlder || isUnnamedCustomTag(incoming.tag))
+  const sourceTag = keepSource ? storedSource : incoming.tag
+  const tag = localEdits?.tag ? stored.tag : sourceTag
+  const { sourceTag: _sourceTag, ...base } = isOlder ? stored : incoming
+
   return {
-    ...incoming,
-    ...(localEdits.tag ? { tag: stored.tag } : {}),
-    ...(localEdits.comment ? { comment: stored.comment } : {}),
-    localEdits
+    ...base,
+    tag,
+    comment: localEdits?.comment ? stored.comment : base.comment,
+    ...(localEdits ? { localEdits } : {}),
+    ...(restoredAt ? { restoredAt } : {}),
+    ...(sourceTag !== tag ? { sourceTag } : {})
   }
 }
 
@@ -52,48 +60,167 @@ export async function writeIncomingTagEntries(
   tx: TagTables,
   entries: TagEntryRow[]
 ) {
-  const deletedIds = await getDeletedTagIdSet(tx)
-  const liveEntries = filterTombstonedTagEntries(entries, deletedIds)
-  const storedRows = await tx.tagEntries.bulkGet(
-    liveEntries.map((entry) => entry.id)
-  )
-  const editedDayNotes = await getEditedDayNotes(
-    tx,
-    liveEntries.filter((_, index) => !storedRows[index]).map((entry) => entry.date)
-  )
+  const storedRows = await tx.tagEntries.toArray()
+  const tombstones = await tx.deletedTagIds.toArray()
+  const incomingById = new Map<string, TagEntryRow>()
 
-  await tx.tagEntries.bulkPut(
-    liveEntries.map((entry, index) => {
-      const stored = storedRows[index]
+  // Two exports selected together can both hold a row.
+  for (const entry of entries) {
+    incomingById.set(entry.id, mergeIncomingTagEntry(incomingById.get(entry.id), entry))
+  }
 
-      if (stored) {
-        return mergeIncomingTagEntry(stored, entry)
-      }
+  // A deleted row's snapshot follows the source too, so restoring it later
+  // does not bring back an outdated note.
+  await tx.deletedTagIds.bulkPut(
+    tombstones.flatMap((row) => {
+      const incoming = incomingById.get(row.id)
 
-      // The note belongs to the whole day: a new row joining a day whose
-      // note the user edited (or cleared) takes that note, not the source's.
-      return editedDayNotes.has(entry.date)
-        ? {
-            ...entry,
-            comment: editedDayNotes.get(entry.date) ?? null,
-            localEdits: { comment: true }
-          }
-        : entry
+      return row.entry && incoming
+        ? [{ ...row, entry: mergeIncomingTagEntry(row.entry, incoming) }]
+        : []
     })
   )
+
+  const deletedIds = new Set(tombstones.map((row) => row.id))
+  const storedById = new Map(storedRows.map((row) => [row.id, row]))
+  const liveEntries = filterTombstonedTagEntries([...incomingById.values()], deletedIds)
+  const updatedRows = liveEntries.flatMap((entry) => {
+    const stored = storedById.get(entry.id)
+
+    return stored ? [mergeIncomingTagEntry(stored, entry)] : []
+  })
+
+  updatedRows.forEach((row) => storedById.set(row.id, row))
+
+  const snapshots = tombstones.flatMap((row) => row.entry ?? [])
+  const knownRows = [...snapshots, ...storedById.values()]
+  const names = getCustomTagNames(knownRows)
+  const renames = getTagRenames(knownRows)
+  const newEntries = liveEntries.filter((entry) => !storedById.has(entry.id))
+  const dayNotes = await getDayNoteStates(tx, newEntries.map((entry) => entry.date))
+  const noteEdits = getNoteEdits([...storedRows, ...snapshots], incomingById)
+
+  await tx.tagEntries.bulkPut([
+    ...updatedRows,
+    ...newEntries.map((entry) => {
+      const name = names.get(getCustomTagId(entry.id) ?? "")
+      const named = name && isUnnamedCustomTag(entry.tag) ? { ...entry, tag: name } : entry
+
+      return withKnownNote(withKnownRename(named, renames), noteEdits, dayNotes)
+    })
+  ])
 }
 
-// The current note of each given day whose note the user edited locally.
-async function getEditedDayNotes(tx: TagTables, dates: string[]) {
-  const notes = new Map<string, string | null>()
+// Names of custom tags by id, for rows from an export that lacks them.
+function getCustomTagNames(rows: TagEntryRow[]) {
+  const names = new Map<string, string>()
 
-  for (const [date, state] of await getDayNoteStates(tx, dates)) {
-    if (state.edited) {
-      notes.set(date, state.note)
+  for (const row of rows) {
+    const id = getCustomTagId(row.id)
+    const name = row.sourceTag ?? (row.localEdits?.tag ? null : row.tag)
+
+    if (id && name && !isUnnamedCustomTag(name)) {
+      names.set(id, name)
     }
   }
 
-  return notes
+  return names
+}
+
+// The user's names by the source's name, read from the renamed rows
+// themselves, so they follow every rename, deletion, and backup.
+export function getTagRenames(rows: TagEntryRow[]) {
+  return new Map(
+    rows.flatMap((row) =>
+      row.sourceTag ? [[getTagIdentityKey(row.sourceTag), row.tag] as const] : []
+    )
+  )
+}
+
+export function withKnownRename(entry: TagEntryRow, renames: Map<string, string>) {
+  const tag = entry.localEdits?.tag ? undefined : renames.get(getTagIdentityKey(entry.tag))
+
+  return tag === undefined || tag === entry.tag ? entry : withRenamedTag(entry, tag)
+}
+
+export interface NoteEdits {
+  // The user's version of each source note they edited, per day.
+  notes: Map<string, string | null>
+  // Days where the source text of an edited note is known.
+  dates: Set<string>
+}
+
+// Compares the rows the user edited with their source versions. Oura repeats
+// a note on several tags of a day, so an edit also covers its other copies.
+export function getNoteEdits(
+  editedRows: TagEntryRow[],
+  sourceById: Map<string, TagEntryRow>
+): NoteEdits {
+  const edits: NoteEdits = { notes: new Map(), dates: new Set() }
+
+  for (const row of editedRows) {
+    const source = sourceById.get(row.id)
+
+    if (source && row.localEdits?.comment) {
+      edits.notes.set(getNoteKey(source), row.comment)
+      edits.dates.add(source.date)
+    }
+  }
+
+  return edits
+}
+
+function getNoteKey(entry: TagEntryRow) {
+  return `${entry.date}|${entry.comment ?? ""}`
+}
+
+// The note of a row joining a day: the user's version of the same note, or
+// for a row without a note the one the user wrote for the whole day. A note
+// of its own stays, except on a day whose note the user cleared, when nothing
+// tells whether this is that note.
+export function withKnownNote(
+  entry: TagEntryRow,
+  noteEdits: NoteEdits,
+  dayNotes: Map<string, DayNoteState>
+) {
+  const edited = noteEdits.notes.get(getNoteKey(entry))
+
+  if (edited !== undefined) {
+    return withEditedNote(entry, edited)
+  }
+
+  const dayNote = dayNotes.get(entry.date)
+
+  if (!dayNote?.edited) {
+    return entry
+  }
+
+  const takesDayNote = entry.comment
+    ? dayNote.note === null && !noteEdits.dates.has(entry.date)
+    : !entry.localEdits?.comment
+
+  return takesDayNote ? withDayNote(entry, dayNote) : entry
+}
+
+export interface DayNoteState {
+  // The day's note, or null when it has none or its tags hold several.
+  note: string | null
+  // True when the user edited or cleared a note of the day.
+  edited: boolean
+  // False when tags of the day hold different notes. Each note then belongs
+  // to its own tag and nothing else may take it over.
+  shared: boolean
+}
+
+function toDayNoteState(rows: TagEntryRow[]): DayNoteState {
+  const notes = new Set(rows.flatMap((row) => row.comment || []))
+  const shared = notes.size <= 1
+
+  return {
+    note: shared ? ([...notes][0] ?? null) : null,
+    edited: rows.some((row) => row.localEdits?.comment),
+    shared
+  }
 }
 
 // The current note of each given day and whether the user edited it. Active
@@ -102,50 +229,37 @@ async function getEditedDayNotes(tx: TagTables, dates: string[]) {
 // edited note survives deleting the day's last tag. Days with neither are
 // absent from the map. Reads through the caller's transaction (or `db`).
 export async function getDayNoteStates(tx: TagTables, dates: string[]) {
-  const states = new Map<string, { note: string | null; edited: boolean }>()
+  const states = new Map<string, DayNoteState>()
   const wanted = new Set(dates)
 
   if (wanted.size === 0) {
     return states
   }
 
-  const dayEntries = (
-    await Promise.all(
-      Array.from(wanted, (date) => tx.tagEntries.getAllByIndex("date", date))
-    )
-  ).flat()
+  const addStates = (rows: TagEntryRow[]) => {
+    for (const date of wanted) {
+      const dayRows = states.has(date) ? [] : rows.filter((row) => row.date === date)
 
-  for (const date of wanted) {
-    const entries = dayEntries.filter((entry) => entry.date === date)
-
-    if (entries.length > 0) {
-      states.set(date, {
-        note: getDayNote(entries),
-        edited: entries.some((entry) => entry.localEdits?.comment)
-      })
+      if (dayRows.length > 0) {
+        states.set(date, toDayNoteState(dayRows))
+      }
     }
   }
 
-  const missing = Array.from(wanted).filter((date) => !states.has(date))
-
-  if (missing.length > 0) {
-    const missingSet = new Set(missing)
-    const snapshots = (await tx.deletedTagIds.toArray())
-      .map((row) => row.entry)
-      .filter(
-        (entry): entry is TagEntryRow =>
-          entry !== undefined &&
-          missingSet.has(entry.date) &&
-          entry.localEdits?.comment === true
+  addStates(
+    (
+      await Promise.all(
+        Array.from(wanted, (date) => tx.tagEntries.getAllByIndex("date", date))
       )
+    ).flat()
+  )
 
-    for (const date of missing) {
-      const edited = snapshots.filter((entry) => entry.date === date)
-
-      if (edited.length > 0) {
-        states.set(date, { note: getDayNote(edited), edited: true })
-      }
-    }
+  if (states.size < wanted.size) {
+    addStates(
+      (await tx.deletedTagIds.toArray()).flatMap((row) =>
+        row.entry?.localEdits?.comment ? row.entry : []
+      )
+    )
   }
 
   return states
@@ -175,25 +289,41 @@ export async function addUserTagEntry(input: {
   return entry
 }
 
-// Extra same-day instances of a tag, keeping the first entry of each tag per
-// day. Used by the opt-in duplicate cleanup in Settings; some users log the
-// same tag several times a day on purpose, so this must never run
-// automatically.
+// Extra same-day instances of a tag that hold nothing another copy lacks:
+// a copy with its own note or a longer range stays. Used by the opt-in
+// duplicate cleanup in Settings; some users log the same tag several times a
+// day on purpose, so this must never run automatically.
 export function findDuplicateTagEntryIds(entries: TagEntryRow[]) {
-  const seenKeys = new Set<string>()
-  const duplicateIds: string[] = []
+  const groups = new Map<string, TagEntryRow[]>()
 
   for (const entry of entries) {
-    const key = `${entry.date}|${entry.tag.toLocaleLowerCase()}`
+    const key = `${entry.date}|${getTagIdentityKey(entry.tag)}`
 
-    if (seenKeys.has(key)) {
-      duplicateIds.push(entry.id)
-    } else {
-      seenKeys.add(key)
-    }
+    groups.set(key, [...(groups.get(key) ?? []), entry])
   }
 
-  return duplicateIds
+  return Array.from(groups.values()).flatMap((group) =>
+    group
+      .filter((entry, index) =>
+        group.some(
+          (other, otherIndex) =>
+            otherIndex !== index &&
+            isCoveredBy(entry, other) &&
+            // Of equal copies, the first one stays.
+            (otherIndex < index || !isCoveredBy(other, entry))
+        )
+      )
+      .map((entry) => entry.id)
+  )
+}
+
+function isCoveredBy(entry: TagEntryRow, other: TagEntryRow) {
+  return (
+    entry.date === other.date &&
+    isSameTag(entry.tag, other.tag) &&
+    (!entry.comment || entry.comment === other.comment) &&
+    (entry.endDate ?? entry.date) <= (other.endDate ?? other.date)
+  )
 }
 
 // Renames every entry carrying a label, including deletion tombstone
@@ -222,8 +352,17 @@ export async function renameTag(fromLabel: string, toLabel: string) {
   return { renamedCount }
 }
 
+// Remembers the source's name. Renaming back to it ends the mapping but
+// stays the user's choice, so an older backup cannot rename the tag again.
 function withRenamedTag(entry: TagEntryRow, tag: string): TagEntryRow {
-  return { ...entry, tag, localEdits: { ...entry.localEdits, tag: true } }
+  const { sourceTag = entry.localEdits?.tag ? undefined : entry.tag, ...rest } = entry
+
+  return {
+    ...rest,
+    tag,
+    localEdits: { ...entry.localEdits, tag: true },
+    ...(sourceTag && sourceTag !== tag ? { sourceTag } : {})
+  }
 }
 
 function withEditedNote(
@@ -233,29 +372,48 @@ function withEditedNote(
   return { ...entry, comment, localEdits: { ...entry.localEdits, comment: true } }
 }
 
-// Oura keeps the app's single per-day note on the enhanced tag rows of that
-// day (there is no separate day-note store), so the day note is written to
-// every tag entry of the day, matching what an Oura-native export looks like.
-// Deleted entries of the day get the new note too, so restoring one later
-// (a crossed-out chip or the duplicate cleanup undo) cannot roll the day's
-// note back to what it was at deletion time.
-export async function updateDayComment(date: string, comment: string | null) {
-  await db.transaction("rw", tagTableNames, async (tx) => {
+// Oura keeps a note on each tag and repeats it when the note was written for
+// several tags of a day. Editing it changes every copy of that note and
+// leaves other notes of the day alone. Deleted entries that hold the note get
+// the new text too, so restoring one later (a crossed-out chip or the
+// duplicate cleanup undo) cannot bring the old text back. `previous` is the
+// note being edited, by default the first one of the day.
+export async function updateDayComment(
+  date: string,
+  comment: string | null,
+  previous?: string | null
+) {
+  return db.transaction("rw", tagTableNames, async (tx) => {
     const dayEntries = await tx.tagEntries.getAllByIndex("date", date)
-    const dayTombstones = (await tx.deletedTagIds.toArray()).flatMap((row) =>
-      row.entry?.date === date
-        ? [{ ...row, entry: withEditedNote(row.entry, comment) }]
+    const edited = previous === undefined ? getFirstNote(dayEntries) : previous || null
+    const editNote = (entry: TagEntryRow) =>
+      entry.date === date && (entry.comment || null) === edited
+        ? [withEditedNote(entry, comment)]
         : []
+    const entries = dayEntries.flatMap(editNote)
+    const tombstones = (await tx.deletedTagIds.toArray()).flatMap((row) =>
+      row.entry ? editNote(row.entry).map((entry) => ({ ...row, entry })) : []
     )
 
-    await tx.tagEntries.bulkPut(
-      dayEntries.map((entry) => withEditedNote(entry, comment))
-    )
-    await tx.deletedTagIds.bulkPut(dayTombstones)
+    await tx.tagEntries.bulkPut(entries)
+    await tx.deletedTagIds.bulkPut(tombstones)
+
+    return { entries, tombstones }
   })
 }
 
-export async function deleteTagEntries(ids: string[]) {
+function getFirstNote(entries: TagEntryRow[]) {
+  return entries.find((entry) => entry.comment)?.comment ?? null
+}
+
+// Removes the confirmed duplicates that still are ones: a copy stays when
+// the entry that made it redundant is gone, for example deleted in another
+// tab while the backup was being saved.
+export async function deleteDuplicateTagEntries(ids: string[]) {
+  return deleteTagEntries(ids, true)
+}
+
+export async function deleteTagEntries(ids: string[], onlyDuplicates = false) {
   const tombstones: DeletedTagIdRow[] = []
   const sessionRows: DeletedTagIdRow[] = []
 
@@ -265,11 +423,19 @@ export async function deleteTagEntries(ids: string[]) {
     for (const id of ids) {
       const entry = await tx.tagEntries.get(id)
 
-      await tx.tagEntries.delete(id)
-
       if (!entry) {
         continue
       }
+
+      if (onlyDuplicates) {
+        const dayEntries = await tx.tagEntries.getAllByIndex("date", entry.date)
+
+        if (!dayEntries.some((other) => other.id !== id && isCoveredBy(entry, other))) {
+          continue
+        }
+      }
+
+      await tx.tagEntries.delete(id)
 
       // Every deletion gets a session row so the UI can show a crossed-out
       // chip until the dashboard closes, whatever the tag's source.
@@ -326,7 +492,7 @@ export async function restoreTagEntries(rows: DeletedTagIdRow[]) {
         continue
       }
 
-      const restoredEntry = adoptDayNote(entry, dayEntries)
+      const restoredEntry = withRestoreTime(entry)
 
       await tx.deletedTagIds.delete(row.id)
       await tx.tagEntries.put(restoredEntry)
@@ -338,36 +504,19 @@ export async function restoreTagEntries(rows: DeletedTagIdRow[]) {
   return { removedTombstoneIds, restoredEntries }
 }
 
-// The note shown for a day: the first non-empty comment in stored order.
-function getDayNote(dayEntries: TagEntryRow[]) {
-  return dayEntries.find((entry) => entry.comment)?.comment ?? null
-}
-
-// The day has one note, shared by its active entries. A snapshot taken
-// before a later note change (a local edit or a newer source note) must not
-// bring the old note back. With no active entries the snapshot keeps its
-// own note.
-function adoptDayNote(entry: TagEntryRow, dayEntries: TagEntryRow[]) {
-  if (dayEntries.length === 0) {
-    return entry
-  }
-
-  return withDayNote(entry, {
-    note: getDayNote(dayEntries),
-    edited: dayEntries.some((dayEntry) => dayEntry.localEdits?.comment)
-  })
+function withRestoreTime(entry: TagEntryRow): TagEntryRow {
+  return { ...entry, restoredAt: new Date().toISOString() }
 }
 
 // Gives an entry joining a day that day's note state. A note adopted from an
 // edited day is marked as a local edit, so a re-import cannot bring the
-// source note back. A day with no note that the user never cleared has
-// nothing to adopt: the entry's own note was (or becomes) the day's note,
-// as it is for a user-created tag that brought its own note.
+// source note back. There is nothing to adopt on a day with no note that the
+// user never cleared, or with several notes: the entry keeps its own.
 export function withDayNote(
   entry: TagEntryRow,
-  state: { note: string | null; edited: boolean }
+  state: DayNoteState
 ): TagEntryRow {
-  if (state.note === null && !state.edited) {
+  if (!state.shared || (state.note === null && !state.edited)) {
     return entry
   }
 
@@ -385,26 +534,19 @@ export function withDayNote(
 }
 
 // Restores rows exactly as they were, even when the same tag is already
-// active on that day, except for the note, which follows the day's current
-// note like any restore. Used by the duplicate cleanup undo, where every
+// active on that day. Used by the duplicate cleanup undo, where every
 // restored row is by definition a duplicate of a surviving entry.
 export async function restoreTagEntriesExact(ids: string[]) {
   const restoredEntries: TagEntryRow[] = []
 
   await db.transaction("rw", tagTableNames, async (tx) => {
     for (const id of ids) {
-      const tombstone = await tx.deletedTagIds.get(id)
+      const snapshot = (await tx.deletedTagIds.get(id))?.entry
 
       await tx.deletedTagIds.delete(id)
 
-      const snapshot = tombstone?.entry
-
       if (snapshot) {
-        // Every other field comes back exactly; the note follows the day.
-        const entry = adoptDayNote(
-          snapshot,
-          await tx.tagEntries.getAllByIndex("date", snapshot.date)
-        )
+        const entry = withRestoreTime(snapshot)
 
         await tx.tagEntries.put(entry)
         restoredEntries.push(entry)

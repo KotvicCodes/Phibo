@@ -328,7 +328,7 @@ describe("user-created deletions (#6, #10)", () => {
     const userDuplicate = await addUserTagEntry({
       date: "2026-01-01",
       tag: "alcohol",
-      comment: "my own note"
+      comment: null
     })
     const duplicateIds = findDuplicateTagEntryIds(
       await db.tagEntries.getAllByIndex("date")
@@ -341,7 +341,10 @@ describe("user-created deletions (#6, #10)", () => {
     expect(undoIds).toEqual([userDuplicate.id])
 
     await restoreTagEntriesExact(undoIds)
-    expect(await db.tagEntries.get(userDuplicate.id)).toEqual(userDuplicate)
+    expect(await db.tagEntries.get(userDuplicate.id)).toEqual({
+      ...userDuplicate,
+      restoredAt: expect.any(String)
+    })
   })
 
   it("drops a fully deleted user-created label from the known labels, but keeps an Oura one", async () => {

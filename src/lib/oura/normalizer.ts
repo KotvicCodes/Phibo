@@ -1,4 +1,4 @@
-import { isCalendarDate } from "../calendarDate"
+import { getRangeEnd, isCalendarDate } from "../calendarDate"
 import type { DailyMetricRow, DateSpan, TagEntryRow } from "../db/types"
 
 export type OuraRecord = Record<string, unknown>
@@ -586,6 +586,8 @@ function mapLabeledTagRecords(tags: OuraTag[]) {
       const namedLabel = getNamedTagLabel(tag)
       const textValue = getString(tag, "text")
       const label = getTagRecordLabel(tag)
+      const endDate =
+        date && getRangeEnd(date, getString(tag, "end_day", "EndDay")?.slice(0, 10))
 
       if (!date || !label) {
         return []
@@ -616,7 +618,8 @@ function mapLabeledTagRecords(tags: OuraTag[]) {
           source: "oura",
           sourceUpdatedAt:
             getString(tag, "updated_at", "UpdatedAt", "InsertedDate") ?? null,
-          syncedAt
+          syncedAt,
+          ...(endDate ? { endDate } : {})
         }
       ]
     })
@@ -673,6 +676,21 @@ function expandLegacyTagRecord(
 
 const customTagIdPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+const unnamedCustomTagPattern = /^Custom tag [0-9a-f]{8}$/
+
+// True for a label that only stands in for a custom tag's name: the
+// placeholder below, or the raw id that earlier versions stored.
+export function isUnnamedCustomTag(label: string) {
+  return unnamedCustomTagPattern.test(label) || customTagIdPattern.test(label)
+}
+
+// The custom tag id in the id of a row that came from a legacy record.
+export function getCustomTagId(entryId: string) {
+  const id = entryId.slice(entryId.lastIndexOf(":") + 1)
+
+  return customTagIdPattern.test(id) ? id.toLowerCase() : null
+}
 
 // Falls back to a short, readable placeholder when the export has no name for
 // the id (customtagtype.csv missing, or the custom tag was deleted in Oura),

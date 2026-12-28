@@ -1,3 +1,4 @@
+import { compareTimes } from "../calendarDate"
 import type { PhiboTables } from "../db"
 import type { DailyMetricRow, DateSpan } from "../db/types"
 import { needsWorkoutZeros, noWorkouts } from "./normalizer"
@@ -127,11 +128,4 @@ function mergeRows(stored: DailyMetricRow, incoming: DailyMetricRow, olderKeys: 
   }
 
   return { row: row as unknown as DailyMetricRow, kept }
-}
-
-// Negative when `left` is older, 0 when they are equal or either is unknown.
-export function compareTimes(left: string | null, right: string | null) {
-  const difference = Date.parse(left ?? "") - Date.parse(right ?? "")
-
-  return Number.isNaN(difference) ? 0 : difference
 }
