@@ -5,12 +5,12 @@ import { assertImportRunActive, ImportRunCancelledError } from "./importRun"
 import {
   mapTagEntries,
   mergeDailyMetrics,
-  mergeWithStoredRow,
   type OuraDailyActivity,
   type OuraDailySummary,
   type OuraSleepSession,
   type OuraTag
 } from "./normalizer"
+import { writeDailyMetrics } from "./storedMetrics"
 
 // `beforeFetch` runs after the import run is registered, so slow work the
 // caller needs first (checking a new key) is covered by the wipe guard too.
@@ -86,19 +86,9 @@ export async function syncOuraRange(
       async (tx) => {
         await assertImportRunActive(tx, importRunId)
 
-        // Merge into any previously stored rows: a sync only fetches a few
-        // collections, so putting whole rows would null out file-only
-        // fields (SpO2, stress, resilience, cardiovascular age, VO2 max,
-        // workouts) from an earlier import.
-        const storedRows = await tx.dailyMetrics.bulkGet(
-          dailyMetrics.map((metric) => metric.date)
-        )
-
-        await tx.dailyMetrics.bulkPut(
-          dailyMetrics.map((metric, index) =>
-            mergeWithStoredRow(storedRows[index], metric)
-          )
-        )
+        // A sync only fetches a few collections and always has the latest
+        // values, so it replaces what it has and keeps everything else.
+        await writeDailyMetrics(tx, dailyMetrics, { fromExport: false })
 
         // Skips tags the user deleted and keeps local renames and notes,
         // so a resync does not undo app edits.

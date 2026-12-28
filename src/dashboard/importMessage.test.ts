@@ -7,6 +7,7 @@ const result: OuraImportResult = {
   filesImported: 1,
   ignoredFiles: 0,
   invalidDateRows: 0,
+  keptDays: 0,
   notesWithoutTag: 0,
   skippedFiles: 0,
   tagEntries: [],
@@ -22,4 +23,10 @@ it("counts notes without a tag and unreadable tag records (#112, #127)", () => {
     " Left out 1 note that has no tag."
   )
   expect(describeImportResult(result)).not.toMatch(/Left out|Skipped/)
+})
+
+it("says when an older export did not replace newer values (#124)", () => {
+  expect(describeImportResult({ ...result, keptDays: 1 })).toContain(
+    " This export is older than your saved data: 1 day kept newer values."
+  )
 })

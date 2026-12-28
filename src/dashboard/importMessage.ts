@@ -23,6 +23,9 @@ export function describeImportResult(result: OuraImportResult) {
     imported,
     skippedParts.length > 0 ? ` Skipped ${skippedParts.join(" and ")}.` : "",
     formatSkippedTagRecords(result),
+    result.keptDays > 0
+      ? ` This export is older than your saved data: ${result.keptDays} ${pluralize(result.keptDays, "day")} kept newer values.`
+      : "",
     result.ignoredFiles > 0
       ? ` ${result.ignoredFiles} other export files hold data Phibo does not use (raw time series, device info, or empty files).`
       : ""

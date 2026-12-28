@@ -6,14 +6,16 @@ import { readZip } from "../zip/readZip"
 import { assertImportRunActive, ImportRunCancelledError } from "./importRun"
 import {
   buildCustomTagNames,
+  getRecordDay,
+  getWorkoutSpan,
   hasInvalidRecordDay,
   mapTagRecords,
   mergeDailyMetrics,
-  mergeWithStoredRow,
   type OuraMetricInput,
   type OuraRecord,
   type OuraTag
 } from "./normalizer"
+import { writeDailyMetrics } from "./storedMetrics"
 
 type ImportKind =
   | "cardiovascularAge"
@@ -44,6 +46,8 @@ export interface OuraImportResult {
   // Known Oura export files Phibo deliberately does not import
   // (raw time series, device data, recommendations, location).
   ignoredFiles: number
+  // Days that kept a saved value because this export is older than it.
+  keptDays: number
   skippedFiles: number
   // Notes in the export that belong to no tag, so there is nowhere to keep
   // them, and legacy tag records whose label list could not be read.
@@ -189,6 +193,8 @@ export async function importOuraFiles(files: File[]) {
     let unreadableFiles = 0
     let invalidDateRows = 0
 
+    const parsedFiles: { kind: ImportKind; rows: OuraRecord[]; lastDay: string }[] = []
+
     for (const file of expandedFiles.supported) {
       const rows = tryParseImportRows(file)
 
@@ -200,19 +206,23 @@ export async function importOuraFiles(files: File[]) {
       filesImported += 1
       invalidDateRows += rows.filter(hasInvalidRecordDay).length
 
-      // Append row by row: spreading a large file's rows into push() as
-      // arguments overflows the call stack.
-      const target =
-        file.kind === "tags"
-          ? tags
-          : file.kind === "customTagTypes"
-            ? customTagTypes
-            : metricInput[file.kind]
+      parsedFiles.push({ kind: file.kind, rows, lastDay: getLastRecordDay(rows) })
+    }
 
-      if (file.kind === "workouts") {
+    // Of two exports selected together, the one that ends later is newer and
+    // is applied last, whatever order they were picked in.
+    parsedFiles.sort((left, right) => left.lastDay.localeCompare(right.lastDay))
+
+    for (const { kind, rows } of parsedFiles) {
+      const target =
+        kind === "tags" ? tags : kind === "customTagTypes" ? customTagTypes : metricInput[kind]
+
+      if (kind === "workouts") {
         metricInput.workoutsCovered = true
       }
 
+      // Append row by row: spreading a large file's rows into push() as
+      // arguments overflows the call stack.
       for (const row of rows) {
         target.push(row)
       }
@@ -235,6 +245,8 @@ export async function importOuraFiles(files: File[]) {
       })
     }
 
+    const workoutSpan = getWorkoutSpan(metricInput.workouts)
+    let keptDays = 0
     const [startDate, endDate] = getImportDateRange(dailyMetrics, tagEntries)
 
     await db.transaction(
@@ -243,20 +255,10 @@ export async function importOuraFiles(files: File[]) {
       async (tx) => {
         await assertImportRunActive(tx, importRunId)
 
-        if (dailyMetrics.length > 0) {
-          // Merge into any previously stored rows so importing a subset of
-          // files (for example only workout.csv) does not null out metrics
-          // that came from an earlier import.
-          const storedRows = await tx.dailyMetrics.bulkGet(
-            dailyMetrics.map((metric) => metric.date)
-          )
-
-          await tx.dailyMetrics.bulkPut(
-            dailyMetrics.map((metric, index) =>
-              mergeWithStoredRow(storedRows[index], metric)
-            )
-          )
-        }
+        keptDays = await writeDailyMetrics(tx, dailyMetrics, {
+          fromExport: true,
+          workoutSpan
+        })
 
         if (tagEntries.length > 0) {
           // Skips tags the user deleted and keeps local renames and notes,
@@ -269,7 +271,8 @@ export async function importOuraFiles(files: File[]) {
           finishedAt: new Date().toISOString(),
           recordsSynced: dailyMetrics.length + tagEntries.length,
           startDate,
-          status: "success"
+          status: "success",
+          ...(workoutSpan ? { workoutSpan } : {})
         })
       }
     )
@@ -279,6 +282,7 @@ export async function importOuraFiles(files: File[]) {
       filesImported,
       ignoredFiles: expandedFiles.ignored,
       invalidDateRows,
+      keptDays,
       notesWithoutTag,
       skippedFiles: unreadableFiles,
       tagEntries,
@@ -298,6 +302,18 @@ export async function importOuraFiles(files: File[]) {
 
     throw error
   }
+}
+
+function getLastRecordDay(rows: OuraRecord[]) {
+  let lastDay = ""
+
+  for (const row of rows) {
+    const day = getRecordDay(row)
+
+    if (day && day > lastDay) lastDay = day
+  }
+
+  return lastDay
 }
 
 function tryParseImportRows(file: ImportFileRecord) {

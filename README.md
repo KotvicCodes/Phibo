@@ -129,7 +129,7 @@ Phibo supports the export ZIP or selected CSV/JSON files. The imported export fi
 - `vo2max.csv`
 - `enhancedtag.csv`
 
-Tags come from `enhancedtag.csv`; the other files contribute daily metrics. Oura exports can mix delimiters, and Phibo detects the delimiter per file.
+Tags come from `enhancedtag.csv`; the other files contribute daily metrics. You can import exports in any order: values from an older export only fill gaps. Oura exports can mix delimiters, and Phibo detects the delimiter per file.
 
 Other export files (raw heart rate and temperature time series, intraday stress, device data, location, recommendations, and files that are empty in current exports) are intentionally not imported and are listed in `knownIgnoredOuraFilePrefixes` in `src/lib/oura/import.ts`. To start importing one of them later (for example `restmodeperiod.csv` or `session.csv`), it must also be removed from that ignore list, or it will keep being skipped silently.
 

@@ -126,6 +126,9 @@ export interface DeletedTagIdRow {
   entry?: TagEntryRow
 }
 
+// First and last day, both included.
+export type DateSpan = [first: string, last: string]
+
 export interface ImportRunRow {
   id: string
   startedAt: string
@@ -136,4 +139,8 @@ export interface ImportRunRow {
   endDate: string
   recordsSynced: number
   errorMessage: string | null
+  // The days a workout file covered: those without a workout had none, also
+  // when their other metrics arrive with a later import. Unindexed, so no
+  // schema version bump is needed.
+  workoutSpan?: DateSpan
 }
