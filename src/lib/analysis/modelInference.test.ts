@@ -12,6 +12,7 @@ import { createSeededRng } from "./stats"
 import {
   adjustedHeadlineEffect,
   calculateTagEffects,
+  modelPValue,
   pooledSteadyStateConfidence,
   summedEffectConfidence,
   type TagEffectsModel
@@ -274,6 +275,43 @@ describe("power of the steady-state badge (#104)", () => {
     // The contrast on its own finds 39% of them.
     expect(rates.found).toBeGreaterThan(0.45)
     expect(rates.falseBadges).toBeLessThan(0.08)
+  })
+
+  it.each([
+    [0, true],
+    [0.5, false]
+  ])("adds the same-day test only with enough next days (missing: %s)", (missing, combines) => {
+    let combined = 0
+
+    for (let history = 0; history < 10; history += 1) {
+      const rng = createSeededRng(300 + history)
+      const metrics: DailyMetricRow[] = []
+      const tags: TagEntryRow[] = []
+      let previous = false
+
+      for (let index = 0; index < 365; index += 1) {
+        const date = isoDate(index)
+        const tagged = rng() < 0.2
+        const isMissing = previous && rng() < missing
+        const score = 78 + gaussian(rng) * 4 + (tagged ? 3 : 0)
+
+        if (tagged) tags.push(tagRow(date, "sauna"))
+        metrics.push(sleepDay(date, isMissing ? null : score))
+        previous = tagged
+      }
+
+      const model = calculateTagEffects(metrics, tags, "sleepScore")!
+      const effect = model.effects.get("sauna")!
+      const contrast = modelPValue(
+        model,
+        effect.steadyStateTestEffect! / effect.steadyStateStandardError!
+      )!
+
+      if (Math.abs(effect.steadyStatePValue! - contrast) > 1e-9) combined += 1
+    }
+
+    if (combines) expect(combined).toBeGreaterThan(0)
+    else expect(combined).toBe(0)
   })
 
   it("does not badge effects that the next day cancels", () => {

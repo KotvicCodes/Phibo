@@ -97,7 +97,9 @@ export function modelPValue(
 // therefore combined with the contrast's own (the Cauchy combination, which
 // allows for tests that depend on each other). When it does point the other
 // way, the contrast stands alone, because a next-day effect that is not
-// significant is still no evidence that it is zero.
+// significant is still no evidence that it is zero. It also stands alone when
+// many days after the tag have no score: the sign of the next-day estimate is
+// then close to a coin flip and says nothing about a next day that cancels.
 //
 // Checked on 450 synthetic histories of 365 days with 14 tags: at the medium
 // cut, a +2 effect on 30% of days was found in 34% of them instead of 20%,
@@ -108,10 +110,16 @@ export function modelPValue(
 // tags without an effect from 5% to 8%.
 function contrastPValue(
   model: Pick<TagEffectsModel, "fixedBShare">,
-  z: { contrast: number; sameDay: number | null; nextDay: number | null }
+  z: { contrast: number; sameDay: number | null; nextDay: number | null },
+  days: { tagged: number; weakest: number }
 ): number | null {
   const pValue = modelPValue(model, z.contrast)
-  if (z.sameDay === null || z.nextDay === null || z.sameDay * z.nextDay < 0) {
+  if (
+    z.sameDay === null ||
+    z.nextDay === null ||
+    z.sameDay * z.nextDay < 0 ||
+    days.weakest < MIN_NEXT_DAY_COVERAGE * days.tagged
+  ) {
     return pValue
   }
   const sameDayPValue = modelPValue(model, z.sameDay)
@@ -120,6 +128,10 @@ function contrastPValue(
     : combinePValues(pValue, sameDayPValue)
 }
 
+// Share of a tag's days whose next day needs a score for the same-day test to
+// join the steady-state one. Counted in days, because the standard error of a
+// sparse column is itself too noisy to judge by.
+const MIN_NEXT_DAY_COVERAGE = 0.75
 const MIN_MODELED_DAYS = 60
 // Variance inflation above this (R^2 >= 0.95 against the other columns)
 // means the data cannot tell the column apart from the rest of the design.
@@ -585,6 +597,9 @@ export function calculateTagEffects(
             contrast: testSum / standardError,
             sameDay: columnZ(effect.sameDayIndex),
             nextDay: columnZ(effect.nextDayIndex)
+          }, {
+            tagged: effect.daysWithTag,
+            weakest: Math.min(...(columnSupport.get(effect.tag) ?? [0]))
           })
         : null
     return { effect, usable, sum, testSum, standardError, pValue }
@@ -885,6 +900,9 @@ export function weightedSteadyStateEffect(
               effect.nextDayTestEffect ?? effect.nextDayEffect,
               weights.nextDay
             )
+          }, {
+            tagged: effect.daysWithTag,
+            weakest: effect.steadyStateSupport?.tagged ?? 0
           })
         : null
   }
