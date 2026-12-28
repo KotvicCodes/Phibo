@@ -198,3 +198,105 @@ it("fails the sync when a required collection is forbidden", async () => {
     "error"
   ])
 })
+
+// Oura leaves out the end date itself: its sandbox answers 1 to 3 December
+// with the 1st and 2nd, and a single-day request with nothing.
+function stubExclusiveEndDate(records: Record<string, { day: string; [field: string]: unknown }[]>) {
+  const fetchMock = vi.fn(async (input: URL | string) => {
+    const url = new URL(String(input))
+    const start = url.searchParams.get("start_date") ?? ""
+    const end = url.searchParams.get("end_date") ?? ""
+    const path = url.pathname.split("/").pop() ?? ""
+
+    return Response.json({
+      data: (records[path] ?? []).filter(
+        ({ day }) => day >= start && day < end
+      ),
+      next_token: null
+    })
+  })
+
+  vi.stubGlobal("fetch", fetchMock)
+}
+
+it("includes the chosen end date although Oura excludes it", async () => {
+  stubExclusiveEndDate({
+    daily_sleep: [
+      { day: "2026-02-27", score: 70 },
+      { day: "2026-02-28", score: 80 },
+      { day: "2026-03-01", score: 90 }
+    ]
+  })
+
+  await syncOuraRange("token", "2026-02-27", "2026-02-28")
+
+  expect((await db.dailyMetrics.toArray()).map((row) => row.date)).toEqual([
+    "2026-02-27",
+    "2026-02-28"
+  ])
+})
+
+it("drops days after the end date if Oura returns them", async () => {
+  stubFetch((path) =>
+    Response.json({
+      data:
+        {
+          daily_sleep: [
+            { day: "2026-12-31", score: 80 },
+            { day: "2027-01-01", score: 90 }
+          ],
+          enhanced_tag: [
+            { id: "in", start_day: "2026-12-31", tag_type_code: "tag_generic_alcohol" },
+            { id: "out", start_day: "2027-01-01", tag_type_code: "tag_generic_alcohol" }
+          ]
+        }[path] ?? [],
+      next_token: null
+    })
+  )
+
+  await syncOuraRange("token", "2026-12-31", "2026-12-31")
+
+  expect((await db.dailyMetrics.toArray()).map((row) => row.date)).toEqual([
+    "2026-12-31"
+  ])
+  expect((await db.tagEntries.toArray()).map((entry) => entry.id)).toEqual(["in"])
+})
+
+const workoutWeek = {
+  daily_sleep: ["2026-01-05", "2026-01-06", "2026-01-07"].map((day) => ({
+    day,
+    score: 80
+  })),
+  workout: ["2026-01-05", "2026-01-07"].map((day) => ({
+    id: `w-${day}`,
+    day,
+    calories: 100
+  }))
+}
+
+it("records zero workouts on synced days between workouts", async () => {
+  stubExclusiveEndDate(workoutWeek)
+
+  await syncOuraRange("token", "2026-01-05", "2026-01-07")
+
+  expect(
+    (await db.dailyMetrics.toArray()).map((row) => row.workoutCount)
+  ).toEqual([1, 0, 1])
+})
+
+it("leaves workouts unknown when Oura does not share them", async () => {
+  stubFetch((path) =>
+    path === "workout"
+      ? Response.json({}, { status: 403 })
+      : Response.json({
+          data: path === "daily_sleep" ? workoutWeek.daily_sleep : [],
+          next_token: null
+        })
+  )
+
+  await syncOuraRange("token", "2026-01-05", "2026-01-07")
+
+  expect(
+    (await db.dailyMetrics.toArray()).map((row) => row.workoutCount ?? null)
+  ).toEqual([null, null, null])
+})

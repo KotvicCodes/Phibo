@@ -3,11 +3,13 @@ import { writeIncomingTagEntries } from "../tags/store"
 import { fetchOuraCollection, OuraApiError } from "./client"
 import { assertImportRunActive, ImportRunCancelledError } from "./importRun"
 import {
+  getRecordDay,
   mapTagEntries,
   mergeDailyMetrics,
   mergeWithStoredRow,
   type OuraDailyActivity,
   type OuraDailySummary,
+  type OuraRecord,
   type OuraSleepSession,
   type OuraTag
 } from "./normalizer"
@@ -38,14 +40,18 @@ export async function syncOuraRange(
   try {
     await options.beforeFetch?.()
 
-    const range = { start_date: startDate, end_date: endDate }
+    // Oura leaves out the end date itself, so ask for one day more and drop
+    // anything after the chosen range in case a collection does include it.
+    const range = { start_date: startDate, end_date: getNextDay(endDate) }
     const skippedCollections: string[] = []
-    const required = <T>(path: string) =>
-      fetchOuraCollection<T>(accessToken, path, range)
+    const required = async <T extends OuraRecord>(path: string) =>
+      (await fetchOuraCollection<T>(accessToken, path, range)).filter(
+        (record) => (getRecordDay(record) ?? "") <= endDate
+      )
     // Oura answers 403 for a collection whose scope the user did not grant
     // (or one their membership does not include). Those are skipped so the
     // rest of the sync still lands; the core scores and tags stay required.
-    const optional = async <T>(path: string) => {
+    const optional = async <T extends OuraRecord>(path: string) => {
       try {
         return await required<T>(path)
       } catch (error) {
@@ -99,7 +105,8 @@ export async function syncOuraRange(
       // The API has no smoothed series; the per-day value fills the field.
       smoothedCardiovascularAge: [],
       vo2Max,
-      workouts
+      workouts,
+      workoutsCovered: !skippedCollections.includes("workout")
     })
     const tagEntries = mapTagEntries(tags)
 
@@ -156,4 +163,12 @@ export async function syncOuraRange(
 
     throw error
   }
+}
+
+function getNextDay(day: string) {
+  const date = new Date(`${day}T00:00:00.000Z`)
+
+  date.setUTCDate(date.getUTCDate() + 1)
+
+  return date.toISOString().slice(0, 10)
 }
