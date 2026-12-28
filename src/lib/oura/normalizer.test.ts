@@ -227,7 +227,7 @@ describe("workout days", () => {
       ...emptyInput,
       dailySleep: sleep,
       workouts: [workout("w1", "2026-03-01"), workout("w2", "2026-03-03")],
-      workoutsCovered: true
+      workoutSpans: [["2026-03-01", "2026-03-03"]]
     })
     expect(
       rows.map((row) => [
@@ -257,7 +257,7 @@ describe("workout days", () => {
     const rows = mergeDailyMetrics({
       ...emptyInput,
       dailySleep: sleep,
-      workoutsCovered: true
+      workoutSpans: []
     })
     expect(rows.every((row) => row.workoutCount === null)).toBe(true)
   })
@@ -267,7 +267,7 @@ describe("workout days", () => {
       ...emptyInput,
       dailySleep: sleep,
       workouts: [{ id: "w3", day: "2026-03-01" }, workout("w4", "2026-03-03")],
-      workoutsCovered: true
+      workoutSpans: [["2026-03-01", "2026-03-03"]]
     })
     expect(rows[0].workoutCount).toBe(1)
     expect(rows[0].workoutMinutes).toBeNull()

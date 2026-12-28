@@ -67,10 +67,9 @@ export interface OuraMetricInput {
   smoothedCardiovascularAge: OuraDailySummary[]
   vo2Max: OuraDailySummary[]
   workouts: OuraRecord[]
-  // True when the input includes a workout source, so days without a
-  // workout record inside the source's span mean zero workouts rather than
-  // unknown.
-  workoutsCovered?: boolean
+  // The days each workout source covers. A day inside one without a workout
+  // record had zero workouts; outside them it is unknown.
+  workoutSpans?: DateSpan[]
 }
 
 const resilienceLevelScores = new Map([
@@ -422,24 +421,18 @@ export function mergeDailyMetrics(input: OuraMetricInput) {
       row.sourceUpdatedAt
   })
 
-  if (input.workoutsCovered) {
-    // A workout source lists every workout in the span it covers, so a day
-    // inside that span without one had none. Without the zeros, workout
-    // averages would only compare workout days with workout days ("per
-    // workout day" rather than "per day"). The span runs from the first to
-    // the last workout in the source: days outside it (or every day, for a
-    // source with no workouts) stay unknown, so an older or partial workout
-    // file never overwrites stored totals with zeros. Days that do have a
-    // workout keep null minutes or calories when the records lack them;
-    // those are unknown, not zero.
-    const span = getWorkoutSpan(input.workouts)
-
-    if (span) {
-      for (const row of rowsByDate.values()) {
-        if (needsWorkoutZeros(row, [span])) {
-          Object.assign(row, noWorkouts)
-        }
-      }
+  // A workout source lists every workout in the span it covers, so a day
+  // inside that span without one had none. Without the zeros, workout
+  // averages would only compare workout days with workout days ("per
+  // workout day" rather than "per day"). A span runs from the first to the
+  // last workout of one source: days outside every span stay unknown, so an
+  // older or partial workout file never overwrites stored totals with zeros,
+  // and neither does the gap between two files. Days that do have a workout
+  // keep null minutes or calories when the records lack them; those are
+  // unknown, not zero.
+  for (const row of rowsByDate.values()) {
+    if (needsWorkoutZeros(row, input.workoutSpans ?? [])) {
+      Object.assign(row, noWorkouts)
     }
   }
 

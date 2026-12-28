@@ -1,6 +1,6 @@
 import { guessCsvDelimiter, parseCsvRecords } from "../csv/parseCsv"
 import { db } from "../db"
-import type { TagEntryRow } from "../db/types"
+import type { DateSpan, TagEntryRow } from "../db/types"
 import { writeIncomingTagEntries } from "../tags/store"
 import { readZip } from "../zip/readZip"
 import { assertImportRunActive, ImportRunCancelledError } from "./importRun"
@@ -193,6 +193,7 @@ export async function importOuraFiles(files: File[]) {
     let unreadableFiles = 0
     let invalidDateRows = 0
 
+    const workoutSpans: DateSpan[] = []
     const parsedFiles: { kind: ImportKind; rows: OuraRecord[]; lastDay: string }[] = []
 
     for (const file of expandedFiles.supported) {
@@ -218,7 +219,9 @@ export async function importOuraFiles(files: File[]) {
         kind === "tags" ? tags : kind === "customTagTypes" ? customTagTypes : metricInput[kind]
 
       if (kind === "workouts") {
-        metricInput.workoutsCovered = true
+        const span = getWorkoutSpan(rows)
+
+        if (span) workoutSpans.push(span)
       }
 
       // Append row by row: spreading a large file's rows into push() as
@@ -228,7 +231,7 @@ export async function importOuraFiles(files: File[]) {
       }
     }
 
-    const dailyMetrics = mergeDailyMetrics(metricInput)
+    const dailyMetrics = mergeDailyMetrics({ ...metricInput, workoutSpans })
     const { entries: tagEntries, notesWithoutTag, unreadableTags } = mapTagRecords(
       tags,
       buildCustomTagNames(customTagTypes)
@@ -245,7 +248,6 @@ export async function importOuraFiles(files: File[]) {
       })
     }
 
-    const workoutSpan = getWorkoutSpan(metricInput.workouts)
     let keptDays = 0
     const [startDate, endDate] = getImportDateRange(dailyMetrics, tagEntries)
 
@@ -257,7 +259,7 @@ export async function importOuraFiles(files: File[]) {
 
         keptDays = await writeDailyMetrics(tx, dailyMetrics, {
           fromExport: true,
-          workoutSpan
+          workoutSpans
         })
 
         if (tagEntries.length > 0) {
@@ -272,7 +274,7 @@ export async function importOuraFiles(files: File[]) {
           recordsSynced: dailyMetrics.length + tagEntries.length,
           startDate,
           status: "success",
-          ...(workoutSpan ? { workoutSpan } : {})
+          ...(workoutSpans.length > 0 ? { workoutSpans } : {})
         })
       }
     )

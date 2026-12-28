@@ -44,18 +44,20 @@ describe("days without a workout (#110)", () => {
     await importInOrder([sleep, workouts], [file("workout.json", [workout(1), workout(3)])])
     expect(await counts()).toEqual([1, 0, 0, 0, 1, null])
 
-    // Days between two separate files stay unknown.
-    await importInOrder(
-      [sleep],
-      [file("workout.json", [workout(1)])],
-      [file("workout.json", [workout(5)])]
-    )
-    expect(await counts()).toEqual([1, null, null, null, 1, null])
+    // Days between two separate files stay unknown, also when both are
+    // imported together.
+    const first = file("workout.json", [workout(1)])
+    const last = file("workout.json", [workout(5)])
+
+    for (const order of [[[sleep], [first], [last]], [[sleep, first, last]], [[first, last], [sleep]]]) {
+      await importInOrder(...order)
+      expect(await counts()).toEqual([1, null, null, null, 1, null])
+    }
   })
 })
 
 describe("older exports (#124)", () => {
-  const activity = (rows: [string, number | string, number][]) =>
+  const activity = (rows: [string, number | string, number | string][]) =>
     file("dailyactivity.json", rows.map(([date, score, steps]) => ({ day: date, score, steps })))
   const newer = activity([["2026-01-01", 85, 9000], ["2026-01-02", 90, 12000], ["2026-01-03", 70, 5000]])
   const older = activity([["2026-01-01", 80, 9000], ["2026-01-02", 60, 3000]])
@@ -77,6 +79,16 @@ describe("older exports (#124)", () => {
     expect(second.keptDays).toBe(1)
     expect(await day("2026-01-02")).toMatchObject({ activityScore: 60, steps: 12000 })
     expect((await importInOrder([older], [newer]))[1].keptDays).toBe(0)
+  })
+
+  it("judges a file's age by the file, not by a blank in its last row", async () => {
+    await importInOrder(
+      [activity([["2026-01-02", 60, 3000], ["2026-01-03", 70, 5000]])],
+      [activity([["2026-01-02", 90, 12000], ["2026-01-03", 71, ""]])]
+    )
+
+    expect(await day("2026-01-02")).toMatchObject({ activityScore: 90, steps: 12000 })
+    expect(await day("2026-01-03")).toMatchObject({ activityScore: 71, steps: 5000 })
   })
 
   it("never lets a blank erase a value within one import", async () => {

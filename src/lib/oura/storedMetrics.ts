@@ -5,9 +5,13 @@ import { needsWorkoutZeros, noWorkouts } from "./normalizer"
 
 type MetricKey = keyof DailyMetricRow
 
-// Fields read from the day's sleep sessions. `sourceUpdatedAt` is the main
-// session's update time, so it dates these fields and no others.
-const sleepSessionKeys = new Set<string>([
+// The metrics each source file fills, so an export's age is judged by the
+// file: a blank in its last row does not make the file older. A metric that is
+// not listed is the only one of its file.
+//
+// `sourceUpdatedAt` is the main sleep session's update time, so it dates the
+// sleep session fields and no others.
+const sleepSessionKeys: MetricKey[] = [
   "averageBreath",
   "averageHeartRate",
   "averageHrv",
@@ -26,7 +30,68 @@ const sleepSessionKeys = new Set<string>([
   "sourceUpdatedAt",
   "timeInBedMinutes",
   "totalSleepMinutes"
-] satisfies MetricKey[])
+]
+const sourceFiles: MetricKey[][] = [
+  sleepSessionKeys,
+  [
+    "activeCalories",
+    "activityContributorMeetDailyTargets",
+    "activityContributorMoveEveryHour",
+    "activityContributorRecoveryTime",
+    "activityContributorStayActive",
+    "activityContributorTrainingFrequency",
+    "activityContributorTrainingVolume",
+    "activityScore",
+    "averageMetMinutes",
+    "equivalentWalkingDistance",
+    "highActivityMetMinutes",
+    "highActivityMinutes",
+    "lowActivityMinutes",
+    "mediumActivityMetMinutes",
+    "mediumActivityMinutes",
+    "nonWearMinutes",
+    "restingMinutes",
+    "sedentaryMinutes",
+    "steps",
+    "targetCalories",
+    "totalCalories"
+  ],
+  [
+    "readinessContributorActivityBalance",
+    "readinessContributorBodyTemperature",
+    "readinessContributorHrvBalance",
+    "readinessContributorPreviousDayActivity",
+    "readinessContributorPreviousNight",
+    "readinessContributorRecoveryIndex",
+    "readinessContributorRestingHeartRate",
+    "readinessContributorSleepBalance",
+    "readinessScore"
+  ],
+  [
+    "sleepContributorDeepSleep",
+    "sleepContributorEfficiency",
+    "sleepContributorLatency",
+    "sleepContributorRemSleep",
+    "sleepContributorRestfulness",
+    "sleepContributorTiming",
+    "sleepContributorTotalSleep",
+    "sleepScore"
+  ],
+  ["breathingDisturbanceIndex", "spo2AveragePercentage"],
+  ["cardiovascularAge", "pulseWaveVelocity"],
+  ["recoveryHighMinutes", "stressHighMinutes"],
+  [
+    "resilienceContributorDaytimeRecovery",
+    "resilienceContributorSleepRecovery",
+    "resilienceContributorStress",
+    "resilienceLevelScore"
+  ],
+  ["workoutCalories", "workoutCount", "workoutMinutes"]
+]
+const sourceFileByKey = new Map<string, MetricKey[]>(
+  sourceFiles.flatMap((keys) => keys.map((key) => [key, keys] as const))
+)
+const sleepSessionKeySet = new Set<string>(sleepSessionKeys)
 const rowKeys = new Set<string>(["date", "syncedAt"] satisfies MetricKey[])
 
 // Merges imported or synced days into the stored ones within the caller's
@@ -34,15 +99,16 @@ const rowKeys = new Set<string>(["date", "syncedAt"] satisfies MetricKey[])
 // files (for example only workout.csv) keeps the other metrics.
 //
 // `fromExport` also protects newer values from an older export, whose last
-// day is often incomplete: where source times cannot decide, an export that
-// ends earlier than the stored values of a metric only fills their gaps.
+// day is often incomplete: where source times cannot decide, a file that ends
+// earlier than the stored values from the same kind of file only fills their
+// gaps. A sync always has the latest values, so nothing protects against it.
 //
 // Returns how many days kept a stored value that the incoming data disagreed
 // with.
 export async function writeDailyMetrics(
   tx: Pick<PhiboTables, "dailyMetrics" | "importRuns">,
   incomingRows: DailyMetricRow[],
-  { fromExport, workoutSpan }: { fromExport: boolean; workoutSpan?: DateSpan | null }
+  { fromExport, workoutSpans = [] }: { fromExport: boolean; workoutSpans?: DateSpan[] }
 ) {
   const storedRows = await tx.dailyMetrics.toArray()
   const rowsByDate = new Map(storedRows.map((row) => [row.date, row]))
@@ -52,7 +118,7 @@ export async function writeDailyMetrics(
 
   for (const incoming of incomingRows) {
     const stored = rowsByDate.get(incoming.date)
-    const merged = stored ? mergeRows(stored, incoming, olderKeys) : { row: incoming, kept: false }
+    const merged = stored ? mergeRows(stored, incoming, olderKeys, fromExport) : { row: incoming, kept: false }
 
     rowsByDate.set(incoming.date, merged.row)
     changedDates.add(incoming.date)
@@ -60,10 +126,10 @@ export async function writeDailyMetrics(
   }
 
   const spans = (await tx.importRuns.toArray()).flatMap((run) =>
-    run.status === "success" && run.workoutSpan ? [run.workoutSpan] : []
+    run.status === "success" ? (run.workoutSpans ?? []) : []
   )
 
-  if (workoutSpan) spans.push(workoutSpan)
+  spans.push(...workoutSpans)
 
   for (const row of rowsByDate.values()) {
     if (needsWorkoutZeros(row, spans)) {
@@ -79,14 +145,21 @@ export async function writeDailyMetrics(
   return keptDays
 }
 
-// The metrics whose last value in the export is older than the last stored
-// one. Compared per metric, because a partial import can hold any subset.
+// The metrics of every file that ends earlier in the export than in the
+// stored data.
 function findOlderKeys(storedRows: DailyMetricRow[], incomingRows: DailyMetricRow[]) {
   const storedEnds = getLastDates(storedRows)
+  const incomingEnds = getLastDates(incomingRows)
+  const getFileEnd = (ends: Map<string, string>, key: string) =>
+    (sourceFileByKey.get(key) ?? [key]).reduce((last, fileKey) => {
+      const end = ends.get(fileKey) ?? ""
+
+      return end > last ? end : last
+    }, "")
 
   return new Set(
-    Array.from(getLastDates(incomingRows)).flatMap(([key, end]) =>
-      end < (storedEnds.get(key) ?? "") ? [key] : []
+    [...incomingEnds.keys()].filter(
+      (key) => getFileEnd(incomingEnds, key) < getFileEnd(storedEnds, key)
     )
   )
 }
@@ -105,9 +178,16 @@ function getLastDates(rows: DailyMetricRow[]) {
   return lastDates
 }
 
-function mergeRows(stored: DailyMetricRow, incoming: DailyMetricRow, olderKeys: Set<string>) {
+function mergeRows(
+  stored: DailyMetricRow,
+  incoming: DailyMetricRow,
+  olderKeys: Set<string>,
+  fromExport: boolean
+) {
   const row: Record<string, unknown> = { ...stored }
-  const sessionAge = compareTimes(incoming.sourceUpdatedAt, stored.sourceUpdatedAt)
+  const sessionAge = fromExport
+    ? compareTimes(incoming.sourceUpdatedAt, stored.sourceUpdatedAt)
+    : 0
   let kept = false
 
   for (const [key, value] of Object.entries(incoming)) {
@@ -117,7 +197,7 @@ function mergeRows(stored: DailyMetricRow, incoming: DailyMetricRow, olderKeys: 
 
     const isOlder =
       !rowKeys.has(key) &&
-      (sleepSessionKeys.has(key) && sessionAge !== 0 ? sessionAge < 0 : olderKeys.has(key))
+      (sleepSessionKeySet.has(key) && sessionAge !== 0 ? sessionAge < 0 : olderKeys.has(key))
 
     if (isOlder && row[key] != null) {
       kept ||= key !== "sourceUpdatedAt" && row[key] !== value
