@@ -104,7 +104,10 @@ export interface ExploreMetricDefinition {
   // and past-noon clock hours, which are legitimately unbounded.
   domainMax?: number
   domainMin?: number
-  higherIsBetter: boolean
+  // Null where neither direction is better in general, like the breathing
+  // rate or the time you woke up. Such a metric shows its gap and badge
+  // without a good or bad tone.
+  higherIsBetter: boolean | null
   key: ExploreMetricKey
   label: string
   // Slow-moving metrics (weeks-scale outcomes) opt out of day-level tag
@@ -167,7 +170,6 @@ export interface ExploreMetricImpact {
   otherCount: number
   taggedAverage: number | null
   taggedCount: number
-  toneDelta: number | null
 }
 
 const metricKeys: MetricKey[] = [
@@ -226,7 +228,7 @@ export const exploreMetricDefinitions: ExploreMetricDefinition[] = [
   {
     category: "Activity",
     domainMin: 0,
-    higherIsBetter: true,
+    higherIsBetter: null,
     key: "targetCalories",
     label: "Target calories",
     unit: "cal"
@@ -352,7 +354,7 @@ export const exploreMetricDefinitions: ExploreMetricDefinition[] = [
     category: "Readiness",
     deltaDecimals: 2,
     domainMin: 0,
-    higherIsBetter: true,
+    higherIsBetter: null,
     key: "averageBreath",
     label: "Breathing rate",
     unit: "br/min"
@@ -423,7 +425,7 @@ export const exploreMetricDefinitions: ExploreMetricDefinition[] = [
     category: "Sleep",
     displayAsHours: true,
     domainMin: 0,
-    higherIsBetter: false,
+    higherIsBetter: null,
     key: "timeInBedMinutes",
     label: "Time in bed",
     unit: "min"
@@ -438,14 +440,14 @@ export const exploreMetricDefinitions: ExploreMetricDefinition[] = [
   },
   {
     category: "Sleep",
-    higherIsBetter: false,
+    higherIsBetter: null,
     key: "bedtimeStartHour",
     label: "Bedtime",
     unit: "h"
   },
   {
     category: "Sleep",
-    higherIsBetter: false,
+    higherIsBetter: null,
     key: "bedtimeEndHour",
     label: "Wake time",
     unit: "h"
@@ -1000,8 +1002,11 @@ export function calculateExploreMetricImpacts(
         : definition.deltaDecimals === 2
           ? roundToTwo(rawDelta)
           : roundToOne(rawDelta)
-    const toneDelta =
-      rawDelta === null ? null : metricToneDelta(definition, rawDelta)
+    // Signed so that positive is good. A neutral metric keeps the plain sign.
+    const signedDelta =
+      rawDelta === null || definition.higherIsBetter !== false
+        ? rawDelta
+        : -rawDelta
     const deviation = pooledStandardDeviation(
       taggedDays.map((day) => day[definition.key]),
       otherDays.map((day) => day[definition.key])
@@ -1010,15 +1015,14 @@ export function calculateExploreMetricImpacts(
     return {
       delta,
       effectSize:
-        toneDelta === null || deviation === null
+        signedDelta === null || deviation === null
           ? null
-          : roundToTwo(toneDelta / deviation),
+          : roundToTwo(signedDelta / deviation),
       metric: definition,
       otherAverage,
       otherCount: otherDays.length,
       taggedAverage,
-      taggedCount: taggedDays.length,
-      toneDelta
+      taggedCount: taggedDays.length
     }
   })
 }
@@ -1028,13 +1032,6 @@ export function getExploreMetric(key: ExploreMetricKey) {
     exploreMetricDefinitions.find((definition) => definition.key === key) ??
     exploreMetricDefinitions[0]
   )
-}
-
-function metricToneDelta(
-  metric: ExploreMetricDefinition,
-  delta: number
-) {
-  return metric.higherIsBetter ? delta : -delta
 }
 
 function groupTagsByDate(tags: TagEntryRow[]) {

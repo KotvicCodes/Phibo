@@ -107,6 +107,16 @@ export function impactEffectTone(
   return strong ? "negative" : "warning"
 }
 
+// Metrics without a better direction are never shown as good or bad.
+export function impactRowTone(
+  row: ExploreMetricImpact,
+  impacts: ExploreMetricImpact[]
+) {
+  return row.metric.higherIsBetter === null
+    ? "neutral"
+    : impactEffectTone(row.effectSize, impacts)
+}
+
 export function impactWidth(
   row: ExploreMetricImpact,
   impacts: ExploreMetricImpact[]
@@ -143,6 +153,9 @@ export function groupExploreImpacts(
 // it falls back to the largest effect outright, so the group still names a
 // headline rather than going blank.
 //
+// Metrics without a better direction cannot headline, because the headline
+// says whether the category got better or worse.
+//
 // A selection matching a single day yields no effect size anywhere (one
 // observation has no spread), and there is no honest way to name a
 // strongest metric across different units without one, so the group
@@ -155,9 +168,9 @@ function strongestExploreImpact(
     const level = confidence?.get(row.metric.key)?.level
     return level === "medium" || level === "high"
   }
-  return (
-    largestEffect(rows.filter(trusted)) ?? largestEffect(rows)
-  )
+  const directed = rows.filter((row) => row.metric.higherIsBetter !== null)
+
+  return largestEffect(directed.filter(trusted)) ?? largestEffect(directed)
 }
 
 function largestEffect(rows: ExploreMetricImpact[]) {

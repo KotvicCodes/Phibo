@@ -112,8 +112,7 @@ describe("Explore delta precision", () => {
     otherAverage: null,
     otherCount: 0,
     taggedAverage: null,
-    taggedCount: 0,
-    toneDelta: null
+    taggedCount: 0
   })
 
   it("shows two decimals for metrics whose spread is below one unit", () => {
