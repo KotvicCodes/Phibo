@@ -12,6 +12,7 @@ function model(values: number[]): TimelineModel {
   const start = Date.UTC(2025, 0, 1)
   const points = values.map((y, index) => ({
     date: new Date(start + index * dayMs).toISOString().slice(0, 10),
+    shownDate: new Date(start + index * dayMs).toISOString().slice(0, 10),
     matches: index % 2 === 0,
     tags: [],
     x: start + index * dayMs,

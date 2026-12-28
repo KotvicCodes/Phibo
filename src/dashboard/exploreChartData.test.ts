@@ -194,6 +194,7 @@ describe("scatter model", () => {
 describe("day descriptions", () => {
   const point = {
     date: "2026-03-05",
+    shownDate: "2026-03-05",
     matches: true,
     tags: ["zeta", "Alpha"],
     x: 0,
@@ -206,6 +207,21 @@ describe("day descriptions", () => {
       rows: [{ label: "Sleep score", value: "82" }],
       tags: ["Alpha", "Zeta"]
     })
+  })
+
+  it("dates activity on the day it happened, not on its night (#48)", () => {
+    const steps = getExploreMetric("steps")
+    const night = day("2026-03-05", 80)
+    night.metric.steps = 9000
+    const [activity] = buildTimelineModel([night], steps).points
+    const [sleep] = buildTimelineModel([night], sleepScore).points
+
+    expect(activity.date).toBe("2026-03-05")
+    expect(activity.x).toBe(new Date("2026-03-04T12:00:00").getTime())
+    expect(tooltipContent(activity, []).date).toBe("Mar 4, 2026")
+    expect(tooltipContent(sleep, []).date).toBe("Mar 5, 2026")
+    expect(buildScatterModel([night], steps, sleepScore).points[0].shownDate).toBe("2026-03-05")
+    expect(buildScatterModel([night], steps, steps).points[0].shownDate).toBe("2026-03-04")
   })
 
   it("speaks a day with tag counts in words", () => {

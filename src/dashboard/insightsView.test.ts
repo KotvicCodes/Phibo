@@ -63,13 +63,13 @@ describe("insights discoveries", () => {
     const view = mountComponent(
       document.createElement("div"),
       createInsightsView,
-      { ...base, analysisMetrics: first, dailyMetrics: first }
+      { ...base, analysisMetrics: first, dailyMetrics: first, storedMetrics: first }
     )
 
     expect(discoveryModels.at(-1)).toBe(cachedModel)
 
     const next = [day("2025-01-01"), day("2025-01-02")]
-    view.update({ ...base, analysisMetrics: next, dailyMetrics: next })
+    view.update({ ...base, analysisMetrics: next, dailyMetrics: next, storedMetrics: next })
     await Promise.resolve()
 
     expect(discoveryModels.at(-1)).toBeNull()
@@ -88,10 +88,10 @@ describe("insights discoveries", () => {
     const view = mountComponent(
       document.createElement("div"),
       createInsightsView,
-      { ...base, analysisMetrics: first, dailyMetrics: first }
+      { ...base, analysisMetrics: first, dailyMetrics: first, storedMetrics: first }
     )
     const next = [day("2025-01-01"), day("2025-01-02")]
-    view.update({ ...base, analysisMetrics: next, dailyMetrics: next })
+    view.update({ ...base, analysisMetrics: next, dailyMetrics: next, storedMetrics: next })
     await Promise.resolve()
 
     // The readiness fit is queued only after the sleep fit, so it runs last.

@@ -4,6 +4,7 @@ import type {
   TagEntryRow
 } from "../lib/db/types"
 import { getRangeEnd } from "../lib/calendarDate"
+import { daytimeMetricKeys } from "../lib/analysis/correlations"
 import { canonicalizeTagEntries } from "../lib/tags/identity"
 import { formatDate, formatMonth, shiftDate } from "./format"
 import { scoreRangeTone, type ScoreRangeTone } from "./scoreTones"
@@ -103,6 +104,58 @@ export function getEffectiveTagEntries(
       date: timingMode === "sameDay" ? shiftDate(date, 1) : date
     }))
   )
+}
+
+// Pairs each night with the day before it: the row of a date keeps its sleep
+// and readiness, and takes activity, stress, and recovery time from the
+// previous date. getEffectiveTagEntries puts a tag on the date its night
+// ended in both timing modes, so the tag then meets the day it was about
+// (#48). Only for the analysis views; a list of days keeps the stored rows.
+//
+// The latest day gets a row before its night exists, so its tags count.
+export function pairNightsWithPreviousDay(
+  metrics: DailyMetricRow[]
+): DailyMetricRow[] {
+  const rowByDate = new Map(metrics.map((row) => [row.date, row]))
+  const dates = new Set(rowByDate.keys())
+
+  for (const row of metrics) {
+    if (daytimeMetricKeys.some((key) => row[key] != null)) {
+      dates.add(shiftDate(row.date, 1))
+    }
+  }
+
+  return [...dates].sort().map((date) => {
+    const day = rowByDate.get(shiftDate(date, -1))
+    const paired = { ...(rowByDate.get(date) ?? emptyNight(date)) }
+
+    for (const key of daytimeMetricKeys) {
+      paired[key] = day?.[key] ?? null
+    }
+
+    return paired
+  })
+}
+
+function emptyNight(date: string): DailyMetricRow {
+  return {
+    date,
+    sleepScore: null,
+    readinessScore: null,
+    activityScore: null,
+    hrvBalance: null,
+    averageHrv: null,
+    restingHeartRate: null,
+    sleepEfficiency: null,
+    sleepLatencyMinutes: null,
+    deepSleepMinutes: null,
+    remSleepMinutes: null,
+    totalSleepMinutes: null,
+    bedtimeStart: null,
+    bedtimeEnd: null,
+    sourceUpdatedAt: null,
+    syncedAt: ""
+  }
 }
 
 // The Oura export can log the same tag several times on one day. Chips are

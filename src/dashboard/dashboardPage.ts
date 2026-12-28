@@ -48,6 +48,7 @@ import { exploreTagsSettingKey, renameSavedTagList } from "./storedSettings"
 import {
   getEffectiveTagEntries,
   getTaggedMetricDates,
+  pairNightsWithPreviousDay,
   reconcileSessionDeletedRows,
   reconcileTagFilter,
   type TagTimingMode
@@ -165,10 +166,14 @@ export function createDashboardPage(
 
   const getEffectiveEntries = memo(getEffectiveTagEntries)
   const getTaggedDates = memo(getTaggedMetricDates)
-  const getAnalysisDailyMetrics = memo(
-    (metrics: DailyMetricRow[], exclude: boolean, tagged: Set<string>) =>
-      exclude ? metrics.filter((day) => tagged.has(day.date)) : metrics
-  )
+  const getPairedMetrics = memo(pairNightsWithPreviousDay)
+  const filterTaggedDays = (
+    metrics: DailyMetricRow[],
+    exclude: boolean,
+    tagged: Set<string>
+  ) => (exclude ? metrics.filter((day) => tagged.has(day.date)) : metrics)
+  const getAnalysisDailyMetrics = memo(filterTaggedDays)
+  const getAnalyzedDays = memo(filterTaggedDays)
   const getAvailableTagList = memo((entries: TagEntryRow[]) =>
     sortTagsForDisplay(getAvailableTags(entries))
   )
@@ -777,6 +782,7 @@ export function createDashboardPage(
   function createView(
     viewId: DashboardView,
     analysisDailyMetrics: DailyMetricRow[],
+    pairedMetrics: DailyMetricRow[],
     effectiveTagEntries: TagEntryRow[],
     availableTags: string[],
     tagNightCounts: Map<string, number>
@@ -801,7 +807,8 @@ export function createDashboardPage(
       return use(createInsightsView, {
         analysisMetrics: analysisDailyMetrics,
         analysisEntries: effectiveTagEntries,
-        dailyMetrics,
+        dailyMetrics: pairedMetrics,
+        storedMetrics: dailyMetrics,
         today,
         selectedInsightKey,
         setSelectedInsightKey: (key: string) => {
@@ -815,7 +822,7 @@ export function createDashboardPage(
       return use(createExploreView, {
         analysisMetrics: analysisDailyMetrics,
         analysisEntries: effectiveTagEntries,
-        dailyMetrics,
+        dailyMetrics: pairedMetrics,
         availableTags,
         tagsLoaded,
         tagNightCounts,
@@ -841,7 +848,7 @@ export function createDashboardPage(
       return use(createOptimalView, {
         analysisMetrics: analysisDailyMetrics,
         analysisEntries: effectiveTagEntries,
-        dailyMetrics
+        dailyMetrics: pairedMetrics
       })
     }
 
@@ -879,6 +886,12 @@ export function createDashboardPage(
       })
     }
 
+    const analyzedDayCount = getAnalyzedDays(
+      dailyMetrics,
+      excludeUntaggedDays,
+      getTaggedDates(effectiveTagEntries)
+    ).length
+
     return use(createSettingsView, {
       supportsApiSync,
       dailyMetrics,
@@ -890,9 +903,8 @@ export function createDashboardPage(
       tagTimingMode,
       exploreFavoriteMetrics,
       exploreHiddenMetrics,
-      analysisDayCount: analysisDailyMetrics.length,
-      excludedUntaggedDayCount:
-        dailyMetrics.length - analysisDailyMetrics.length,
+      analysisDayCount: analyzedDayCount,
+      excludedUntaggedDayCount: dailyMetrics.length - analyzedDayCount,
       updateExcludeUntaggedDays,
       updateShowTagCounts,
       updateTagTimingMode,
@@ -918,6 +930,7 @@ export function createDashboardPage(
   // count, so nothing of the old view's DOM is reused.
   function renderView(
     analysisDailyMetrics: DailyMetricRow[],
+    pairedMetrics: DailyMetricRow[],
     effectiveTagEntries: TagEntryRow[],
     availableTags: string[],
     tagNightCounts: Map<string, number>
@@ -926,6 +939,7 @@ export function createDashboardPage(
     const { component, props } = createView(
       activeView,
       analysisDailyMetrics,
+      pairedMetrics,
       effectiveTagEntries,
       availableTags,
       tagNightCounts
@@ -1011,8 +1025,9 @@ export function createDashboardPage(
   function render(): Child {
     const hasLocalData = dailyMetrics.length > 0
     const effectiveTagEntries = getEffectiveEntries(tagEntries, tagTimingMode)
+    const pairedMetrics = getPairedMetrics(dailyMetrics)
     const analysisDailyMetrics = getAnalysisDailyMetrics(
-      dailyMetrics,
+      pairedMetrics,
       excludeUntaggedDays,
       getTaggedDates(effectiveTagEntries)
     )
@@ -1105,6 +1120,7 @@ export function createDashboardPage(
       !isDataUnreadable &&
         renderView(
           analysisDailyMetrics,
+          pairedMetrics,
           effectiveTagEntries,
           availableTags,
           tagNightCounts

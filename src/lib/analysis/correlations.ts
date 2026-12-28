@@ -775,6 +775,15 @@ export const exploreMetricDefinitions: ExploreMetricDefinition[] = [
     unit: "pts"
   }
 ]
+// Metrics Oura measures over the calendar day itself. All others describe the
+// night that ended on their date, or a slow trend.
+export const daytimeMetricKeys: ExploreMetricKey[] = [
+  ...exploreMetricDefinitions
+    .filter((definition) => definition.category === "Activity")
+    .map((definition) => definition.key),
+  "stressHighMinutes",
+  "recoveryHighMinutes"
+]
 const primaryInsightMetrics: PrimaryInsightMetric[] = [
   "sleepScore",
   "readinessScore"

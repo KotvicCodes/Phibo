@@ -73,10 +73,13 @@ export interface InsightsViewProps {
   // elsewhere cost nothing here and a fresh mount picks up the latest data.
   analysisMetrics: DailyMetricRow[]
   analysisEntries: TagEntryRow[]
-  // Fallback for the discovery anchor date when the analysis sample is
-  // empty: the newest imported day. Manual exports lag behind today, so the
-  // anchor sticks to the last day with data.
+  // The full history, for the model.
   dailyMetrics: DailyMetricRow[]
+  // The rows as stored, for the weekly score cards and the discovery anchor
+  // date. Manual exports lag behind today, so the anchor sticks to the last
+  // day with data. In the other two, a row holds the activity of the day
+  // before.
+  storedMetrics: DailyMetricRow[]
   today: string
   // Owned by the dashboard so the selection survives switching views.
   selectedInsightKey: string
@@ -782,10 +785,10 @@ export function createInsightsView(
       allInsights.find(
         (insight) => insightKey(insight) === props.selectedInsightKey
       ) ?? allInsights[0]
+    const lastStoredDate = props.storedMetrics.at(-1)?.date ?? props.today
+    const lastAnalyzedDate = analysisMetrics.at(-1)?.date ?? lastStoredDate
     const latestMetricDate =
-      analysisMetrics.at(-1)?.date ??
-      dailyMetrics.at(-1)?.date ??
-      props.today
+      lastAnalyzedDate < lastStoredDate ? lastAnalyzedDate : lastStoredDate
     const discoveries = getDiscoveries(analysisEntries, latestMetricDate)
     const selectedComparisons = selectedInsight
       ? getSelectedComparisons(
@@ -827,7 +830,7 @@ export function createInsightsView(
     // so they read every imported day: the exclude-untagged setting would
     // otherwise count excluded days as unscored and anchor the window on
     // the latest tagged day instead of the latest day with data.
-    const summaries = getSummaries(dailyMetrics, props.today)
+    const summaries = getSummaries(props.storedMetrics, props.today)
 
     return [
       h(

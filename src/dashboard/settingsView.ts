@@ -954,7 +954,7 @@ export function createSettingsView(
             h(
               "p",
               null,
-              "Oura sleep dates usually refer to the morning the night ended. If you tag the next morning, keep Morning tagging. If you tag during the day before sleep, choose Same-day tagging."
+              "Oura sleep dates usually refer to the morning the night ended. If you tag the next morning, keep Morning tagging. If you tag during the day before sleep, choose Same-day tagging. Either way, Phibo compares a tag with that night, and with the activity, stress, and recovery time of the day before it."
             )
           ),
           " ",

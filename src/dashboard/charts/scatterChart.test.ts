@@ -12,7 +12,7 @@ const model: ScatterModel = {
   yAxisLabel: "Y",
   xBounds: { min: 0, max: 100 } as ScatterModel["xBounds"],
   yBounds: { min: 0, max: 100 } as ScatterModel["yBounds"],
-  points: [{ date: "2025-01-01", matches: true, tags: [], x: 50, y: 50 }],
+  points: [{ date: "2025-01-01", shownDate: "2025-01-01", matches: true, tags: [], x: 50, y: 50 }],
   trends: []
 }
 
