@@ -55,13 +55,13 @@ Neither version encrypts its database, so protect it with your computer's disk e
 
 The desktop app has the same views as the extension. To move over:
 
-1. In the extension, export a tag backup from **Settings**.
+1. In the extension, close any other Phibo tabs, then export a tag backup from **Settings**.
 2. In the desktop app, restore that backup from **Settings** first.
 3. Then import your Oura export ZIP. In the other order, tags you renamed and notes you edited go back to Oura's version.
 
 The two keep separate databases, and settings such as Optimal overrides do not move. The app has no automatic updates, because it never goes online: install a newer version over the old one and your data stays.
 
-Installers for macOS, Windows, and Debian or Ubuntu are built by every CI run as `phibo-desktop-*` artifacts. They are not signed with a paid developer certificate yet, so the first launch takes an extra step:
+Installers for macOS, Windows, and Debian or Ubuntu are the `phibo-desktop-*` artifacts of the [CI runs on `main`](https://github.com/KotvicCodes/Phibo/actions/workflows/ci.yml?query=branch%3Amain). Install only those. Pull requests produce `untrusted-test-build-*` artifacts, which can contain code nobody has reviewed. The installers are not signed with a paid developer certificate yet, so the first launch takes an extra step:
 
 - **macOS:** try to open Phibo, then choose **Open Anyway** in System Settings, Privacy & Security.
 - **Windows:** in the SmartScreen warning, choose **More info**, then **Run anyway**.

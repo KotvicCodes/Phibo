@@ -120,10 +120,12 @@ jobs:
       - name: Test the app and its security rules
         shell: bash
         run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} npm run test:desktop
+      # Anyone can open a pull request, so its installers must not look like
+      # the ones the README tells people to install.
       - name: Upload installers
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: phibo-desktop-${{ matrix.name }}
+          name: ${{ github.ref == 'refs/heads/main' && 'phibo-desktop' || 'untrusted-test-build' }}-${{ matrix.name }}
           path: ${{ matrix.installer }}
           if-no-files-found: error
           retention-days: 7
