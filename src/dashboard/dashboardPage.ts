@@ -930,12 +930,7 @@ export function createDashboardPage(
             h("p", { class: "dashboard-eyebrow" }, "Phibo")
           ),
           " ",
-          h(
-            "h1",
-            null,
-            h("span", { class: "dashboard-oura-o" }, "O"),
-            "ura Patterns"
-          )
+          h("h1", null, "Ōura Patterns")
         ),
         " ",
         h(
