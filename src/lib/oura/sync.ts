@@ -3,11 +3,13 @@ import { writeIncomingTagEntries } from "../tags/store"
 import { fetchOuraCollection, OuraApiError } from "./client"
 import { assertImportRunActive, ImportRunCancelledError } from "./importRun"
 import {
+  getRecordDay,
   mapTagEntries,
   mergeDailyMetrics,
   mergeWithStoredRow,
   type OuraDailyActivity,
   type OuraDailySummary,
+  type OuraRecord,
   type OuraSleepSession,
   type OuraTag
 } from "./normalizer"
@@ -38,45 +40,73 @@ export async function syncOuraRange(
   try {
     await options.beforeFetch?.()
 
-    const [dailySleep, dailyReadiness, dailyActivity, sleepSessions, tags] =
-      await Promise.all([
-        fetchOuraCollection<OuraDailySummary>(accessToken, "daily_sleep", {
-          start_date: startDate,
-          end_date: endDate
-        }),
-        fetchOuraCollection<OuraDailySummary>(accessToken, "daily_readiness", {
-          start_date: startDate,
-          end_date: endDate
-        }),
-        fetchOuraCollection<OuraDailyActivity>(accessToken, "daily_activity", {
-          start_date: startDate,
-          end_date: endDate
-        }),
-        fetchOuraCollection<OuraSleepSession>(accessToken, "sleep", {
-          start_date: startDate,
-          end_date: endDate
-        }),
-        // The enhanced tag collection matches the shape file imports use
-        // (custom names and tag type codes); the legacy "tag" collection
-        // stores labels differently.
-        fetchOuraCollection<OuraTag>(accessToken, "enhanced_tag", {
-          start_date: startDate,
-          end_date: endDate
-        })
-      ])
+    // Oura leaves out the end date itself, so ask for one day more and drop
+    // anything after the chosen range in case a collection does include it.
+    const range = { start_date: startDate, end_date: getNextDay(endDate) }
+    const skippedCollections: string[] = []
+    const required = async <T extends OuraRecord>(path: string) =>
+      (await fetchOuraCollection<T>(accessToken, path, range)).filter(
+        (record) => (getRecordDay(record) ?? "") <= endDate
+      )
+    // Oura answers 403 for a collection whose scope the user did not grant
+    // (or one their membership does not include). Those are skipped so the
+    // rest of the sync still lands; the core scores and tags stay required.
+    const optional = async <T extends OuraRecord>(path: string) => {
+      try {
+        return await required<T>(path)
+      } catch (error) {
+        if (error instanceof OuraApiError && error.status === 403) {
+          skippedCollections.push(path)
+          return []
+        }
+
+        throw error
+      }
+    }
+
+    const [
+      dailySleep,
+      dailyReadiness,
+      dailyActivity,
+      sleepSessions,
+      // The enhanced tag collection matches the shape file imports use
+      // (custom names and tag type codes); the legacy "tag" collection
+      // stores labels differently.
+      tags,
+      dailySpo2,
+      dailyStress,
+      dailyResilience,
+      cardiovascularAge,
+      vo2Max,
+      workouts
+    ] = await Promise.all([
+      required<OuraDailySummary>("daily_sleep"),
+      required<OuraDailySummary>("daily_readiness"),
+      required<OuraDailyActivity>("daily_activity"),
+      required<OuraSleepSession>("sleep"),
+      required<OuraTag>("enhanced_tag"),
+      optional<OuraDailySummary>("daily_spo2"),
+      optional<OuraDailySummary>("daily_stress"),
+      optional<OuraDailySummary>("daily_resilience"),
+      optional<OuraDailySummary>("daily_cardiovascular_age"),
+      optional<OuraDailySummary>("vO2_max"),
+      optional<OuraDailySummary>("workout")
+    ])
 
     const dailyMetrics = mergeDailyMetrics({
-      cardiovascularAge: [],
+      cardiovascularAge,
       dailyActivity,
       dailyReadiness,
-      dailyResilience: [],
+      dailyResilience,
       dailySleep,
-      dailySpo2: [],
-      dailyStress: [],
+      dailySpo2,
+      dailyStress,
       sleepSessions,
+      // The API has no smoothed series; the per-day value fills the field.
       smoothedCardiovascularAge: [],
-      vo2Max: [],
-      workouts: []
+      vo2Max,
+      workouts,
+      workoutsCovered: !skippedCollections.includes("workout")
     })
     const tagEntries = mapTagEntries(tags)
 
@@ -86,10 +116,9 @@ export async function syncOuraRange(
       async (tx) => {
         await assertImportRunActive(tx, importRunId)
 
-        // Merge into any previously stored rows: a sync only fetches a few
-        // collections, so putting whole rows would null out file-only
-        // fields (SpO2, stress, resilience, cardiovascular age, VO2 max,
-        // workouts) from an earlier import.
+        // Merge into any previously stored rows, so a sync that skipped a
+        // collection (or a day missing from the API) does not null out
+        // fields from an earlier file import.
         const storedRows = await tx.dailyMetrics.bulkGet(
           dailyMetrics.map((metric) => metric.date)
         )
@@ -113,6 +142,7 @@ export async function syncOuraRange(
 
     return {
       dailyMetrics,
+      skippedCollections,
       tagEntries
     }
   } catch (error) {
@@ -133,4 +163,12 @@ export async function syncOuraRange(
 
     throw error
   }
+}
+
+function getNextDay(day: string) {
+  const date = new Date(`${day}T00:00:00.000Z`)
+
+  date.setUTCDate(date.getUTCDate() + 1)
+
+  return date.toISOString().slice(0, 10)
 }

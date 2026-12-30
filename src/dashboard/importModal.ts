@@ -2,6 +2,7 @@ import type { AuthTokenRow } from "../lib/db/types"
 import type { Component } from "../ui/component"
 import { action, h } from "../ui/dom"
 import { trapFocus } from "./focusTrap"
+import { OURA_APPLICATIONS_URL, OURA_SYNC_SCOPES } from "../lib/oura/oauth"
 import { formatConnectionDate } from "./format"
 import "./importModal.css"
 
@@ -12,12 +13,16 @@ export interface ImportModalProps {
   isOuraConnected: boolean
   isEditingToken: boolean
   savedOuraToken: AuthTokenRow | null
+  hasLegacyToken: boolean
   isSyncing: boolean
   syncMessage: string
-  accessToken: string
+  clientId: string
+  clientSecret: string
+  redirectUri: string
   startDate: string
   endDate: string
-  setAccessToken: (value: string) => void
+  setClientId: (value: string) => void
+  setClientSecret: (value: string) => void
   setStartDate: (value: string) => void
   setEndDate: (value: string) => void
   onClose: () => void
@@ -25,11 +30,12 @@ export interface ImportModalProps {
   onConnect: () => void
   onSync: () => void
   onDisconnect: () => void
-  onChangeKey: () => void
-  onCancelKeyChange: () => void
+  onChangeConnection: () => void
+  onCancelConnectionChange: () => void
 }
 
-const ouraKeysUrl = "https://cloud.ouraring.com/personal-access-tokens"
+const ouraApplicationsUrl = OURA_APPLICATIONS_URL
+const requestedScopes = OURA_SYNC_SCOPES.join(" ")
 
 function inputValue(event: Event) {
   return (event.currentTarget as HTMLInputElement).value
@@ -91,10 +97,10 @@ export function createImportModal(
     )
   }
 
-  function keysLink(text: string) {
+  function applicationsLink(text: string) {
     return h(
       "a",
-      { href: ouraKeysUrl, target: "_blank", rel: "noreferrer" },
+      { href: ouraApplicationsUrl, target: "_blank", rel: "noreferrer" },
       text
     )
   }
@@ -109,17 +115,21 @@ export function createImportModal(
         h(
           "div",
           null,
-          h("span", null, "Saved key"),
+          h("span", null, "Connected"),
           " ",
-          h("strong", { "aria-label": "Oura key is hidden" }, "•••• •••• ••••")
+          h("strong", null, formatConnectionDate(token.lastValidatedAt))
         ),
         " ",
         h(
           "div",
           null,
-          h("span", null, "Validated"),
+          h("span", null, "Access renews"),
           " ",
-          h("strong", null, formatConnectionDate(token.lastValidatedAt))
+          h(
+            "strong",
+            null,
+            token.refreshToken ? "Automatically" : formatConnectionDate(token.expiresAt)
+          )
         ),
         " ",
         h(
@@ -155,9 +165,9 @@ export function createImportModal(
             {
               type: "button",
               class: "import-secondary",
-              on: { click: () => props.onChangeKey() }
+              on: { click: () => props.onChangeConnection() }
             },
-            "Change key"
+            "Reconnect"
           ),
           " ",
           h(
@@ -183,17 +193,64 @@ export function createImportModal(
         class: "import-sync-form",
         on: { submit: submitWith(() => props.onConnect()) }
       },
+      props.hasLegacyToken &&
+        h(
+          "p",
+          { class: "import-key-help" },
+          "Oura stopped accepting personal access tokens in December 2025. Connect an Oura application below to keep syncing."
+        ),
+      " ",
+      h(
+        "ol",
+        { class: "import-key-help import-oauth-steps" },
+        h(
+          "li",
+          null,
+          "Create an application in ",
+          applicationsLink("Oura API Applications"),
+          "."
+        ),
+        " ",
+        h(
+          "li",
+          null,
+          "Set its redirect URI to ",
+          props.redirectUri
+            ? h("code", { class: "import-redirect-uri" }, props.redirectUri)
+            : "the address shown in the Phibo extension",
+          " and enable the scopes ",
+          h("code", null, requestedScopes),
+          "."
+        ),
+        " ",
+        h("li", null, "Paste its client ID and secret, then connect.")
+      ),
+      " ",
       h(
         "label",
         null,
-        h("span", null, "Oura key"),
+        h("span", null, "Client ID"),
         " ",
         h("input", {
-          value: props.accessToken,
+          value: props.clientId,
+          type: "text",
+          autocomplete: "off",
+          spellcheck: "false",
+          on: { input: (event) => props.setClientId(inputValue(event)) }
+        })
+      ),
+      " ",
+      h(
+        "label",
+        null,
+        h("span", null, "Client secret"),
+        " ",
+        h("input", {
+          value: props.clientSecret,
           type: "password",
           autocomplete: "off",
-          placeholder: "Paste Oura personal access token",
-          on: { input: (event) => props.setAccessToken(inputValue(event)) }
+          placeholder: props.savedOuraToken?.source === "oauth" ? "Keep saved secret" : "",
+          on: { input: (event) => props.setClientSecret(inputValue(event)) }
         })
       ),
       " ",
@@ -210,26 +267,16 @@ export function createImportModal(
           props.isSyncing ? "Connecting" : "Connect & sync"
         ),
         " ",
-        props.savedOuraToken &&
+        props.savedOuraToken?.source === "oauth" &&
           h(
             "button",
             {
               type: "button",
               class: "import-secondary",
-              on: { click: () => props.onCancelKeyChange() }
+              on: { click: () => props.onCancelConnectionChange() }
             },
             "Cancel"
-          ),
-        " ",
-        keysLink("Open Oura keys")
-      ),
-      " ",
-      h(
-        "p",
-        { class: "import-key-help" },
-        "Find or create your key in ",
-        keysLink("Oura Cloud Personal Access Tokens"),
-        " and enable daily and tag access."
+          )
       ),
       " ",
       h("p", null, props.syncMessage)
@@ -375,7 +422,7 @@ export function createImportModal(
             class: "import-advanced-sync",
             open: props.isOuraConnected || props.isEditingToken
           },
-          h("summary", null, "Automatic sync with Oura key"),
+          h("summary", null, "Automatic sync with the Oura API"),
           " ",
           h(
             "div",
@@ -393,14 +440,14 @@ export function createImportModal(
                 "h2",
                 null,
                 props.isOuraConnected
-                  ? "Oura key saved on this device"
-                  : "Connect with your Oura key"
+                  ? "Oura connected on this device"
+                  : "Connect your Oura application"
               ),
               " ",
               h(
                 "p",
                 { class: "import-privacy-note" },
-                "Automatic sync stores your key locally. Import is the recommended path if you prefer not to grant API access."
+                "Your application's client ID, secret, and Oura tokens are stored only on this device and sent only to Oura. Import is the recommended path if you prefer not to grant API access."
               )
             ),
             " ",

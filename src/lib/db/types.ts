@@ -1,6 +1,7 @@
-type OuraScope =
+export type OuraScope =
   | "daily"
   | "email"
+  | "heart_health"
   | "heartrate"
   | "personal"
   | "session"
@@ -8,14 +9,22 @@ type OuraScope =
   | "tag"
   | "workout"
 
+// One row holds the Oura connection. "user_token" rows are personal access
+// tokens saved by earlier versions; Oura stopped accepting those in
+// December 2025, so only "oauth" rows count as connected. An OAuth row keeps
+// the user's own Oura application credentials beside the tokens, so an
+// expired access token can be renewed without asking again.
 export interface AuthTokenRow {
   id: "oura"
   accessToken: string
+  clientId?: string
+  clientSecret?: string
   expiresAt: string | null
   lastSyncedAt?: string | null
   lastValidatedAt?: string | null
+  refreshToken?: string | null
   scopes: OuraScope[]
-  source?: "user_token"
+  source?: "oauth" | "user_token"
   tokenType: "bearer"
   updatedAt: string
 }

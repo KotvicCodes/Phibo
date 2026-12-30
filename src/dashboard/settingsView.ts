@@ -1028,7 +1028,7 @@ export function createSettingsView(
             h(
               "p",
               null,
-              "Permanently remove all imported days, tags, and import history from this device, along with tag-based settings like Optimal overrides and saved tag selections. A saved Oura key is not affected. Use this to start fresh before re-importing an export."
+              "Permanently remove all imported days, tags, and import history from this device, along with tag-based settings like Optimal overrides and saved tag selections. A saved Oura connection is not affected. Use this to start fresh before re-importing an export."
             ),
             " ",
             deleteDataMessage &&
