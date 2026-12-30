@@ -68,3 +68,61 @@ jobs:
           path: build/chrome-mv3-prod.zip
           if-no-files-found: error
           retention-days: 7
+
+  desktop:
+    name: Desktop app (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-latest
+            executable: /opt/Phibo/phibo
+            installer: build/desktop-dist/*.deb
+          - name: macOS
+            os: macos-latest
+            executable: build/desktop-dist/mac-arm64/Phibo.app/Contents/MacOS/Phibo
+            installer: build/desktop-dist/*.dmg
+          - name: Windows
+            os: windows-latest
+            executable: build/desktop-dist/win-unpacked/Phibo.exe
+            installer: build/desktop-dist/*.exe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx install-electron
+      - name: Build and package
+        run: npm run package:desktop
+      # Tests the installed package as a user would run it, with Ubuntu's
+      # restriction on sandboxes still in place.
+      - name: Install the package
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y ./build/desktop-dist/*.deb
+      - name: Test the packaged app
+        shell: bash
+        env:
+          PHIBO_PACKAGED_APP: ${{ matrix.executable }}
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} npm run test:desktop -- packaged
+      - name: Allow the sandbox for an app that is not installed
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Test the app and its security rules
+        shell: bash
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} npm run test:desktop
+      # Anyone can open a pull request, so its installers must not look like
+      # the ones the README tells people to install.
+      - name: Upload installers
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ github.ref == 'refs/heads/main' && 'phibo-desktop' || 'untrusted-test-build' }}-${{ matrix.name }}
+          path: ${{ matrix.installer }}
+          if-no-files-found: error
+          retention-days: 7

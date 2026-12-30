@@ -23,6 +23,7 @@ function setup(overrides: Partial<SettingsViewProps> = {}) {
   const host = document.createElement("div")
   document.body.append(host)
   let props: SettingsViewProps = {
+    supportsApiSync: true,
     dailyMetrics: [], tagEntries: [], deletedTagRows: [], lastDedupeIds: [],
     excludeUntaggedDays: false, showTagCounts: false, tagTimingMode: "morning",
     exploreFavoriteMetrics: [], exploreHiddenMetrics: [], analysisDayCount: 0,
@@ -67,15 +68,15 @@ describe("settings tag operations", () => {
     const old = [entry("one"), entry("two")]
     const newer = [...old, entry("three")]
     await db.tagEntries.bulkPut(newer)
-    const pending = deferred<TagEntryRow[]>()
-    vi.spyOn(db.tagEntries, "getAllByIndex").mockReturnValue(pending.promise)
+    const pending = deferred<[TagEntryRow[], []]>()
+    vi.spyOn(db, "transaction").mockReturnValueOnce(pending.promise)
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test")
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
     const { button, update } = setup({ tagEntries: old })
     button("Remove 1 duplicates").click(); await Promise.resolve()
     button("Download backup, then remove").click()
     update({ tagEntries: newer }); await Promise.resolve()
-    pending.resolve(old)
+    pending.resolve([old, []])
     await vi.waitFor(async () => expect(await db.tagEntries.get("two")).toBeUndefined())
     expect(await db.tagEntries.get("three")).toBeDefined()
   })
@@ -107,6 +108,20 @@ describe("settings tag operations", () => {
     expect(buildBackup.mock.results[0].value).toMatchObject({
       tagEntries: [earlier, later], deletedTagIds: [deleted]
     })
+  })
+
+  it("exports a tag that another tab restores at the same moment", async () => {
+    await db.tagEntries.put(entry("moving"))
+    await store.deleteTagEntries(["moving"])
+    const buildBackup = vi.spyOn(backup, "buildTagBackup")
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test")
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
+    const { button } = setup({ tagEntries: [entry("other")] })
+    button("Export tags").click()
+    await store.restoreTagEntriesExact(["moving"])
+    await vi.waitFor(() => expect(buildBackup).toHaveBeenCalled())
+    const [active, deleted] = buildBackup.mock.calls[0]
+    expect([...active, ...deleted].map((row) => row.id)).toEqual(["moving"])
   })
 
   it("wipes all data stores, retains the API token, and cancels a pending restore", async () => {

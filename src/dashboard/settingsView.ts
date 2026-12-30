@@ -45,6 +45,7 @@ export interface SettingsViewState {
 }
 
 export interface SettingsViewProps extends SettingsViewState {
+  supportsApiSync: boolean
   // Analysis-shaping settings stay dashboard-owned: the dashboard restores
   // and persists them, and the analysis views consume them. This view only
   // renders the controls and reports interactions back.
@@ -148,8 +149,13 @@ export function createSettingsView(
   }
 
   async function downloadTagBackup() {
-    const allTagEntries = await db.tagEntries.getAllByIndex("date")
-    const allDeletedTagIds = await db.deletedTagIds.toArray()
+    // One transaction, so a tag that another tab deletes or restores meanwhile
+    // cannot be missing from both lists.
+    const [allTagEntries, allDeletedTagIds] = await db.transaction(
+      "r",
+      ["tagEntries", "deletedTagIds"],
+      (tx) => Promise.all([tx.tagEntries.getAllByIndex("date"), tx.deletedTagIds.toArray()])
+    )
     const backup = buildTagBackup(allTagEntries, allDeletedTagIds)
     const blob = new Blob([JSON.stringify(backup, null, 2)], {
       type: "application/json"
@@ -1028,7 +1034,9 @@ export function createSettingsView(
             h(
               "p",
               null,
-              "Permanently remove all imported days, tags, and import history from this device, along with tag-based settings like Optimal overrides and saved tag selections. A saved Oura key is not affected. Use this to start fresh before re-importing an export."
+              "Permanently remove all imported days, tags, and import history from this device, along with tag-based settings like Optimal overrides and saved tag selections. ",
+              props.supportsApiSync && "A saved Oura key is not affected. ",
+              "Use this to start fresh before re-importing an export."
             ),
             " ",
             deleteDataMessage &&

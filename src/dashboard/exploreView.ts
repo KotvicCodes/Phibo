@@ -1075,7 +1075,7 @@ export function createExploreView(
                     "p",
                     { class: "empty-state" },
                     availableTags.length === 0
-                      ? "Sync or add tags to explore patterns."
+                      ? "Import or add tags to explore patterns."
                       : "No tags match your search."
                   )
             )

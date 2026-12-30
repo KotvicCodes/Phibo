@@ -85,10 +85,15 @@ interface ActiveView {
   component: Component<never>
 }
 
+export interface DashboardPageProps {
+  // False where Phibo has no network access and only imports files.
+  supportsApiSync: boolean
+}
+
 export function createDashboardPage(
-  _props: Record<string, never>,
+  { supportsApiSync }: DashboardPageProps,
   invalidate: () => void
-): Component<Record<string, never>> {
+): Component<DashboardPageProps> {
   let accessToken = ""
   let activeView: DashboardView = "insights"
   let tagSortMode: TagSortMode = "alpha"
@@ -782,6 +787,7 @@ export function createDashboardPage(
     }
 
     return use(createSettingsView, {
+      supportsApiSync,
       dailyMetrics,
       tagEntries,
       deletedTagRows,
@@ -858,6 +864,7 @@ export function createDashboardPage(
 
   function importModalProps(hasLocalData: boolean): ImportModalProps {
     return {
+      supportsApiSync,
       hasLocalData,
       isImporting,
       importMessage,

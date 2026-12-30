@@ -7,5 +7,5 @@ import { mountComponent } from "../ui/component"
 mountComponent(
   document.getElementById("app") ?? document.body,
   createDashboardPage,
-  {}
+  { supportsApiSync: true }
 )

@@ -6,6 +6,7 @@ import { formatConnectionDate } from "./format"
 import "./importModal.css"
 
 export interface ImportModalProps {
+  supportsApiSync: boolean
   hasLocalData: boolean
   isImporting: boolean
   importMessage: string
@@ -236,6 +237,49 @@ export function createImportModal(
     )
   }
 
+  function apiSyncSection() {
+    return h(
+      "details",
+      {
+        class: "import-advanced-sync",
+        open: props.isOuraConnected || props.isEditingToken
+      },
+      h("summary", null, "Automatic sync with Oura key"),
+      " ",
+      h(
+        "div",
+        { class: "import-sync-strip compact" },
+        h(
+          "div",
+          null,
+          h(
+            "p",
+            { class: "section-kicker" },
+            props.isOuraConnected ? "Connected locally" : "Optional"
+          ),
+          " ",
+          h(
+            "h2",
+            null,
+            props.isOuraConnected
+              ? "Oura key saved on this device"
+              : "Connect with your Oura key"
+          ),
+          " ",
+          h(
+            "p",
+            { class: "import-privacy-note" },
+            "Automatic sync stores your key locally. Import is the recommended path if you prefer not to grant API access."
+          )
+        ),
+        " ",
+        props.isOuraConnected && props.savedOuraToken
+          ? connectedPanel(props.savedOuraToken)
+          : connectForm()
+      )
+    )
+  }
+
   function render() {
     return h(
       "div",
@@ -369,46 +413,7 @@ export function createImportModal(
           )
         ),
         " ",
-        h(
-          "details",
-          {
-            class: "import-advanced-sync",
-            open: props.isOuraConnected || props.isEditingToken
-          },
-          h("summary", null, "Automatic sync with Oura key"),
-          " ",
-          h(
-            "div",
-            { class: "import-sync-strip compact" },
-            h(
-              "div",
-              null,
-              h(
-                "p",
-                { class: "section-kicker" },
-                props.isOuraConnected ? "Connected locally" : "Optional"
-              ),
-              " ",
-              h(
-                "h2",
-                null,
-                props.isOuraConnected
-                  ? "Oura key saved on this device"
-                  : "Connect with your Oura key"
-              ),
-              " ",
-              h(
-                "p",
-                { class: "import-privacy-note" },
-                "Automatic sync stores your key locally. Import is the recommended path if you prefer not to grant API access."
-              )
-            ),
-            " ",
-            props.isOuraConnected && props.savedOuraToken
-              ? connectedPanel(props.savedOuraToken)
-              : connectForm()
-          )
-        )
+        props.supportsApiSync && apiSyncSection()
       )
     )
   }
