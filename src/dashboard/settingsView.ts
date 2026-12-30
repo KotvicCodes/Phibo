@@ -12,11 +12,13 @@ import {
   restoreTagBackupFile,
   TagBackupError
 } from "../lib/tags/backup"
+import { resolveUserTagLabel } from "../lib/tags/identity"
+import { importPhoneFile } from "../lib/tags/phoneImport"
+import { PhoneTransferError } from "../lib/tags/phoneTransfer"
 import {
   deleteTagEntries,
   findDuplicateTagEntryIds,
   renameTag,
-  resolveUserTagLabel,
   restoreTagEntriesExact
 } from "../lib/tags/store"
 import { listen, memo, type Component } from "../ui/component"
@@ -79,6 +81,9 @@ export function createSettingsView(
   let props = initialProps
   let tagBackupMessage = ""
   let isRestoringTagBackup = false
+  let phoneCode = ""
+  let phoneMessage = ""
+  let isImportingPhoneTags = false
   let renameTargetTag = ""
   let renameInput = ""
   let renameMessage = ""
@@ -228,6 +233,52 @@ export function createSettingsView(
           : "Could not restore that backup file."
     } finally {
       isRestoringTagBackup = false
+      invalidate()
+    }
+  }
+
+  async function handlePhoneFile(event: Event) {
+    const input = event.currentTarget as HTMLInputElement
+    const file = input.files?.[0]
+
+    // Allow picking the same file again after a wrong code.
+    input.value = ""
+
+    if (!file) {
+      return
+    }
+
+    isImportingPhoneTags = true
+    phoneMessage = ""
+    invalidate()
+
+    try {
+      const result = await importPhoneFile(file, phoneCode)
+
+      phoneCode = ""
+      phoneMessage = `Added ${result.added} tags, removed ${result.removed}, updated notes on ${result.updatedNotes} days.${
+        result.keptNotes > 0
+          ? ` Kept your own note from this computer on ${result.keptNotes} days.`
+          : ""
+      }${
+        result.keptTags > 0
+          ? ` Kept ${result.keptTags} tags you removed on the phone, because they hold a note you edited here.`
+          : ""
+      }`
+    } catch (error) {
+      phoneMessage =
+        error instanceof PhoneTransferError
+          ? error.message
+          : "Could not import that phone file."
+    } finally {
+      isImportingPhoneTags = false
+      invalidate()
+    }
+
+    try {
+      await reloadTagEntries()
+    } catch {
+      phoneMessage += " Reopen Phibo to see the current tags."
       invalidate()
     }
   }
@@ -922,6 +973,65 @@ export function createSettingsView(
                 accept: ".json,application/json",
                 disabled: isRestoringTagBackup,
                 on: { change: handleTagBackupFile }
+              })
+            )
+          )
+        ),
+        " ",
+        h(
+          "div",
+          { class: "settings-row settings-tag-backup-setting" },
+          settingText(
+            "Tags from your phone",
+            h(
+              "p",
+              null,
+              "In the Phibo phone app, save a file for your computer. Enter the code it shows, then choose the file. You can import again at any time without creating duplicates."
+            ),
+            " ",
+            phoneMessage &&
+              h(
+                "p",
+                { class: "settings-tag-backup-message", role: "status" },
+                phoneMessage
+              )
+          ),
+          " ",
+          h(
+            "div",
+            { class: "settings-tag-backup-actions" },
+            h("input", {
+              type: "text",
+              class: "settings-phone-code",
+              "aria-label": "Code from the phone app",
+              autocapitalize: "characters",
+              autocomplete: "off",
+              placeholder: "XXXX-XXXX-XXXX-XXXX",
+              spellcheck: "false",
+              value: phoneCode,
+              disabled: isImportingPhoneTags,
+              on: {
+                input: (event) => {
+                  phoneCode = (event.currentTarget as HTMLInputElement).value
+                }
+              }
+            }),
+            " ",
+            h(
+              "label",
+              {
+                class: [
+                  "settings-tag-backup-button",
+                  { "settings-disabled": isImportingPhoneTags || !phoneCode.trim() }
+                ]
+              },
+              isImportingPhoneTags ? "Importing" : "Choose phone file",
+              " ",
+              h("input", {
+                type: "file",
+                "aria-label": "Phone file",
+                disabled: isImportingPhoneTags || !phoneCode.trim(),
+                on: { change: handlePhoneFile }
               })
             )
           )

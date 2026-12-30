@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Phibo</string>
+    <string name="reminder_channel">Daily reminder</string>
+    <string name="reminder_text">Anything to tag today?</string>
+</resources>

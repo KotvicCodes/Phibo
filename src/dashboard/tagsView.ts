@@ -3,11 +3,10 @@ import type {
   DeletedTagIdRow,
   TagEntryRow
 } from "../lib/db/types"
-import { isSameTag } from "../lib/tags/identity"
+import { isSameTag, resolveUserTagLabel } from "../lib/tags/identity"
 import {
   addUserTagEntry,
   deleteTagEntries,
-  resolveUserTagLabel,
   restoreTagEntries,
   updateDayComment
 } from "../lib/tags/store"

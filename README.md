@@ -1,6 +1,6 @@
 # Phibo
 
-Phibo is a local-first desktop app and browser extension for understanding how your Oura tags relate to sleep, readiness, activity, and recovery. It imports your Oura export, then goes past raw tagged-versus-untagged averages: it fits a regression that holds your other habits, the weekday, the season, and long-term drift constant, corrects for testing many tags at once, and labels every finding with how much the data actually supports it.
+Phibo is a local-first desktop app, browser extension, and Android tagging app for understanding how your Oura tags relate to sleep, readiness, activity, and recovery. It imports your Oura export, then goes past raw tagged-versus-untagged averages: it fits a regression that holds your other habits, the weekday, the season, and long-term drift constant, corrects for testing many tags at once, and labels every finding with how much the data actually supports it.
 
 It is built for people who track real-life context in Oura: sleeping solo, room temperature, late meals, workouts, travel, stress, alcohol, supplements, routines, experiments, and anything else that might explain why a night felt different. Phibo turns those tagged nights into honest, readable comparisons without sending health data anywhere.
 
@@ -84,6 +84,28 @@ Installers for macOS, Windows, and Debian or Ubuntu are the `phibo-desktop-*` ar
 - **Windows:** in the SmartScreen warning, choose **More info**, then **Run anyway**.
 
 Uninstalling keeps your data. To remove it too, use **Settings → Delete local data** first.
+
+## Android App
+
+The phone app replaces tagging in the Oura app: pick tags for a day, add a note, and get an optional daily reminder. It shows no scores. Your computer still needs your Oura export for those.
+
+To bring the tags to your computer:
+
+1. On the phone, open **Send and settings** and choose **Save file**.
+2. Copy the file to your computer, by cable, Quick Share, or a cloud drive.
+3. On the computer, open **Settings**, find **Tags from your phone**, enter the code the phone shows, and choose the file.
+
+Repeat this whenever you like. Each file holds everything, so no tag arrives twice, and later note edits and removals on the phone follow. What you changed on the computer stays: renamed or deleted tags, and edited notes. A tag you remove on the phone goes from the computer too, unless it is the last one of a day whose note you edited there. Nothing travels back to the phone. If you tag during the day, set **Same-day tagging** in the computer's Settings.
+
+How it protects your tags:
+
+- The app has no internet permission, so Android itself keeps it offline. It is also left out of Android's cloud backups.
+- Tags are stored encrypted with a key held in the phone's keystore.
+- The file for your computer is encrypted (AES-256-GCM) and opens only with the 16-character code. Send the code separately from the file.
+
+**The phone holds the only copy of tags you have not saved to a file yet.** Uninstalling the app deletes them. Keep the code with your passwords: **Restore from a file** needs it.
+
+The APK, for Android 8 and later, is the `phibo-android` artifact of the [CI runs on `main`](https://github.com/KotvicCodes/Phibo/actions/workflows/ci.yml?query=branch%3Amain). Install only that one: `untrusted-test-build-android` comes from a pull request and can contain code nobody has reviewed. Copy it to the phone and open it; Android asks once to allow installs from that source. Until a release key is set up (see [Development](#development)), each build is signed with a different temporary key, so Android refuses to install a newer build over an older one. Save a file first, then uninstall, install, and restore.
 
 ## Supported Oura Imports
 
@@ -180,6 +202,14 @@ Build installers for the current system into `build/desktop-dist`:
 npm run package:desktop
 ```
 
+Build the Android app, which needs JDK 21 and an Android SDK named by `ANDROID_HOME`:
+
+```sh
+npm run package:android
+```
+
+The APKs land in `android/app/build/outputs/apk`. To sign with your own key, which updates need, set `PHIBO_ANDROID_KEYSTORE` to a keystore file, plus `PHIBO_ANDROID_KEYSTORE_PASSWORD` and `PHIBO_ANDROID_KEY_ALIAS`. Never commit the keystore, and keep a backup: without it, installed apps can no longer be updated.
+
 ## Verification
 
 Before shipping code changes, run:
@@ -207,6 +237,13 @@ npm run test:desktop
 
 Without a display, prefix the last command with `xvfb-run -a`. In a container that forbids Chromium's sandbox, also set `PHIBO_E2E_NO_SANDBOX=1`. To test a packaged app, set `PHIBO_PACKAGED_APP` to its executable.
 
+Test the built APKs on a running emulator with root access (an image without
+Google Play). They erase Phibo's data on it, and refuse to run on a real phone:
+
+```sh
+npm run test:android
+```
+
 GitHub Actions runs the entire test suite on Node.js 26 for every
 pull request and push to `main`, and can also be started manually. A separate
 Node.js 26 job runs the type check, CSS audit, production build, version
@@ -214,6 +251,8 @@ consistency check, and extension packaging. Its verified Chrome extension ZIP
 is available as the `phibo-chrome-mv3` workflow artifact for seven days.
 Desktop jobs on Linux, macOS, and Windows package the app, run the end-to-end
 tests against it, and keep the installers for seven days.
+Android jobs build the APK, check its permissions, and test it on Android 12
+and 16 emulators.
 All jobs select Node.js from `.nvmrc` to match local development.
 Tests use synthetic fixtures, mocked API responses, and isolated IndexedDB;
 CI does not need an Oura account, API key, or personal health data.
@@ -234,7 +273,9 @@ src/lib/analysis/                    Observed contrasts, ridge model, confidence
 src/lib/oura/                        Oura import, sync, and normalization
 src/lib/db/                          IndexedDB layer, database schema, and types
 src/desktop/                         Desktop app: Electron main process, security rules, page entry
-e2e/                                 End-to-end tests of the desktop app
+src/mobile/                          Phone app page: tagging, notes, files for the computer
+android/                             Phone app shell: storage, reminder, system dialogs (plain Java)
+e2e/                                 End-to-end tests of the desktop and Android apps
 src/popup/                           Extension popup page and entry point
 src/tabs/                            Dashboard tab page and entry point
 assets/                              Extension icons and mark
@@ -250,5 +291,6 @@ scripts/                             Extension build and packaging, checks, demo
 - Each component's styles live in a `.css` file next to it. Every class in that file either starts with the prefix named in its header comment or comes from `src/dashboard/shared.css`, and every rule includes at least one prefixed class, so no rule styles another component. State modifiers are prefixed too (for example `.tags-chip.tags-crossed`).
 - The analysis is the differentiating feature: when you change the math, add or update tests in `src/lib/analysis/` and confirm they fail against the old behavior first.
 - Keep the desktop app offline and free of a page-to-system bridge (no preload script, no IPC). `src/desktop/policy.ts` holds the rules.
+- Keep the Android app free of the INTERNET permission and of third-party libraries. `src/mobile/bridge.ts` lists everything its page may ask of the phone.
 - For user-visible extension changes, bump the version in both `package.json` and `package-lock.json`.
 ```

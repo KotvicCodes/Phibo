@@ -1,0 +1,231 @@
+/* Phone app. Class prefix: mobile */
+
+body {
+  margin: 0;
+  background: #ebe7dc;
+  color: #17201b;
+  font-family: system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mobile {
+  box-sizing: border-box;
+  display: grid;
+  gap: 0.75rem;
+  /* Long tag names must shorten instead of widening the page. */
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0 auto;
+  max-width: 40rem;
+  padding: 0.75rem;
+}
+
+.mobile h1,
+.mobile h2,
+.mobile p {
+  margin: 0;
+}
+
+.mobile h1 {
+  font-size: 1.15rem;
+}
+
+.mobile h2 {
+  font-size: 1rem;
+}
+
+.mobile p {
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.mobile button,
+.mobile input,
+.mobile textarea {
+  font: inherit;
+}
+
+.mobile button:focus-visible,
+.mobile input:focus-visible,
+.mobile textarea:focus-visible {
+  outline: 2px solid #1e2c64;
+  outline-offset: 2px;
+}
+
+.mobile-header,
+.mobile-row {
+  align-items: center;
+  display: flex;
+  gap: 0.75rem;
+  justify-content: space-between;
+}
+
+.mobile-link {
+  background: none;
+  border: 0;
+  color: #1e2c64;
+  font-weight: 700;
+  min-height: 48px;
+  padding: 0 0.25rem;
+}
+
+.mobile-week {
+  display: grid;
+  gap: 0.2rem;
+  grid-template-columns: 1.75rem repeat(7, minmax(0, 1fr)) 1.75rem;
+}
+
+.mobile-week button {
+  background: #f7f1e8;
+  border: 1px solid #d8d8cc;
+  border-radius: 8px;
+  color: inherit;
+  padding: 0;
+}
+
+.mobile-week .mobile-week-move {
+  background: none;
+  border: 0;
+  font-size: 1.5rem;
+}
+
+.mobile-week-move:disabled {
+  opacity: 0.3;
+}
+
+.mobile-day {
+  display: grid;
+  font-size: 0.75rem;
+  justify-items: center;
+  min-height: 64px;
+  place-content: center;
+}
+
+.mobile-day strong {
+  font-size: 1.05rem;
+}
+
+.mobile-day-count {
+  height: 1.2em;
+  line-height: 1.2;
+  opacity: 0.75;
+}
+
+.mobile-section {
+  background: #fbf7ef;
+  border: 1px solid #d3d5c8;
+  border-radius: 8px;
+  display: grid;
+  gap: 0.65rem;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0.85rem;
+}
+
+.mobile-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.mobile-chip {
+  align-items: center;
+  background: #f1eadf;
+  border: 1px solid #d3d5c8;
+  border-radius: 999px;
+  color: inherit;
+  display: inline-flex;
+  gap: 0.45rem;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0 0.9rem;
+}
+
+.mobile-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobile-chip-new {
+  border: 1px dashed #1e2c64;
+  color: #1e2c64;
+}
+
+.mobile .mobile-selected {
+  background: #1d2a22;
+  border-color: #1d2a22;
+  color: #f8f3ea;
+}
+
+.mobile-input {
+  background: #fff;
+  border: 1px solid #c5cbbd;
+  border-radius: 8px;
+  box-sizing: border-box;
+  color: inherit;
+  margin-top: 0.35rem;
+  min-height: 48px;
+  padding: 0.6rem 0.75rem;
+  resize: vertical;
+  width: 100%;
+}
+
+.mobile-input.mobile-time {
+  margin: 0;
+  width: auto;
+}
+
+.mobile-row input[type="checkbox"] {
+  height: 1.4rem;
+  width: 1.4rem;
+}
+
+.mobile-code,
+.mobile-code-input {
+  font-family: ui-monospace, monospace;
+  letter-spacing: 0.04em;
+}
+
+.mobile-code {
+  background: #f1eadf;
+  border-radius: 8px;
+  font-size: 1.15rem;
+  font-weight: 700;
+  padding: 0.75rem;
+  text-align: center;
+  user-select: all;
+}
+
+.mobile-button {
+  align-items: center;
+  background: #1d2a22;
+  border: 0;
+  border-radius: 8px;
+  color: #f8f3ea;
+  display: flex;
+  font-weight: 700;
+  justify-content: center;
+  min-height: 48px;
+}
+
+.mobile-button:disabled {
+  opacity: 0.5;
+}
+
+.mobile-danger {
+  background: #8a3f2f;
+}
+
+.mobile-hint {
+  color: #5d665e;
+}
+
+.mobile-status {
+  font-weight: 700;
+}
+
+.mobile-alert {
+  background: #8a3f2f;
+  border-radius: 8px;
+  color: #fff;
+  padding: 0.75rem;
+}

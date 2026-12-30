@@ -1,4 +1,5 @@
 import type { TagEntryRow } from "../db/types"
+import { normalizeTagLabel } from "../oura/normalizer"
 
 // One tag-identity policy for the whole app: labels that differ only in
 // case are the same tag. The picker, rename, chip grouping, and duplicate
@@ -9,6 +10,27 @@ export function getTagIdentityKey(label: string) {
 
 export function isSameTag(left: string, right: string) {
   return getTagIdentityKey(left) === getTagIdentityKey(right)
+}
+
+// The label to store for a name the user typed: the existing spelling of the
+// same tag, or a new one matched against Oura's own tags.
+export function resolveUserTagLabel(input: string, existingTags: string[]) {
+  const trimmed = input.replace(/\s+/g, " ").trim()
+
+  if (!trimmed) {
+    return null
+  }
+
+  const existingMatch = existingTags.find(
+    (tag) => tag.toLowerCase() === trimmed.toLowerCase()
+  )
+
+  if (existingMatch) {
+    return existingMatch
+  }
+
+  // Names like "_" have nothing left once Oura's prefixes are removed.
+  return normalizeTagLabel(trimmed.toLowerCase()) || null
 }
 
 // The display spelling of each tag: the first spelling in entry order, the
