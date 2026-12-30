@@ -51,20 +51,9 @@ body {
   flex: 0 0 auto;
 }
 
-.dashboard-eyebrow,
-.dashboard-oura-o {
+.dashboard-eyebrow {
   display: inline-block;
   position: relative;
-}
-
-.dashboard-oura-o::before {
-  content: "";
-  position: absolute;
-  top: 0.01em;
-  left: 0.082em;
-  width: 0.58em;
-  border-top: 0.11em solid currentColor;
-  border-radius: 999px;
 }
 
 .dashboard-sync-button {
