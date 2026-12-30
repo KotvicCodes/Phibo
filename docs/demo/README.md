@@ -49,8 +49,8 @@ From the repository root, after `npm ci`:
 node scripts/generate-demo-data.mjs
 ```
 
-The script uses a fixed seed, UTC dates, and fixed ZIP metadata. It does not read
-any Oura export, credentials, or local database. The CSV headers match Phibo's
+The script uses a fixed seed, UTC dates, fixed ZIP metadata, and uncompressed
+entries, so every Node.js version writes the same bytes. It does not read any Oura export, credentials, or local database. The CSV headers match Phibo's
 supported Oura import fields; this is a small compatible fixture, not a complete
 replica of every file in an Oura personal export. Regenerate the screenshot from
 a clean profile after importing the regenerated ZIP if the data or UI changes.

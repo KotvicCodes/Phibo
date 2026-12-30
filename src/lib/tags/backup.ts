@@ -1,7 +1,14 @@
 import { db } from "../db"
-import { isCalendarDate } from "../calendarDate"
+import { compareTimes, getRangeEnd, isCalendarDate } from "../calendarDate"
 import { assertImportRunActive, ImportRunCancelledError } from "../oura/importRun"
-import { getDayNoteStates, withDayNote } from "./store"
+import {
+  getDayNoteStates,
+  getNoteEdits,
+  getTagRenames,
+  withKnownNote,
+  withKnownRename
+} from "./store"
+import { getTagIdentityKey } from "./identity"
 import type { DeletedTagIdRow, TagEntryRow } from "../db/types"
 
 interface PhiboTagBackup {
@@ -14,6 +21,8 @@ interface PhiboTagBackup {
 
 interface TagRestoreResult {
   added: number
+  // Tags already here that took a rename or note edit from the backup.
+  updated: number
   skipped: number
   deleted: number
   invalidRows: number
@@ -113,6 +122,10 @@ function parseTagEntryRow(row: unknown): TagEntryRow | null {
     return null
   }
 
+  const endDate = getRangeEnd(record.date, getText(record.endDate))
+  const sourceTag = getText(record.sourceTag)
+  const restoredAt = getText(record.restoredAt)
+
   return {
     id: record.id,
     date: record.date,
@@ -125,8 +138,15 @@ function parseTagEntryRow(row: unknown): TagEntryRow | null {
       typeof record.syncedAt === "string"
         ? record.syncedAt
         : new Date().toISOString(),
-    ...parseLocalEdits(record.localEdits)
+    ...parseLocalEdits(record.localEdits),
+    ...(endDate ? { endDate } : {}),
+    ...(sourceTag ? { sourceTag } : {}),
+    ...(restoredAt ? { restoredAt } : {})
   }
+}
+
+function getText(value: unknown) {
+  return typeof value === "string" && value.trim() !== "" ? value : null
 }
 
 function parseLocalEdits(value: unknown): Pick<TagEntryRow, "localEdits"> {
@@ -166,86 +186,161 @@ function parseDeletedTagIdRow(row: unknown): DeletedTagIdRow | null {
   }
 }
 
+// Merges a backup into the local tags. It adds what is missing, takes the
+// backup's renames and note edits for rows that have none here, and applies
+// its deletions, so restoring and importing give the same tags in any order.
+// Edits, deletions, and restores made here win, and running the same restore
+// twice changes nothing.
 export async function restoreTagBackup(
   backup: PhiboTagBackup,
   importRunId?: string
 ): Promise<Omit<TagRestoreResult, "invalidRows">> {
-  let added = 0
-  let skipped = 0
-  let deleted = 0
+  const result = { added: 0, updated: 0, skipped: 0, deleted: 0 }
 
   await db.transaction("rw", ["tagEntries", "deletedTagIds", "importRuns"], async (tx) => {
     if (importRunId) await assertImportRunActive(tx, importRunId)
-    // A day keeps one note, and the local one wins. Each touched day's
-    // current note (and edit marker) is read before the backup changes
-    // anything, so neither its deletions, which can remove a day's last
-    // active entry, nor its tombstones, whose snapshots can carry an older
-    // edited note, can bring back a note the user since changed or cleared.
-    // Days with no local note state keep the backup's values.
-    const localDayStates = await getDayNoteStates(tx, [
-      ...backup.tagEntries.map((entry) => entry.date),
-      ...backup.deletedTagIds.flatMap((tombstone) =>
-        tombstone.entry ? [tombstone.entry.date] : []
-      )
-    ])
-    const withLocalDayNote = (entry: TagEntryRow) => {
-      const state = localDayStates.get(entry.date)
 
-      return state ? withDayNote(entry, state) : entry
-    }
-
-    // Tombstones merge as a union so a restore reproduces past deletions.
-    // Local tombstones win on id collisions, like entries below, so a
-    // pre-rename backup cannot revert renamed snapshots and drag the old
-    // label back into crossed-out chips and the label lists.
-    const localTombstoneIds = new Set(
-      await tx.deletedTagIds.primaryKeys()
-    )
-    const tombstonesToAdd = backup.deletedTagIds
-      .filter((tombstone) => !localTombstoneIds.has(tombstone.id))
-      .map((tombstone) =>
-        tombstone.entry
-          ? { ...tombstone, entry: withLocalDayNote(tombstone.entry) }
-          : tombstone
+    const localTombstones = await tx.deletedTagIds.toArray()
+    const localById = new Map((await tx.tagEntries.toArray()).map((row) => [row.id, row]))
+    const locallyDeletedIds = new Set(localTombstones.map((row) => row.id))
+    const backupRows = [
+      ...backup.deletedTagIds.flatMap((row) => row.entry ?? []),
+      ...backup.tagEntries
+    ]
+    const backupRowById = new Map(backupRows.map((row) => [row.id, row]))
+    const knownRows = [
+      ...localTombstones.flatMap((row) => row.entry ?? []),
+      ...localById.values()
+    ]
+    // Read before the backup changes anything, so a day's note that was
+    // edited or cleared here covers the rows the backup adds to the day.
+    const localNoteEdits = getNoteEdits(knownRows, backupRowById)
+    const dayNotes = await getDayNoteStates(tx, backupRows.map((row) => row.date))
+    const localRenames = getTagRenames(knownRows)
+    const withLocalEdits = (entry: TagEntryRow) =>
+      withKnownNote(
+        withKnownRename(entry, localRenames),
+        localNoteEdits,
+        dayNotes
       )
 
-    if (tombstonesToAdd.length > 0) {
-      await tx.deletedTagIds.bulkPut(tombstonesToAdd)
-    }
+    // Local tombstones win on id collisions, so a backup made before a rename
+    // cannot drag the old label back into the label lists.
+    const deletions = backup.deletedTagIds.filter((row) => {
+      const local = localById.get(row.id)
 
-    const incomingDeletedIds = new Set(
-      backup.deletedTagIds.map((tombstone) => tombstone.id)
+      return !locallyDeletedIds.has(row.id) && !(local && outlivesDeletion(local, row))
+    })
+
+    // The tombstone keeps the row as it was here, so nothing is lost.
+    await tx.deletedTagIds.bulkPut(
+      deletions.map((row) => {
+        const local = localById.get(row.id)
+        const entry = local
+          ? withBackupEdits(local, row.entry)
+          : row.entry && withLocalEdits(row.entry)
+
+        return { ...row, ...(entry ? { entry } : {}) }
+      })
     )
 
-    if (incomingDeletedIds.size > 0) {
-      const localIds = await tx.tagEntries.primaryKeys()
-      const idsToDelete = localIds.filter((id) => incomingDeletedIds.has(id))
+    const removedIds = deletions.flatMap((row) => (localById.has(row.id) ? [row.id] : []))
 
-      if (idsToDelete.length > 0) {
-        await tx.tagEntries.bulkDelete(idsToDelete)
-        deleted = idsToDelete.length
+    await tx.tagEntries.bulkDelete(removedIds)
+    removedIds.forEach((id) => localById.delete(id))
+    result.deleted = removedIds.length
+
+    const deletedIds = new Set([...locallyDeletedIds, ...deletions.map((row) => row.id)])
+    const addedRows = backup.tagEntries
+      .filter((row) => !deletedIds.has(row.id) && !localById.has(row.id))
+      .map(withLocalEdits)
+    // Rows here can come from a newer export than the backup, so its renames
+    // and note edits reach the ones it does not list too.
+    const backupRenames = getTagRenames(backupRows)
+
+    // A tag renamed back to the source's name here stays that way.
+    for (const row of knownRows) {
+      if (row.localEdits?.tag && !row.sourceTag) {
+        backupRenames.delete(getTagIdentityKey(row.tag))
       }
     }
 
-    const allDeletedIds = new Set(
-      await tx.deletedTagIds.primaryKeys()
+    const hasOwnNote = (row: TagEntryRow) => row.localEdits?.comment === true
+    const backupNoteEdits = getNoteEdits(
+      backupRows,
+      new Map([...localById].filter(([, row]) => !hasOwnNote(row)))
     )
-    const existingIds = new Set(await tx.tagEntries.primaryKeys())
-    const entriesToAdd = backup.tagEntries.filter(
-      (entry) => !allDeletedIds.has(entry.id) && !existingIds.has(entry.id)
-    )
+    const updatedRows = [...localById.values()].flatMap((local) => {
+      const merged = withKnownRename(
+        withBackupEdits(local, backupRowById.get(local.id)),
+        backupRenames
+      )
+      const edited = hasOwnNote(merged)
+        ? merged
+        : withKnownNote(merged, backupNoteEdits, new Map())
 
-    // Local rows win on id collisions, so restoring is non-destructive and
-    // running the same restore twice changes nothing.
-    skipped = backup.tagEntries.length - entriesToAdd.length
-    added = entriesToAdd.length
+      return isSameRow(local, edited) ? [] : [edited]
+    })
 
-    if (entriesToAdd.length > 0) {
-      await tx.tagEntries.bulkPut(entriesToAdd.map(withLocalDayNote))
-    }
+    await tx.tagEntries.bulkPut([...addedRows, ...updatedRows])
+    result.added = addedRows.length
+    result.updated = updatedRows.length
+
+    // Only the backup's tags count here, not the deleted ones it remembers.
+    const backupTagIds = new Set(backup.tagEntries.map((row) => row.id))
+
+    result.skipped =
+      backup.tagEntries.length -
+      addedRows.length -
+      updatedRows.filter((row) => backupTagIds.has(row.id)).length
   })
 
-  return { added, skipped, deleted }
+  return result
+}
+
+// A deletion in a backup only removes a tag that an import brought here after
+// it. A tag that was here before, or that the user brought back since, stays.
+function outlivesDeletion(local: TagEntryRow, deletion: DeletedTagIdRow) {
+  return (
+    compareTimes(local.syncedAt, deletion.deletedAt) < 0 ||
+    (local.restoredAt !== undefined &&
+      compareTimes(local.restoredAt, deletion.deletedAt) >= 0)
+  )
+}
+
+// Takes a rename or note edit the backup made and the local row did not.
+function withBackupEdits(local: TagEntryRow, backup: TagEntryRow | undefined): TagEntryRow {
+  const takesTag = Boolean(backup?.localEdits?.tag && !local.localEdits?.tag)
+  const takesComment = Boolean(backup?.localEdits?.comment && !local.localEdits?.comment)
+
+  if (!backup || !(takesTag || takesComment)) {
+    return local
+  }
+
+  return {
+    ...local,
+    ...(takesTag
+      ? {
+          tag: backup.tag,
+          ...(local.tag !== backup.tag ? { sourceTag: local.tag } : {})
+        }
+      : {}),
+    ...(takesComment ? { comment: backup.comment } : {}),
+    localEdits: {
+      ...local.localEdits,
+      ...(takesTag ? { tag: true as const } : {}),
+      ...(takesComment ? { comment: true as const } : {})
+    }
+  }
+}
+
+function isSameRow(left: TagEntryRow, right: TagEntryRow) {
+  return (
+    left.tag === right.tag &&
+    left.comment === right.comment &&
+    left.localEdits?.tag === right.localEdits?.tag &&
+    left.localEdits?.comment === right.localEdits?.comment
+  )
 }
 
 // Register before reading the file, and check the run in the write

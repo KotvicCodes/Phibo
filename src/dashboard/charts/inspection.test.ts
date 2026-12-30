@@ -7,7 +7,7 @@ import {
   timelineTooltipAnchor
 } from "./inspection"
 
-const point: ChartPoint = { date: "2025-01-02", x: 10, y: 50, matches: true, tags: [] }
+const point: ChartPoint = { date: "2025-01-02", shownDate: "2025-01-02", x: 10, y: 50, matches: true, tags: [] }
 
 describe("timelineTooltipAnchor", () => {
   const yScale = linearScale([0, 100], [300, 0])

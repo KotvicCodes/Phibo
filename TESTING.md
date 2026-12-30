@@ -37,8 +37,9 @@ guard against silent data loss. Run those before the rest.
       and confirm the crossed chip carries the new name and the old name
       stays out of the picker and filter lists.
 - [ ] Do a case-only rename (for example "sick" to "Sick") and confirm the
-      new casing is kept verbatim, while renaming to another tag's name is
-      blocked in any casing ("SICK" when "Sick" exists).
+      new casing is kept verbatim, while typing another tag's name in any
+      casing ("SICK" when "Sick" exists) changes nothing until you click
+      **Merge**.
 
 ## Add tags popup rules
 - [ ] Type an existing tag with different casing (for example "Sick") and
@@ -54,9 +55,19 @@ guard against silent data loss. Run those before the rest.
 
 ## Day note
 - [ ] Type a day note and confirm it survives a reload.
+- [ ] On a day whose tags have different notes, edit one of them, reload, and
+      confirm the other notes are unchanged.
 - [ ] Write a day note, then add another tag to that day and confirm the new
       tag's entry carries the note too (export a tag backup and check the
       new entry's comment field matches the day's other entries).
+
+## Failures and long sessions
+- [ ] Open the import dialog, press Escape, and confirm it closes, the focus
+      returns to **Import data**, and a tag search behind it is unchanged.
+- [ ] Leave Tags open past midnight and confirm the new day is listed and
+      selected, unless you picked another day.
+- [ ] Block site storage for the dashboard, reload, and confirm it says the
+      saved data could not be read and offers **Retry**, not an empty page.
 
 ## View-switch persistence
 - [ ] On Explore, select a calendar day and expand an impact group; switch
@@ -119,6 +130,9 @@ guard against silent data loss. Run those before the rest.
 - [ ] Set an Optimal include or exclude override and pick a non-default
       target, reload the extension, and confirm both survive and the
       "vs optimal" line still reflects the override.
+- [ ] Switch Tag timing in Settings and confirm Explore's activity metrics
+      still compare a tag with the day it was about: the day before the
+      matching night in both modes.
 - [ ] Sign-guard check (v0.4.20): find a tag with a strongly negative
       observed effect (like Beer was) and confirm it never appears as
       rewarding on Insights, is never selected into Optimal's tag set, and

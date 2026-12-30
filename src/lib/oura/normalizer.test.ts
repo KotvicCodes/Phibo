@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest"
 
-import { mapTagEntries, mergeDailyMetrics, type OuraMetricInput } from "./normalizer"
+import {
+  mapTagEntries,
+  mapTagRecords,
+  mergeDailyMetrics,
+  type OuraMetricInput
+} from "./normalizer"
 
 const emptyInput: OuraMetricInput = {
   cardiovascularAge: [],
@@ -16,6 +21,18 @@ const emptyInput: OuraMetricInput = {
   workouts: []
 }
 
+describe("labels that contain a built-in name (#128)", () => {
+  it.each(["Stress на роботі", "Dreams 👍", "Dreams 👎"])("keeps %s from an import", (label) => {
+    expect(mapTagEntries([{ id: "t", day: "2026-01-02", tag_type_code: label }])[0].tag).toBe(label)
+  })
+
+  it("still resolves built-in codes", () => {
+    const [row] = mapTagEntries([{ id: "t", day: "2026-01-02", tag_type_code: "tag_generic_late_meal" }])
+
+    expect(row.tag).toBe("late meal")
+  })
+})
+
 describe("tag records without an id", () => {
   it("keep the id of earlier versions when their label is corrected", () => {
     const rows = mapTagEntries([
@@ -27,6 +44,48 @@ describe("tag records without an id", () => {
       ["2026-01-02-dreams-", "Dreams 👍"],
       ["2026-01-02-dreams--2", "dreams"]
     ])
+  })
+})
+
+describe("legacy tag lists", () => {
+  const read = (tags: string) =>
+    mapTagRecords([{ id: "t", day: "2026-01-02", text: "my private note", tags }])
+
+  it.each([
+    [`["kid's party", 'tag_generic_travel']`, ["kid's party", "travel"]],
+    [`['kid\\'s party', 'say \\"hi\\"']`, ["kid's party", 'say "hi"']],
+    [`['caf\\xe9', '\\u0161um', 'back\\\\slash']`, ["café", "šum", "back\\slash"]],
+    [`['one', None, "two",]`, ["one", "two"]],
+    [`["kid's party", "a \\"b\\""]`, ["kid's party", 'a "b"']]
+  ])("reads %s (#112)", (tags, labels) => {
+    const { entries, notesWithoutTag, unreadableTags } = read(tags)
+
+    expect(entries.map((entry) => entry.tag)).toEqual(labels)
+    expect(entries.every((entry) => entry.comment === "my private note")).toBe(true)
+    expect([notesWithoutTag, unreadableTags]).toEqual([0, 0])
+  })
+
+  it.each([`['open`, `['a' 'b']`, `['a'`, "tag_generic_alcohol", "{'a': 1}", "7"])(
+    "counts the unreadable list %s and never uses the note as a label (#112)",
+    (tags) => {
+      expect(read(tags)).toEqual({ entries: [], notesWithoutTag: 0, unreadableTags: 1 })
+    }
+  )
+})
+
+describe("notes without a tag (#127)", () => {
+  it("counts enhanced and legacy records that hold only a note", () => {
+    const { entries, ...counts } = mapTagRecords([
+      { id: "a", start_day: "2026-01-02", tag_type_code: null, comment: "only a note" },
+      { id: "b", day: "2026-01-02", text: "only a note", tags: "[]" },
+      { id: "c", day: "2026-01-02", text: "only a note", tags: [] },
+      { id: "d", day: "2026-01-02", text: "", tags: [] },
+      { id: "e", day: "not a day", text: "only a note", tags: [] },
+      { id: "f", start_day: "2026-01-02", tag_type_code: "tag_generic_tea", comment: "green" }
+    ])
+
+    expect(entries.map((entry) => entry.id)).toEqual(["f"])
+    expect(counts).toEqual({ notesWithoutTag: 3, unreadableTags: 0 })
   })
 })
 
@@ -126,6 +185,28 @@ describe("sleep efficiency across sessions", () => {
   })
 })
 
+describe("resting heart rate across sessions (#51)", () => {
+  const session = (id: string, minutes: number, lowest?: number) => ({
+    id,
+    day: "2026-03-01",
+    total_sleep_duration: minutes * 60,
+    ...(lowest ? { lowest_heart_rate: lowest } : {})
+  })
+  const restingHeartRate = (...sleepSessions: object[]) =>
+    mergeDailyMetrics({
+      ...emptyInput,
+      sleepSessions: sleepSessions as OuraMetricInput["sleepSessions"]
+    })[0].restingHeartRate
+
+  it("comes from the main sleep, not from a nap", () => {
+    expect(restingHeartRate(session("nap", 30, 44), session("night", 420, 50))).toBe(50)
+  })
+
+  it("falls back to another session when the main one has no value", () => {
+    expect(restingHeartRate(session("nap", 30, 44), session("night", 420))).toBe(44)
+  })
+})
+
 describe("workout days", () => {
   const sleep = [
     { day: "2026-03-01", score: 80 },
@@ -146,7 +227,7 @@ describe("workout days", () => {
       ...emptyInput,
       dailySleep: sleep,
       workouts: [workout("w1", "2026-03-01"), workout("w2", "2026-03-03")],
-      workoutsCovered: true
+      workoutSpans: [["2026-03-01", "2026-03-03"]]
     })
     expect(
       rows.map((row) => [
@@ -176,7 +257,7 @@ describe("workout days", () => {
     const rows = mergeDailyMetrics({
       ...emptyInput,
       dailySleep: sleep,
-      workoutsCovered: true
+      workoutSpans: []
     })
     expect(rows.every((row) => row.workoutCount === null)).toBe(true)
   })
@@ -186,7 +267,7 @@ describe("workout days", () => {
       ...emptyInput,
       dailySleep: sleep,
       workouts: [{ id: "w3", day: "2026-03-01" }, workout("w4", "2026-03-03")],
-      workoutsCovered: true
+      workoutSpans: [["2026-03-01", "2026-03-03"]]
     })
     expect(rows[0].workoutCount).toBe(1)
     expect(rows[0].workoutMinutes).toBeNull()

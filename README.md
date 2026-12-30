@@ -62,7 +62,7 @@ The exact thresholds live in `src/lib/analysis/` (`tagEffects.ts`, `regression.t
 
 Phibo is designed as a local-first tool. The recommended import flow reads your Oura export files in the extension and stores parsed records locally in IndexedDB.
 
-Your Oura data is not uploaded by Phibo. Health metrics, tags, comments, dates, and tokens stay on your device. If you use the optional Oura API key sync, the key is saved locally in the browser extension storage so the extension can fetch your data from Oura. Error messages are kept privacy-safe: import errors use fixed messages plus counts (files parsed, unreadable files, unrecognized files, rows with invalid dates). File names, paths, headers, parser or exception text, raw values, tag comments, tokens, and dates never appear in error messages, whether shown on screen or saved as the error of a local import history entry. A failed API sync records only the HTTP status as its error. Import history entries still store the date range they covered, locally on this device.
+Your Oura data is not uploaded by Phibo. Health metrics, tags, comments, dates, and tokens stay on your device. If you use the optional Oura API key sync, the key is saved locally in the browser extension storage so the extension can fetch your data from Oura. Error messages are kept privacy-safe: import errors use fixed messages plus counts (files parsed, unreadable files, unrecognized files, rows with invalid dates, notes without a tag, unreadable tag records). File names, paths, headers, parser or exception text, raw values, tag comments, tokens, and dates never appear in error messages, whether shown on screen or saved as the error of a local import history entry. A failed API sync records only the HTTP status as its error. Import history entries still store the date range they covered, locally on this device.
 
 The desktop app goes further: it makes no network requests at all, so it has no API key sync. The page may not connect anywhere, a request filter blocks everything except the app's own files, WebRTC is cut off, and no address resolves for requests the browser engine makes for itself. The link to the Oura Membership Hub opens in your normal browser. The page has no access to files or programs beyond the files you choose to import.
 
@@ -73,8 +73,7 @@ Neither version encrypts its database, so protect it with your computer's disk e
 The desktop app has the same views as the extension. To move over:
 
 1. In the extension, close any other Phibo tabs, then export a tag backup from **Settings**.
-2. In the desktop app, restore that backup from **Settings** first.
-3. Then import your Oura export ZIP. In the other order, tags you renamed and notes you edited go back to Oura's version.
+2. In the desktop app, restore that backup from **Settings** and import your Oura export ZIP, in any order. Your renamed tags and edited notes stay.
 
 The two keep separate databases, and settings such as Optimal overrides do not move. The app has no automatic updates, because it never goes online: install a newer version over the old one and your data stays.
 
@@ -129,7 +128,7 @@ Phibo supports the export ZIP or selected CSV/JSON files. The imported export fi
 - `vo2max.csv`
 - `enhancedtag.csv`
 
-Tags come from `enhancedtag.csv`; the other files contribute daily metrics. Oura exports can mix delimiters, and Phibo detects the delimiter per file.
+Tags come from `enhancedtag.csv`; the other files contribute daily metrics. You can import exports in any order: values from an older export only fill gaps. Oura exports can mix delimiters, and Phibo detects the delimiter per file.
 
 Other export files (raw heart rate and temperature time series, intraday stress, device data, location, recommendations, and files that are empty in current exports) are intentionally not imported and are listed in `knownIgnoredOuraFilePrefixes` in `src/lib/oura/import.ts`. To start importing one of them later (for example `restmodeperiod.csv` or `session.csv`), it must also be removed from that ignore list, or it will keep being skipped silently.
 
@@ -141,7 +140,7 @@ Other export files (raw heart rate and temperature time series, intraday stress,
 
 **Optimal** projects the best achievable day for a chosen target (sleep, readiness, activity, night, or total) from your eligible tags, letting you force-include or exclude tags and never estimating past your own best observed days.
 
-**Tags** lists your tags with per-tag day counts and lets you manage them.
+**Tags** lists your tags with per-tag day counts and lets you manage them. Each tag keeps its own note, a tag that lasts several days counts on all of them, and a renamed tag keeps its new name in later imports.
 
 **Settings** controls the analysis sample. By default, Phibo excludes days with no tags, because an untagged day can mean either "nothing happened" or "the user forgot to tag it."
 

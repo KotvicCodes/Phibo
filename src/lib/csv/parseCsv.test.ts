@@ -125,6 +125,16 @@ describe("guessCsvDelimiter", () => {
       expect(guessCsvDelimiter(text, delimiters)).toBe("\u001f")
     }
   )
+
+  it("does not let a stray quote inside a field expose a quoted line break (#94)", () => {
+    const text = [
+      'day\u001fscreen 5"\u001f"a|b|c|d\na|b|c|d"',
+      '2026-01-01\u001f80\u001f"x|y|z|said ""w"""',
+      ""
+    ].join("\r\n")
+
+    expect(guessCsvDelimiter(text, delimiters)).toBe("\u001f")
+  })
 })
 
 describe("parseCsvRecords", () => {

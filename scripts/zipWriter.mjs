@@ -7,7 +7,10 @@ import { crc32, deflateRawSync } from "node:zlib"
 
 const unixFileAttributes = 0o100664 << 16
 const versionMadeByUnix = (3 << 8) | 30
-const versionNeeded = 10
+// The ZIP specification asks for 2.0 to extract DEFLATE data or a directory,
+// and 1.0 for a stored file.
+const versionNeededStored = 10
+const versionNeededDeflate = 20
 const utf8NameFlag = 0x0800
 
 /**
@@ -32,7 +35,10 @@ export function createZip(entries, options = {}) {
     const flags = /^[\x20-\x7e]*$/.test(entry.name) ? 0 : utf8NameFlag
     const shared = Buffer.alloc(26)
 
-    shared.writeUInt16LE(versionNeeded, 0)
+    shared.writeUInt16LE(
+      deflate || entry.name.endsWith("/") ? versionNeededDeflate : versionNeededStored,
+      0
+    )
     shared.writeUInt16LE(flags, 2)
     shared.writeUInt16LE(deflate ? 8 : 0, 4)
     shared.writeUInt16LE(dosTime, 6)

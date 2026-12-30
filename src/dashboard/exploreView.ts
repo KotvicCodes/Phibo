@@ -50,7 +50,7 @@ import {
 } from "./exploreCharts"
 import {
   groupExploreImpacts,
-  impactEffectTone,
+  impactRowTone,
   impactGroupDelta,
   impactGroupDeltaLabel,
   impactGroupMetricCount,
@@ -754,7 +754,7 @@ export function createExploreView(
             { class: "explore-impact-grid" },
             group.rows.map((row) => {
               const level = impactConfidence?.get(row.metric.key)?.level
-              const tone = impactEffectTone(row.effectSize, impacts)
+              const tone = impactRowTone(row, impacts)
 
               return h(
                 "article",

@@ -1,10 +1,11 @@
 import { mkdir, writeFile } from "node:fs/promises"
-import { fileURLToPath } from "node:url"
+import { pathToFileURL } from "node:url"
 import { createZip } from "./zipWriter.mjs"
 
 // Entirely invented data. Keep the seed, dates, and ZIP metadata fixed so
-// contributors can reproduce the downloadable archive byte for byte.
-const output = new URL("../docs/demo/", import.meta.url)
+// contributors can reproduce the downloadable archive byte for byte. Entries
+// are stored, because DEFLATE output differs between Node.js versions.
+const output = new URL("../docs/demo/phibo-synthetic-oura.zip", import.meta.url)
 const archiveEntries = []
 const files = new Map()
 let seed = 20250101
@@ -120,11 +121,16 @@ for (const [name, rows] of files) {
   const csv = [headers, ...rows.map((row) => headers.map((key) => row[key]))]
     .map((row) => row.map(csvCell).join(","))
     .join("\n") + "\n"
-  archiveEntries.push({ name, data: csv })
+  archiveEntries.push({ name, data: csv, method: "store" })
 }
-await mkdir(output, { recursive: true })
-await writeFile(new URL("phibo-synthetic-oura.zip", output), createZip(archiveEntries, {
+
+export const demoArchive = createZip(archiveEntries, {
   comment: "Phibo synthetic demo: invented data, not health evidence.",
   date: new Date("2025-01-01T00:00:00.000Z")
-}))
-console.log(`Generated ${fileURLToPath(output)}phibo-synthetic-oura.zip (181 days, ${files.get("enhancedtag.csv").length} tag entries).`)
+})
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  await mkdir(new URL(".", output), { recursive: true })
+  await writeFile(output, demoArchive)
+  console.log(`Generated docs/demo/phibo-synthetic-oura.zip (181 days, ${files.get("enhancedtag.csv").length} tag entries).`)
+}

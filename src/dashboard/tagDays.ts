@@ -3,8 +3,10 @@ import type {
   DeletedTagIdRow,
   TagEntryRow
 } from "../lib/db/types"
+import { getRangeEnd } from "../lib/calendarDate"
+import { daytimeMetricKeys } from "../lib/analysis/correlations"
 import { canonicalizeTagEntries } from "../lib/tags/identity"
-import { formatDate, formatInputDate, formatMonth, shiftDate } from "./format"
+import { formatDate, formatMonth, shiftDate } from "./format"
 import { scoreRangeTone, type ScoreRangeTone } from "./scoreTones"
 import { formatTagLabel, sortTagsForDisplay } from "./tagLabels"
 
@@ -58,6 +60,35 @@ export function getTaggedMetricDates(entries: TagEntryRow[]) {
 
 export type TagTimingMode = "morning" | "sameDay"
 
+// Every day a tag covers. A tag that lasts several days is one stored row.
+function getEntryDates(entry: TagEntryRow) {
+  const dates = [entry.date]
+  const end = getRangeEnd(entry.date, entry.endDate)
+
+  for (let date = entry.date; end && date < end; ) {
+    date = shiftDate(date, 1)
+    dates.push(date)
+  }
+
+  return dates
+}
+
+// Replaces changed rows and adds new ones, in date order. Matching by id
+// keeps a row single when a reload already brought it in.
+export function mergeTagEntries(entries: TagEntryRow[], changed: TagEntryRow[]) {
+  const changedIds = new Set(changed.map((entry) => entry.id))
+
+  return [...entries.filter((entry) => !changedIds.has(entry.id)), ...changed].sort(
+    (left, right) => left.date.localeCompare(right.date)
+  )
+}
+
+export function mergeDeletedRows(rows: DeletedTagIdRow[], changed: DeletedTagIdRow[]) {
+  const changedIds = new Set(changed.map((row) => row.id))
+
+  return [...rows.filter((row) => !changedIds.has(row.id)), ...changed]
+}
+
 // Oura sleep dates refer to the morning the night ended. Same-day tagging
 // means the user tags during the day before sleep, so the entry applies to
 // the following Oura sleep date.
@@ -67,13 +98,64 @@ export function getEffectiveTagEntries(
   entries: TagEntryRow[],
   timingMode: TagTimingMode
 ) {
-  return canonicalizeTagEntries(entries).map((entry) => ({
-    ...entry,
-    date:
-      timingMode === "sameDay"
-        ? shiftDate(entry.date, 1)
-        : entry.date
-  }))
+  return canonicalizeTagEntries(entries).flatMap((entry) =>
+    getEntryDates(entry).map((date) => ({
+      ...entry,
+      date: timingMode === "sameDay" ? shiftDate(date, 1) : date
+    }))
+  )
+}
+
+// Pairs each night with the day before it: the row of a date keeps its sleep
+// and readiness, and takes activity, stress, and recovery time from the
+// previous date. getEffectiveTagEntries puts a tag on the date its night
+// ended in both timing modes, so the tag then meets the day it was about
+// (#48). Only for the analysis views; a list of days keeps the stored rows.
+//
+// The latest day gets a row before its night exists, so its tags count.
+export function pairNightsWithPreviousDay(
+  metrics: DailyMetricRow[]
+): DailyMetricRow[] {
+  const rowByDate = new Map(metrics.map((row) => [row.date, row]))
+  const dates = new Set(rowByDate.keys())
+
+  for (const row of metrics) {
+    if (daytimeMetricKeys.some((key) => row[key] != null)) {
+      dates.add(shiftDate(row.date, 1))
+    }
+  }
+
+  return [...dates].sort().map((date) => {
+    const day = rowByDate.get(shiftDate(date, -1))
+    const paired = { ...(rowByDate.get(date) ?? emptyNight(date)) }
+
+    for (const key of daytimeMetricKeys) {
+      paired[key] = day?.[key] ?? null
+    }
+
+    return paired
+  })
+}
+
+function emptyNight(date: string): DailyMetricRow {
+  return {
+    date,
+    sleepScore: null,
+    readinessScore: null,
+    activityScore: null,
+    hrvBalance: null,
+    averageHrv: null,
+    restingHeartRate: null,
+    sleepEfficiency: null,
+    sleepLatencyMinutes: null,
+    deepSleepMinutes: null,
+    remSleepMinutes: null,
+    totalSleepMinutes: null,
+    bedtimeStart: null,
+    bedtimeEnd: null,
+    sourceUpdatedAt: null,
+    syncedAt: ""
+  }
 }
 
 // The Oura export can log the same tag several times on one day. Chips are
@@ -116,7 +198,7 @@ function buildDayChipGroups(day: TagDay) {
 
   for (const group of active.values()) {
     group.title = group.entries
-      .map((entry) => entry.comment)
+      .flatMap((entry) => [formatRange(entry), entry.comment])
       .filter((comment): comment is string => Boolean(comment))
       .join("; ")
   }
@@ -132,6 +214,14 @@ function buildDayChipGroups(day: TagDay) {
   day.deletedGroups = Array.from(deleted.values())
 }
 
+function formatRange(entry: TagEntryRow) {
+  return entry.endDate
+    ? `${formatDate(entry.date)} to ${formatDate(entry.endDate)}`
+    : null
+}
+
+// A tag that lasts several days is listed on each of them. Its chip acts on
+// the whole tag, wherever it is clicked.
 export function buildTagDays(
   entries: TagEntryRow[],
   deletedRows: DeletedTagIdRow[]
@@ -149,12 +239,12 @@ export function buildTagDays(
   }
 
   for (const entry of entries) {
-    getDay(entry.date).entries.push(entry)
+    getEntryDates(entry).forEach((date) => getDay(date).entries.push(entry))
   }
 
   for (const row of deletedRows) {
     if (row.entry) {
-      getDay(row.entry.date).deleted.push(row)
+      getEntryDates(row.entry).forEach((date) => getDay(date).deleted.push(row))
     }
   }
 
@@ -172,9 +262,9 @@ export function buildTagDays(
 // match the list order.
 export function buildAllLogDays(
   metrics: DailyMetricRow[],
-  days: TagDay[]
+  days: TagDay[],
+  today: string
 ): TagDay[] {
-  const today = formatInputDate(new Date())
   const startCandidates = [metrics[0]?.date, days.at(-1)?.date]
     .filter((date): date is string => Boolean(date))
     .sort()
@@ -206,9 +296,9 @@ export function buildTagStripDays(
   metrics: DailyMetricRow[],
   days: TagDay[],
   filteredDays: TagDay[],
-  filterActive: boolean
+  filterActive: boolean,
+  today: string
 ): TagStripDay[] {
-  const today = formatInputDate(new Date())
   const startCandidates = [metrics[0]?.date, days.at(-1)?.date]
     .filter((date): date is string => Boolean(date))
     .sort()

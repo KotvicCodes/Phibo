@@ -111,6 +111,15 @@ export interface TagEntryRow {
   // re-import or sync keeps these local values instead of the source's.
   // Unindexed, so no schema version bump is needed.
   localEdits?: TagLocalEdits
+  // Last day of a tag that lasts several days. The row stays one row, dated
+  // on its first day; analysis counts every day of the range.
+  endDate?: string
+  // The source's name for a tag the user renamed. New rows that arrive under
+  // that name get the user's name, so a rename covers later exports too.
+  sourceTag?: string
+  // When the user brought the row back after deleting it. Only a deletion
+  // made after this may remove it again.
+  restoredAt?: string
 }
 
 export interface TagLocalEdits {
@@ -126,6 +135,9 @@ export interface DeletedTagIdRow {
   entry?: TagEntryRow
 }
 
+// First and last day, both included.
+export type DateSpan = [first: string, last: string]
+
 export interface ImportRunRow {
   id: string
   startedAt: string
@@ -136,4 +148,8 @@ export interface ImportRunRow {
   endDate: string
   recordsSynced: number
   errorMessage: string | null
+  // The days each workout file covered: those without a workout had none, also
+  // when their other metrics arrive with a later import. Unindexed, so no
+  // schema version bump is needed.
+  workoutSpans?: DateSpan[]
 }

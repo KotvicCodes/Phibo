@@ -1,7 +1,6 @@
 import type { ExploreMetricKey } from "../lib/analysis/correlations"
 import { db } from "../lib/db"
 import { announceDataWiped } from "../lib/db/changeFeed"
-import { loadStoredTagEntries } from "../lib/db/loaders"
 import type {
   DailyMetricRow,
   DeletedTagIdRow,
@@ -12,11 +11,11 @@ import {
   restoreTagBackupFile,
   TagBackupError
 } from "../lib/tags/backup"
-import { resolveUserTagLabel } from "../lib/tags/identity"
+import { isSameTag, resolveUserTagLabel } from "../lib/tags/identity"
 import { importPhoneFile } from "../lib/tags/phoneImport"
 import { PhoneTransferError } from "../lib/tags/phoneTransfer"
 import {
-  deleteTagEntries,
+  deleteDuplicateTagEntries,
   findDuplicateTagEntryIds,
   renameTag,
   restoreTagEntriesExact
@@ -26,9 +25,12 @@ import { action, h, type Child } from "../ui/dom"
 import { exploreMetricCategories } from "./exploreCharts"
 import { trapFocus } from "./focusTrap"
 import { formatInputDate } from "./format"
+import { refreshFailedNotice } from "./importMessage"
 import {
   buildAllKnownTags,
   filterTagsByQuery,
+  mergeDeletedRows,
+  mergeTagEntries,
   type TagTimingMode
 } from "./tagDays"
 import { formatTagLabel, sortTagsForDisplay } from "./tagLabels"
@@ -71,6 +73,8 @@ export interface SettingsViewProps extends SettingsViewState {
   // Lets the dashboard rewrite settings that store tag labels, like the
   // Optimal overrides and the Tags view filter selections.
   onTagRenamed: (fromLabel: string, toLabel: string) => void
+  // Reads the stored data again after a restore or phone import.
+  reloadData: () => Promise<void>
   onChange: (patch: Partial<SettingsViewState>) => void
 }
 
@@ -91,11 +95,16 @@ export function createSettingsView(
   // share the same neutral styling in the popup.
   let renameError = false
   let isRenamingTag = false
+  // The tag that already uses the typed name, offered for merging.
+  let mergeTargetTag = ""
   let isRenameModalOpen = false
   let renameSearch = ""
   let isDedupeConfirmOpen = false
   let isDeduping = false
   let dedupeMessage = ""
+  let dedupeDialog: HTMLElement | null = null
+  let dedupeActions: HTMLElement | null = null
+  let dedupeFocusFrame = 0
   let deleteDataArmed = false
   let isDeletingData = false
   let deleteDataMessage = ""
@@ -147,10 +156,15 @@ export function createSettingsView(
   )
   const getFilteredRenameTags = memo(filterTagsByQuery)
 
-  async function reloadTagEntries() {
-    const tagEntries = await loadStoredTagEntries()
-    set({ tagEntries })
-    set({ deletedTagRows: await db.deletedTagIds.toArray() })
+  // The data is already saved when this runs, so a failure is only a notice
+  // next to the result, never the result itself.
+  async function reloadAfterSaving() {
+    try {
+      await props.reloadData()
+      return ""
+    } catch {
+      return refreshFailedNotice
+    }
   }
 
   async function downloadTagBackup() {
@@ -213,10 +227,9 @@ export function createSettingsView(
     try {
       const { invalidRows, ...result } = await restoreTagBackupFile(file)
 
-      await reloadTagEntries()
-
       const parts = [
         `Restored ${result.added} tags`,
+        `took renames and notes for ${result.updated}`,
         `skipped ${result.skipped} already present`,
         `applied ${result.deleted} deletions`
       ]
@@ -225,7 +238,7 @@ export function createSettingsView(
         parts.push(`ignored ${invalidRows} invalid rows`)
       }
 
-      tagBackupMessage = `${parts.join(", ")}.`
+      tagBackupMessage = `${parts.join(", ")}.${await reloadAfterSaving()}`
     } catch (error) {
       tagBackupMessage =
         error instanceof TagBackupError
@@ -264,7 +277,7 @@ export function createSettingsView(
         result.keptTags > 0
           ? ` Kept ${result.keptTags} tags you removed on the phone, because they hold a note you edited here.`
           : ""
-      }`
+      }${await reloadAfterSaving()}`
     } catch (error) {
       phoneMessage =
         error instanceof PhoneTransferError
@@ -274,13 +287,6 @@ export function createSettingsView(
       isImportingPhoneTags = false
       invalidate()
     }
-
-    try {
-      await reloadTagEntries()
-    } catch {
-      phoneMessage += " Reopen Phibo to see the current tags."
-      invalidate()
-    }
   }
 
   function openRenameModal() {
@@ -288,8 +294,13 @@ export function createSettingsView(
     renameSearch = ""
     renameTargetTag = ""
     renameInput = ""
+    clearRenameMessage()
+  }
+
+  function clearRenameMessage() {
     renameMessage = ""
     renameError = false
+    mergeTargetTag = ""
   }
 
   function closeRenameModal() {
@@ -319,8 +330,7 @@ export function createSettingsView(
       renameInput = tag
     }
 
-    renameMessage = ""
-    renameError = false
+    clearRenameMessage()
   }
 
   async function applyTagRename(event: SubmitEvent) {
@@ -330,6 +340,7 @@ export function createSettingsView(
       return
     }
 
+    mergeTargetTag = ""
     const trimmed = renameInput.replace(/\s+/g, " ").trim()
 
     if (!trimmed) {
@@ -357,31 +368,36 @@ export function createSettingsView(
       return
     }
 
-    // Renaming onto another tag's name would merge the two, which collapses
-    // same-day duplicates by deleting entries and cannot be undone by
-    // renaming back. Block it instead of merging silently.
+    // Renaming back cannot separate two merged tags, so a name that is taken
+    // needs a second, explicit click.
     const takenBy = allKnownTags.find(
-      (tag) =>
-        tag.toLocaleLowerCase() === label.toLocaleLowerCase() &&
-        tag.toLocaleLowerCase() !== renameTargetTag.toLocaleLowerCase()
+      (tag) => isSameTag(tag, label) && !isSameTag(tag, renameTargetTag)
     )
 
     if (takenBy) {
-      renameMessage = "Another tag already uses that name."
+      renameMessage = `Another tag already uses that name. You can merge the two into ${formatTagLabel(takenBy)}, but renaming cannot separate them again.`
       renameError = true
+      mergeTargetTag = takenBy
       return
     }
 
+    await saveTagRename(label)
+  }
+
+  async function saveTagRename(label: string) {
     const sourceLabel = renameTargetTag
     isRenamingTag = true
 
     try {
-      const { renamedCount } = await renameTag(sourceLabel, label)
+      const { entries, tombstones } = await renameTag(sourceLabel, label)
 
       props.onTagRenamed(sourceLabel, label)
-      await reloadTagEntries()
-      renameMessage = `Renamed ${renamedCount} entries to ${formatTagLabel(label)}.`
-      renameError = false
+      set({
+        tagEntries: mergeTagEntries(props.tagEntries, entries),
+        deletedTagRows: mergeDeletedRows(props.deletedTagRows, tombstones)
+      })
+      clearRenameMessage()
+      renameMessage = `Renamed ${entries.length} entries to ${formatTagLabel(label)}. New imports use this name too.`
       renameTargetTag = ""
       renameInput = ""
     } catch {
@@ -423,6 +439,9 @@ export function createSettingsView(
   async function confirmRemoveDuplicates(withBackup: boolean) {
     if (isDeduping) return
     const confirmedDuplicateIds = [...duplicateTagIds]
+    // Every control in the dialog is disabled during the wait. Focus moves to
+    // the dialog first, or it would fall out to the page behind.
+    dedupeDialog?.focus()
     isDeduping = true
 
     try {
@@ -439,26 +458,52 @@ export function createSettingsView(
         }
       }
 
-      const result = await deleteTagEntries(confirmedDuplicateIds)
-      const removedIds = new Set(result.deletedIds)
+      const { tombstones } = await deleteDuplicateTagEntries(confirmedDuplicateIds)
+      const removedIds = new Set(tombstones.map((row) => row.id))
+      const backupText = withBackup ? "Started a tag backup download. " : ""
+
+      if (removedIds.size === 0) {
+        // Another tab changed the tags, so the list here is out of date.
+        const notice = await reloadAfterSaving()
+
+        dedupeMessage = `${backupText}No duplicates were left to remove.${notice}`
+        return
+      }
 
       set({
         tagEntries: props.tagEntries.filter(
           (entry) => !removedIds.has(entry.id)
         ),
-        deletedTagRows: [...props.deletedTagRows, ...result.tombstones],
-        lastDedupeIds: result.tombstones.map((tombstone) => tombstone.id)
+        deletedTagRows: mergeDeletedRows(props.deletedTagRows, tombstones),
+        lastDedupeIds: [...removedIds]
       })
-      dedupeMessage = withBackup
-        ? `Started a tag backup download, then removed ${result.deletedIds.length} duplicate tag entries. Check that the file saved. Undo works until the next cleanup.`
-        : `Removed ${result.deletedIds.length} duplicate tag entries. Undo works until the next cleanup.`
+      dedupeMessage = `${backupText}Removed ${removedIds.size} duplicate tag entries. ${
+        withBackup ? "Check that the file saved. " : ""
+      }Undo works until the next cleanup.`
     } catch {
       dedupeMessage = "Could not remove duplicates. Try again."
     } finally {
       isDeduping = false
       isDedupeConfirmOpen = false
       invalidate()
+      focusAfterDedupe()
     }
+  }
+
+  // The button that opened the dialog is disabled once no duplicates are
+  // left, so focus goes to what took its place: Undo, or the next control.
+  function focusAfterDedupe() {
+    cancelAnimationFrame(dedupeFocusFrame)
+    dedupeFocusFrame = requestAnimationFrame(() => {
+      if (document.activeElement === document.body || !document.activeElement) {
+        const enabled = "button:not(:disabled), input:not(:disabled)"
+        const target =
+          dedupeActions?.querySelector<HTMLElement>(enabled) ??
+          dedupeActions?.closest("section")?.querySelector<HTMLElement>(enabled)
+
+        target?.focus()
+      }
+    })
   }
 
   async function undoRemoveDuplicates() {
@@ -476,9 +521,7 @@ export function createSettingsView(
         deletedTagRows: props.deletedTagRows.filter(
           (row) => !removedTombstoneIds.has(row.id)
         ),
-        tagEntries: [...props.tagEntries, ...result.restoredEntries].sort(
-          (left, right) => left.date.localeCompare(right.date)
-        ),
+        tagEntries: mergeTagEntries(props.tagEntries, result.restoredEntries),
         lastDedupeIds: []
       })
       dedupeMessage = `Restored ${result.restoredEntries.length} duplicate tag entries.`
@@ -636,6 +679,8 @@ export function createSettingsView(
           role: "dialog",
           "aria-modal": "true",
           "aria-label": "Remove duplicate tags",
+          tabindex: "-1",
+          ref: (node) => (dedupeDialog = node as HTMLElement | null),
           use: [action(trapFocus)]
         },
         h(
@@ -647,7 +692,7 @@ export function createSettingsView(
         h(
           "p",
           null,
-          "This keeps one of each tag per day. Undo restores the removed entries until the next cleanup, also after a reload. A backup is an extra copy in a small file you can restore later; Phibo starts the download but cannot confirm the file was saved."
+          "This keeps one of each tag per day, and copies that hold their own note. Undo restores the removed entries until the next cleanup, also after a reload. A backup is an extra copy in a small file you can restore later; Phibo starts the download but cannot confirm the file was saved."
         ),
         " ",
         h(
@@ -729,7 +774,7 @@ export function createSettingsView(
         h(
           "p",
           { class: "settings-rename-modal-hint" },
-          "Pick a tag, then type its new name. Names already used by another tag are not allowed."
+          "Pick a tag, then type its new name. Later imports use the new name too."
         ),
         " ",
         h("input", {
@@ -791,9 +836,10 @@ export function createSettingsView(
               placeholder: "New name",
               value: renameInput,
               on: {
-                input: (event) =>
-                  (renameInput = (event.currentTarget as HTMLInputElement)
-                    .value)
+                input: (event) => {
+                  renameInput = (event.currentTarget as HTMLInputElement).value
+                  if (mergeTargetTag) clearRenameMessage()
+                }
               }
             }),
             " ",
@@ -801,7 +847,18 @@ export function createSettingsView(
               "button",
               { type: "submit", disabled: isRenamingTag },
               isRenamingTag ? "Renaming" : "Rename"
-            )
+            ),
+            " ",
+            mergeTargetTag &&
+              h(
+                "button",
+                {
+                  type: "button",
+                  disabled: isRenamingTag,
+                  on: { click: () => saveTagRename(mergeTargetTag) }
+                },
+                "Merge"
+              )
           )
       )
     )
@@ -900,7 +957,7 @@ export function createSettingsView(
             h(
               "p",
               null,
-              "Oura sleep dates usually refer to the morning the night ended. If you tag the next morning, keep Morning tagging. If you tag during the day before sleep, choose Same-day tagging."
+              "Oura sleep dates usually refer to the morning the night ended. If you tag the next morning, keep Morning tagging. If you tag during the day before sleep, choose Same-day tagging. Either way, Phibo compares a tag with that night, and with the activity, stress, and recovery time of the day before it."
             )
           ),
           " ",
@@ -933,7 +990,7 @@ export function createSettingsView(
             h(
               "p",
               null,
-              "Save all tags and tag deletions to a JSON file on this device, or restore a previous backup. Restoring never overwrites tags you already have."
+              "Save all tags and tag deletions to a JSON file on this device, or restore a previous backup, before or after an import. Restoring keeps the changes you made here."
             ),
             " ",
             tagBackupMessage &&
@@ -1045,7 +1102,7 @@ export function createSettingsView(
             h(
               "p",
               null,
-              "Renames a tag everywhere, including crossed-out entries. Names already used by another tag are not allowed."
+              "Renames a tag everywhere, including crossed-out entries and later imports. Type the name of another tag to merge the two."
             )
           ),
           " ",
@@ -1086,7 +1143,10 @@ export function createSettingsView(
           " ",
           h(
             "div",
-            { class: "settings-delete-data-actions" },
+            {
+              class: "settings-delete-data-actions",
+              ref: (node) => (dedupeActions = node as HTMLElement | null)
+            },
             h(
               "button",
               {
@@ -1124,7 +1184,7 @@ export function createSettingsView(
           h(
             "strong",
             null,
-            `${props.analysisDayCount} of ${props.dailyMetrics.length} days`
+            `${props.analysisDayCount} of ${props.analysisDayCount + props.excludedUntaggedDayCount} days`
           ),
           " ",
           h(
@@ -1213,6 +1273,7 @@ export function createSettingsView(
     render,
     destroy() {
       stopKeydown()
+      cancelAnimationFrame(dedupeFocusFrame)
     }
   }
 }

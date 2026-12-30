@@ -76,10 +76,12 @@ export function readZip(data: ArrayBuffer | Uint8Array): ZipEntry[] {
 function readCentralDirectory(bytes: Uint8Array, view: DataView) {
   let empty: CentralRecord[] | null = null
   let lastError: unknown = new ZipFormatError("Not a ZIP archive")
+  let zip64Index: Map<number, number[]> | null = null
+  const getZip64Index = () => (zip64Index ??= indexZip64EndRecords(view))
 
   for (const endOffset of endRecordCandidates(view)) {
     try {
-      const records = readDirectoryAt(bytes, view, endOffset)
+      const records = readDirectoryAt(bytes, view, endOffset, getZip64Index)
 
       if (records.length > 0) {
         return records
@@ -98,7 +100,12 @@ function readCentralDirectory(bytes: Uint8Array, view: DataView) {
   throw lastError
 }
 
-function readDirectoryAt(bytes: Uint8Array, view: DataView, endOffset: number) {
+function readDirectoryAt(
+  bytes: Uint8Array,
+  view: DataView,
+  endOffset: number,
+  getZip64Index: () => Map<number, number[]>
+) {
   const entryCount = view.getUint16(endOffset + 10, true)
   const directorySize = view.getUint32(endOffset + 12, true)
   const directoryOffset = view.getUint32(endOffset + 16, true)
@@ -115,7 +122,7 @@ function readDirectoryAt(bytes: Uint8Array, view: DataView, endOffset: number) {
     directoryOffset === 0xffffffff
   if (requiresZip64 || hasZip64Locator(view, endOffset)) {
     try {
-      return readZip64Directory(bytes, view, endOffset)
+      return readZip64Directory(bytes, view, endOffset, getZip64Index)
     } catch (error) {
       // A classic entry comment can look like a locator. Only saturated
       // classic fields make a valid ZIP64 record mandatory.
@@ -225,7 +232,51 @@ function hasZip64Locator(view: DataView, endOffset: number) {
   return locatorOffset >= 0 && view.getUint32(locatorOffset, true) === zip64EndLocatorSignature
 }
 
-function readZip64Directory(bytes: Uint8Array, view: DataView, endOffset: number) {
+// Maps each ZIP64 end locator to the end records that finish right before
+// it, in file order. Built at most once per archive: scanning again for each
+// end record candidate would let a crafted file freeze the import.
+function indexZip64EndRecords(view: DataView) {
+  const recordsByLocator = new Map<number, number[]>()
+  const lastLocator = view.byteLength - 22 - 20
+
+  for (let offset = 0; offset <= lastLocator - 56; offset += 1) {
+    if (view.getUint32(offset, true) !== zip64EndSignature) {
+      continue
+    }
+
+    const size = view.getBigUint64(offset + 4, true)
+
+    if (size < 44n || size > BigInt(lastLocator)) {
+      continue
+    }
+
+    const locatorOffset = offset + 12 + Number(size)
+
+    if (
+      locatorOffset > lastLocator ||
+      view.getUint32(locatorOffset, true) !== zip64EndLocatorSignature
+    ) {
+      continue
+    }
+
+    const records = recordsByLocator.get(locatorOffset)
+
+    if (records) {
+      records.push(offset)
+    } else {
+      recordsByLocator.set(locatorOffset, [offset])
+    }
+  }
+
+  return recordsByLocator
+}
+
+function readZip64Directory(
+  bytes: Uint8Array,
+  view: DataView,
+  endOffset: number,
+  getZip64Index: () => Map<number, number[]>
+) {
   const locatorOffset = endOffset - 20
 
   if (locatorOffset < 0 || view.getUint32(locatorOffset, true) !== zip64EndLocatorSignature) {
@@ -236,7 +287,7 @@ function readZip64Directory(bytes: Uint8Array, view: DataView, endOffset: number
   let empty: CentralRecord[] | null = null
   let lastError: unknown = new ZipFormatError("Invalid ZIP64 end record")
 
-  for (const recordOffset of zip64EndOffsets(view, locatorOffset, declaredOffset)) {
+  for (const recordOffset of zip64EndOffsets(view, locatorOffset, declaredOffset, getZip64Index)) {
     try {
       const records = readDirectoryRecords(bytes, view, endOffset, {
         entryCount: readUint64(view, recordOffset + 32),
@@ -262,7 +313,12 @@ function readZip64Directory(bytes: Uint8Array, view: DataView, endOffset: number
   throw lastError
 }
 
-function* zip64EndOffsets(view: DataView, locatorOffset: number, declaredOffset: number) {
+function* zip64EndOffsets(
+  view: DataView,
+  locatorOffset: number,
+  declaredOffset: number,
+  getZip64Index: () => Map<number, number[]>
+) {
   // The locator's offset is also relative to the archive start. Locate
   // the physical record to recover the displacement of a prefixed ZIP64
   // archive. Both its length and directory placement must agree with the
@@ -289,8 +345,8 @@ function* zip64EndOffsets(view: DataView, locatorOffset: number, declaredOffset:
   // Prefer an enclosing record over signatures inside its extension.
   // Callers still validate each directory and prefer non-empty results,
   // since a candidate in an entry comment can claim a smaller prefix.
-  for (let offset = declaredOffset + 1; offset <= locatorOffset - 56; offset += 1) {
-    if (isConsistentRecord(offset)) {
+  for (const offset of getZip64Index().get(locatorOffset) ?? []) {
+    if (offset > declaredOffset && isConsistentRecord(offset)) {
       yield offset
     }
   }

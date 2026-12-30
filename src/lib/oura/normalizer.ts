@@ -1,5 +1,5 @@
-import { isCalendarDate } from "../calendarDate"
-import type { DailyMetricRow, TagEntryRow } from "../db/types"
+import { getRangeEnd, isCalendarDate } from "../calendarDate"
+import type { DailyMetricRow, DateSpan, TagEntryRow } from "../db/types"
 
 export type OuraRecord = Record<string, unknown>
 
@@ -67,10 +67,9 @@ export interface OuraMetricInput {
   smoothedCardiovascularAge: OuraDailySummary[]
   vo2Max: OuraDailySummary[]
   workouts: OuraRecord[]
-  // True when the input includes a workout source, so days without a
-  // workout record inside the source's span mean zero workouts rather than
-  // unknown.
-  workoutsCovered?: boolean
+  // The days each workout source covers. A day inside one without a workout
+  // record had zero workouts; outside them it is unknown.
+  workoutSpans?: DateSpan[]
 }
 
 const resilienceLevelScores = new Map([
@@ -92,23 +91,23 @@ export function mergeDailyMetrics(input: OuraMetricInput) {
       return
     }
 
-    const row = getDailyRow(rowsByDate, day, syncedAt)
-
-    row.sleepScore = getNumber(record, "score", "Score") ?? null
-    row.sleepContributorDeepSleep =
-      getContributor(record, "deep_sleep", "DeepSleep") ?? null
-    row.sleepContributorEfficiency =
-      getContributor(record, "efficiency", "Efficiency") ?? null
-    row.sleepContributorLatency =
-      getContributor(record, "latency", "Latency") ?? null
-    row.sleepContributorRemSleep =
-      getContributor(record, "rem_sleep", "RemSleep") ?? null
-    row.sleepContributorRestfulness =
-      getContributor(record, "restfulness", "Restfulness") ?? null
-    row.sleepContributorTiming =
-      getContributor(record, "timing", "Timing") ?? null
-    row.sleepContributorTotalSleep =
-      getContributor(record, "total_sleep", "TotalSleep") ?? null
+    setKnownValues(getDailyRow(rowsByDate, day, syncedAt), {
+      sleepScore: getNumber(record, "score", "Score"),
+      sleepContributorDeepSleep:
+        getContributor(record, "deep_sleep", "DeepSleep"),
+      sleepContributorEfficiency:
+        getContributor(record, "efficiency", "Efficiency"),
+      sleepContributorLatency:
+        getContributor(record, "latency", "Latency"),
+      sleepContributorRemSleep:
+        getContributor(record, "rem_sleep", "RemSleep"),
+      sleepContributorRestfulness:
+        getContributor(record, "restfulness", "Restfulness"),
+      sleepContributorTiming:
+        getContributor(record, "timing", "Timing"),
+      sleepContributorTotalSleep:
+        getContributor(record, "total_sleep", "TotalSleep")
+    })
   })
 
   input.dailyReadiness.forEach((record) => {
@@ -118,26 +117,25 @@ export function mergeDailyMetrics(input: OuraMetricInput) {
       return
     }
 
-    const row = getDailyRow(rowsByDate, day, syncedAt)
-
-    row.readinessScore = getNumber(record, "score", "Score") ?? null
-    row.readinessContributorActivityBalance =
-      getContributor(record, "activity_balance", "ActivityBalance") ?? null
-    row.readinessContributorBodyTemperature =
-      getContributor(record, "body_temperature", "BodyTemperature") ?? null
-    row.readinessContributorHrvBalance =
-      getContributor(record, "hrv_balance", "HrvBalance") ?? null
-    row.readinessContributorPreviousDayActivity =
-      getContributor(record, "previous_day_activity", "PreviousDayActivity") ??
-      null
-    row.readinessContributorPreviousNight =
-      getContributor(record, "previous_night", "PreviousNight") ?? null
-    row.readinessContributorRecoveryIndex =
-      getContributor(record, "recovery_index", "RecoveryIndex") ?? null
-    row.readinessContributorRestingHeartRate =
-      getContributor(record, "resting_heart_rate", "RestingHeartRate") ?? null
-    row.readinessContributorSleepBalance =
-      getContributor(record, "sleep_balance", "SleepBalance") ?? null
+    setKnownValues(getDailyRow(rowsByDate, day, syncedAt), {
+      readinessScore: getNumber(record, "score", "Score"),
+      readinessContributorActivityBalance:
+        getContributor(record, "activity_balance", "ActivityBalance"),
+      readinessContributorBodyTemperature:
+        getContributor(record, "body_temperature", "BodyTemperature"),
+      readinessContributorHrvBalance:
+        getContributor(record, "hrv_balance", "HrvBalance"),
+      readinessContributorPreviousDayActivity:
+        getContributor(record, "previous_day_activity", "PreviousDayActivity"),
+      readinessContributorPreviousNight:
+        getContributor(record, "previous_night", "PreviousNight"),
+      readinessContributorRecoveryIndex:
+        getContributor(record, "recovery_index", "RecoveryIndex"),
+      readinessContributorRestingHeartRate:
+        getContributor(record, "resting_heart_rate", "RestingHeartRate"),
+      readinessContributorSleepBalance:
+        getContributor(record, "sleep_balance", "SleepBalance")
+    })
   })
 
   input.dailyActivity.forEach((record) => {
@@ -147,63 +145,63 @@ export function mergeDailyMetrics(input: OuraMetricInput) {
       return
     }
 
-    const row = getDailyRow(rowsByDate, day, syncedAt)
-
-    row.activityScore = getNumber(record, "score", "Score") ?? null
-    row.activeCalories = getNumber(record, "active_calories", "ActiveCalories")
-    row.activityContributorMeetDailyTargets =
-      getContributor(record, "meet_daily_targets", "MeetDailyTargets") ?? null
-    row.activityContributorMoveEveryHour =
-      getContributor(record, "move_every_hour", "MoveEveryHour") ?? null
-    row.activityContributorRecoveryTime =
-      getContributor(record, "recovery_time", "RecoveryTime") ?? null
-    row.activityContributorStayActive =
-      getContributor(record, "stay_active", "StayActive") ?? null
-    row.activityContributorTrainingFrequency =
-      getContributor(record, "training_frequency", "TrainingFrequency") ?? null
-    row.activityContributorTrainingVolume =
-      getContributor(record, "training_volume", "TrainingVolume") ?? null
-    row.averageMetMinutes = getNumber(
-      record,
-      "average_met_minutes",
-      "AverageMetMinutes"
-    )
-    row.equivalentWalkingDistance = getNumber(
-      record,
-      "equivalent_walking_distance",
-      "EquivalentWalkingDistance"
-    )
-    row.highActivityMetMinutes = getNumber(
-      record,
-      "high_activity_met_minutes",
-      "HighActivityMetMinutes"
-    )
-    row.highActivityMinutes = secondsToMinutes(
-      getNumber(record, "high_activity_time", "HighActivityTime")
-    )
-    row.lowActivityMinutes = secondsToMinutes(
-      getNumber(record, "low_activity_time", "LowActivityTime")
-    )
-    row.mediumActivityMetMinutes = getNumber(
-      record,
-      "medium_activity_met_minutes",
-      "MediumActivityMetMinutes"
-    )
-    row.mediumActivityMinutes = secondsToMinutes(
-      getNumber(record, "medium_activity_time", "MediumActivityTime")
-    )
-    row.nonWearMinutes = secondsToMinutes(
-      getNumber(record, "non_wear_time", "NonWearTime")
-    )
-    row.restingMinutes = secondsToMinutes(
-      getNumber(record, "resting_time", "RestingTime")
-    )
-    row.sedentaryMinutes = secondsToMinutes(
-      getNumber(record, "sedentary_time", "SedentaryTime")
-    )
-    row.steps = getNumber(record, "steps", "Steps")
-    row.targetCalories = getNumber(record, "target_calories", "TargetCalories")
-    row.totalCalories = getNumber(record, "total_calories", "TotalCalories")
+    setKnownValues(getDailyRow(rowsByDate, day, syncedAt), {
+      activityScore: getNumber(record, "score", "Score"),
+      activeCalories: getNumber(record, "active_calories", "ActiveCalories"),
+      activityContributorMeetDailyTargets:
+        getContributor(record, "meet_daily_targets", "MeetDailyTargets"),
+      activityContributorMoveEveryHour:
+        getContributor(record, "move_every_hour", "MoveEveryHour"),
+      activityContributorRecoveryTime:
+        getContributor(record, "recovery_time", "RecoveryTime"),
+      activityContributorStayActive:
+        getContributor(record, "stay_active", "StayActive"),
+      activityContributorTrainingFrequency:
+        getContributor(record, "training_frequency", "TrainingFrequency"),
+      activityContributorTrainingVolume:
+        getContributor(record, "training_volume", "TrainingVolume"),
+      averageMetMinutes: getNumber(
+        record,
+        "average_met_minutes",
+        "AverageMetMinutes"
+      ),
+      equivalentWalkingDistance: getNumber(
+        record,
+        "equivalent_walking_distance",
+        "EquivalentWalkingDistance"
+      ),
+      highActivityMetMinutes: getNumber(
+        record,
+        "high_activity_met_minutes",
+        "HighActivityMetMinutes"
+      ),
+      highActivityMinutes: secondsToMinutes(
+        getNumber(record, "high_activity_time", "HighActivityTime")
+      ),
+      lowActivityMinutes: secondsToMinutes(
+        getNumber(record, "low_activity_time", "LowActivityTime")
+      ),
+      mediumActivityMetMinutes: getNumber(
+        record,
+        "medium_activity_met_minutes",
+        "MediumActivityMetMinutes"
+      ),
+      mediumActivityMinutes: secondsToMinutes(
+        getNumber(record, "medium_activity_time", "MediumActivityTime")
+      ),
+      nonWearMinutes: secondsToMinutes(
+        getNumber(record, "non_wear_time", "NonWearTime")
+      ),
+      restingMinutes: secondsToMinutes(
+        getNumber(record, "resting_time", "RestingTime")
+      ),
+      sedentaryMinutes: secondsToMinutes(
+        getNumber(record, "sedentary_time", "SedentaryTime")
+      ),
+      steps: getNumber(record, "steps", "Steps"),
+      targetCalories: getNumber(record, "target_calories", "TargetCalories"),
+      totalCalories: getNumber(record, "total_calories", "TotalCalories")
+    })
   })
 
   input.dailySpo2.forEach((record) => {
@@ -213,21 +211,21 @@ export function mergeDailyMetrics(input: OuraMetricInput) {
       return
     }
 
-    const row = getDailyRow(rowsByDate, day, syncedAt)
-
-    row.spo2AveragePercentage =
-      getNestedNumber(
-        record,
-        ["spo2_percentage", "Spo2Percentage"],
-        "average",
-        "Average"
-      ) ?? null
-    row.breathingDisturbanceIndex =
-      getNumber(
-        record,
-        "breathing_disturbance_index",
-        "BreathingDisturbanceIndex"
-      ) ?? null
+    setKnownValues(getDailyRow(rowsByDate, day, syncedAt), {
+      spo2AveragePercentage:
+        getNestedNumber(
+          record,
+          ["spo2_percentage", "Spo2Percentage"],
+          "average",
+          "Average"
+        ),
+      breathingDisturbanceIndex:
+        getNumber(
+          record,
+          "breathing_disturbance_index",
+          "BreathingDisturbanceIndex"
+        )
+    })
   })
 
   input.dailyStress.forEach((record) => {
@@ -237,14 +235,14 @@ export function mergeDailyMetrics(input: OuraMetricInput) {
       return
     }
 
-    const row = getDailyRow(rowsByDate, day, syncedAt)
-
-    row.stressHighMinutes = secondsToMinutes(
-      getNumber(record, "stress_high", "StressHigh")
-    )
-    row.recoveryHighMinutes = secondsToMinutes(
-      getNumber(record, "recovery_high", "RecoveryHigh")
-    )
+    setKnownValues(getDailyRow(rowsByDate, day, syncedAt), {
+      stressHighMinutes: secondsToMinutes(
+        getNumber(record, "stress_high", "StressHigh")
+      ),
+      recoveryHighMinutes: secondsToMinutes(
+        getNumber(record, "recovery_high", "RecoveryHigh")
+      )
+    })
   })
 
   input.dailyResilience.forEach((record) => {
@@ -254,18 +252,19 @@ export function mergeDailyMetrics(input: OuraMetricInput) {
       return
     }
 
-    const row = getDailyRow(rowsByDate, day, syncedAt)
     const level = getString(record, "level", "Level")
 
-    row.resilienceLevelScore = level
-      ? (resilienceLevelScores.get(level.toLowerCase()) ?? null)
-      : null
-    row.resilienceContributorSleepRecovery =
-      getContributor(record, "sleep_recovery", "SleepRecovery") ?? null
-    row.resilienceContributorDaytimeRecovery =
-      getContributor(record, "daytime_recovery", "DaytimeRecovery") ?? null
-    row.resilienceContributorStress =
-      getContributor(record, "stress", "Stress") ?? null
+    setKnownValues(getDailyRow(rowsByDate, day, syncedAt), {
+      resilienceLevelScore: level
+        ? (resilienceLevelScores.get(level.toLowerCase()) ?? null)
+        : null,
+      resilienceContributorSleepRecovery:
+        getContributor(record, "sleep_recovery", "SleepRecovery"),
+      resilienceContributorDaytimeRecovery:
+        getContributor(record, "daytime_recovery", "DaytimeRecovery"),
+      resilienceContributorStress:
+        getContributor(record, "stress", "Stress")
+    })
   })
 
   input.smoothedCardiovascularAge.forEach((record) => {
@@ -309,9 +308,9 @@ export function mergeDailyMetrics(input: OuraMetricInput) {
       return
     }
 
-    const row = getDailyRow(rowsByDate, day, syncedAt)
-
-    row.vo2Max = getNumber(record, "vo2_max", "Vo2Max") ?? null
+    setKnownValues(getDailyRow(rowsByDate, day, syncedAt), {
+      vo2Max: getNumber(record, "vo2_max", "Vo2Max")
+    })
   })
 
   dedupeSourceRecords(input.workouts).forEach((record) => {
@@ -356,9 +355,9 @@ export function mergeDailyMetrics(input: OuraMetricInput) {
     const row = getDailyRow(rowsByDate, day, syncedAt)
     // Durations are summed across the day's sessions and rate-like metrics
     // are weighted by sleep duration, so naps contribute proportionally
-    // instead of overwriting the main night. Bedtimes, latency, and score
-    // deltas only make sense for a single night, so they come from the
-    // longest session.
+    // instead of overwriting the main night. Bedtimes, latency, resting
+    // heart rate, and score deltas describe a single night, so they come
+    // from the longest session.
     const mainSession = getLongestSleepSession(sessions)
 
     row.averageBreath =
@@ -400,6 +399,7 @@ export function mergeDailyMetrics(input: OuraMetricInput) {
       getSessionSum(sessions, "restless_periods", "RestlessPeriods") ??
       row.restlessPeriods
     row.restingHeartRate =
+      getNumber(mainSession, "lowest_heart_rate", "LowestHeartRate") ??
       getSessionMin(sessions, "lowest_heart_rate", "LowestHeartRate") ??
       row.restingHeartRate
     row.sleepLatencyMinutes = secondsToMinutes(
@@ -421,41 +421,39 @@ export function mergeDailyMetrics(input: OuraMetricInput) {
       row.sourceUpdatedAt
   })
 
-  if (input.workoutsCovered) {
-    // A workout source lists every workout in the span it covers, so a day
-    // inside that span without one had none. Without the zeros, workout
-    // averages would only compare workout days with workout days ("per
-    // workout day" rather than "per day"). The span runs from the first to
-    // the last workout in the source: days outside it (or every day, for a
-    // source with no workouts) stay unknown, so an older or partial workout
-    // file never overwrites stored totals with zeros. Days that do have a
-    // workout keep null minutes or calories when the records lack them;
-    // those are unknown, not zero.
-    let firstWorkoutDay: string | null = null
-    let lastWorkoutDay: string | null = null
-    for (const record of input.workouts) {
-      const day = getRecordDay(record)
-      if (!day) continue
-      if (firstWorkoutDay === null || day < firstWorkoutDay) firstWorkoutDay = day
-      if (lastWorkoutDay === null || day > lastWorkoutDay) lastWorkoutDay = day
-    }
-    if (firstWorkoutDay !== null && lastWorkoutDay !== null) {
-      for (const row of rowsByDate.values()) {
-        if (
-          row.workoutCount == null &&
-          row.date >= firstWorkoutDay &&
-          row.date <= lastWorkoutDay
-        ) {
-          row.workoutCount = 0
-          row.workoutMinutes = 0
-          row.workoutCalories = 0
-        }
-      }
+  // A workout source lists every workout in the span it covers, so a day
+  // inside that span without one had none. Without the zeros, workout
+  // averages would only compare workout days with workout days ("per
+  // workout day" rather than "per day"). A span runs from the first to the
+  // last workout of one source: days outside every span stay unknown, so an
+  // older or partial workout file never overwrites stored totals with zeros,
+  // and neither does the gap between two files. Days that do have a workout
+  // keep null minutes or calories when the records lack them; those are
+  // unknown, not zero.
+  for (const row of rowsByDate.values()) {
+    if (needsWorkoutZeros(row, input.workoutSpans ?? [])) {
+      Object.assign(row, noWorkouts)
     }
   }
 
   return Array.from(rowsByDate.values()).sort((left, right) =>
     left.date.localeCompare(right.date)
+  )
+}
+
+export const noWorkouts = { workoutCalories: 0, workoutCount: 0, workoutMinutes: 0 }
+
+// The first and last day with a workout in a source, or null without one.
+export function getWorkoutSpan(workouts: OuraRecord[]): DateSpan | null {
+  const days = workouts.map(getRecordDay).filter((day) => day !== null).sort()
+
+  return days.length > 0 ? [days[0], days[days.length - 1]] : null
+}
+
+export function needsWorkoutZeros(row: DailyMetricRow, spans: DateSpan[]) {
+  return (
+    row.workoutCount == null &&
+    spans.some(([first, last]) => row.date >= first && row.date <= last)
   )
 }
 
@@ -498,28 +496,6 @@ function getUpdatedAtTime(record: OuraRecord) {
   return Number.isFinite(time) ? time : Number.NEGATIVE_INFINITY
 }
 
-// Merge an incoming row into any previously stored row so importing or
-// syncing a subset of sources does not null out metrics that came from an
-// earlier import (imports carry file-only fields a sync never fetches).
-export function mergeWithStoredRow(
-  storedRow: DailyMetricRow | undefined,
-  incomingRow: DailyMetricRow
-): DailyMetricRow {
-  if (!storedRow) {
-    return incomingRow
-  }
-
-  const mergedRow: Record<string, unknown> = { ...storedRow }
-
-  for (const [key, value] of Object.entries(incomingRow)) {
-    if (value !== null && value !== undefined) {
-      mergedRow[key] = value
-    }
-  }
-
-  return mergedRow as unknown as DailyMetricRow
-}
-
 // Oura's export lists the user's custom tags in customtagtype.csv (`id`,
 // `name`), while tag.csv refers to them only by that id. Build the lookup
 // used to turn those ids back into the names the user gave them.
@@ -540,8 +516,56 @@ export function buildCustomTagNames(rows: OuraRecord[]) {
 
 export function mapTagEntries(
   tags: OuraTag[],
+  customTagNames?: ReadonlyMap<string, string>
+) {
+  return mapTagRecords(tags, customTagNames).entries
+}
+
+// Maps tag records to rows and counts the ones that give no tag, so the
+// import can say so: notes without a tag, and labels it could not read.
+export function mapTagRecords(
+  tags: OuraTag[],
   customTagNames: ReadonlyMap<string, string> = new Map()
 ) {
+  let notesWithoutTag = 0
+  let unreadableTags = 0
+  const labeledTags = tags.flatMap((tag) => {
+    const expanded = expandLegacyTagRecord(tag, customTagNames)
+
+    // Records with an invalid date are counted as such, not twice.
+    if (getRecordDay(tag)) {
+      if (expanded === "unreadable") {
+        unreadableTags += 1
+      } else if (
+        !expanded.some((record) => getTagRecordLabel(record)) &&
+        getString(tag, "comment", "Comment", "text")
+      ) {
+        notesWithoutTag += 1
+      }
+    }
+
+    return expanded === "unreadable" ? [] : expanded
+  })
+
+  return {
+    entries: mapLabeledTagRecords(labeledTags),
+    notesWithoutTag,
+    unreadableTags
+  }
+}
+
+function getNamedTagLabel(tag: OuraTag) {
+  return (
+    getString(tag, "custom_tag_name", "CustomTagName", "CustomName") ??
+    getString(tag, "tag_type_code", "TagTypeCode")
+  )
+}
+
+function getTagRecordLabel(tag: OuraTag) {
+  return normalizeTagLabel(getNamedTagLabel(tag) ?? getString(tag, "text"))
+}
+
+function mapLabeledTagRecords(tags: OuraTag[]) {
   const syncedAt = new Date().toISOString()
   // Rows lacking both an id and a StartTime share the same fallback id per
   // day and label; count occurrences so duplicates do not collapse in
@@ -550,14 +574,13 @@ export function mapTagEntries(
   const fallbackIdCounts = new Map<string, number>()
 
   return tags
-    .flatMap((tag) => expandLegacyTagRecord(tag, customTagNames))
     .flatMap((tag): TagEntryRow[] => {
       const date = getRecordDay(tag)
-      const namedLabel =
-        getString(tag, "custom_tag_name", "CustomTagName", "CustomName") ??
-        getString(tag, "tag_type_code", "TagTypeCode")
+      const namedLabel = getNamedTagLabel(tag)
       const textValue = getString(tag, "text")
-      const label = normalizeTagLabel(namedLabel ?? textValue)
+      const label = getTagRecordLabel(tag)
+      const endDate =
+        date && getRangeEnd(date, getString(tag, "end_day", "EndDay")?.slice(0, 10))
 
       if (!date || !label) {
         return []
@@ -588,7 +611,8 @@ export function mapTagEntries(
           source: "oura",
           sourceUpdatedAt:
             getString(tag, "updated_at", "UpdatedAt", "InsertedDate") ?? null,
-          syncedAt
+          syncedAt,
+          ...(endDate ? { endDate } : {})
         }
       ]
     })
@@ -603,18 +627,22 @@ export function mapTagEntries(
 // Custom tags appear in that array as the id of their customtagtype row; the
 // entry id keeps that raw id, so a later import that can resolve the name
 // updates the same row instead of adding a second one.
+// A record whose list cannot be read is reported instead: its note must not
+// turn into a tag name.
 function expandLegacyTagRecord(
   tag: OuraTag,
   customTagNames: ReadonlyMap<string, string>
-): OuraTag[] {
+): OuraTag[] | "unreadable" {
+  const hasLabelList = "tags" in tag || "Tags" in tag
+
+  if (!hasLabelList || getNamedTagLabel(tag)) {
+    return [tag]
+  }
+
   const legacyLabels = parseLegacyTagLabels(tag.tags ?? tag.Tags)
 
-  if (
-    !Array.isArray(legacyLabels) ||
-    getString(tag, "custom_tag_name", "CustomTagName", "CustomName") ||
-    getString(tag, "tag_type_code", "TagTypeCode")
-  ) {
-    return [tag]
+  if (!legacyLabels) {
+    return "unreadable"
   }
 
   const labels = Array.from(
@@ -642,6 +670,21 @@ function expandLegacyTagRecord(
 const customTagIdPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+const unnamedCustomTagPattern = /^Custom tag [0-9a-f]{8}$/
+
+// True for a label that only stands in for a custom tag's name: the
+// placeholder below, or the raw id that earlier versions stored.
+export function isUnnamedCustomTag(label: string) {
+  return unnamedCustomTagPattern.test(label) || customTagIdPattern.test(label)
+}
+
+// The custom tag id in the id of a row that came from a legacy record.
+export function getCustomTagId(entryId: string) {
+  const id = entryId.slice(entryId.lastIndexOf(":") + 1)
+
+  return customTagIdPattern.test(id) ? id.toLowerCase() : null
+}
+
 // Falls back to a short, readable placeholder when the export has no name for
 // the id (customtagtype.csv missing, or the custom tag was deleted in Oura),
 // keeping distinct unknown tags apart so each can be renamed in Settings.
@@ -657,22 +700,94 @@ function getCustomTagName(
 
 // JSON imports carry the legacy `tags` field as a real array, but CSV exports
 // serialize it as a list literal: JSON (`["a"]`) or Python repr (`['a']`).
-// Decode it only here so other fields keep their raw string values.
-function parseLegacyTagLabels(value: unknown) {
+// Decode it only here so other fields keep their raw string values. Null
+// means the value is there but unreadable; a blank one is an empty list.
+function parseLegacyTagLabels(value: unknown): unknown[] | null {
+  if (value == null || Array.isArray(value)) {
+    return value ?? []
+  }
+
   if (typeof value !== "string") {
-    return value
+    return null
   }
 
   const trimmedValue = value.trim()
 
-  if (!trimmedValue.startsWith("[") || !trimmedValue.endsWith("]")) {
-    return value
+  if (trimmedValue === "") {
+    return []
   }
 
   try {
-    return JSON.parse(trimmedValue)
+    const parsed: unknown = JSON.parse(trimmedValue)
+
+    return Array.isArray(parsed) ? parsed : null
   } catch {
-    return parseOuraObjectLiteral(trimmedValue) ?? value
+    return parsePythonStringList(trimmedValue)
+  }
+}
+
+const pythonString = /'((?:[^'\\]|\\[^])*)'|"((?:[^"\\]|\\[^])*)"|None/y
+const pythonEscape = /\\(?:x([0-9a-f]{2})|u([0-9a-f]{4})|U([0-9a-f]{8})|([^]))/gi
+const pythonControlEscapes: Record<string, string> = { n: "\n", r: "\r", t: "\t" }
+
+// Reads a Python list of strings, where a string takes double quotes when it
+// contains an apostrophe. Replacing quotes instead would break such labels.
+function parsePythonStringList(value: string): string[] | null {
+  if (!value.startsWith("[") || !value.endsWith("]")) {
+    return null
+  }
+
+  const body = value.slice(1, -1).trim()
+  const labels: string[] = []
+  let cursor = 0
+
+  while (cursor < body.length) {
+    pythonString.lastIndex = cursor
+    const match = pythonString.exec(body)
+
+    if (!match) {
+      return null
+    }
+
+    const text = match[1] ?? match[2]
+
+    if (text !== undefined) {
+      labels.push(
+        text.replace(pythonEscape, (_escape, x, u, U, character: string) => {
+          const code = x ?? u ?? U
+
+          return code
+            ? toCharacter(Number.parseInt(code, 16))
+            : (pythonControlEscapes[character] ?? character)
+        })
+      )
+    }
+
+    cursor = pythonString.lastIndex
+    const separator = /\s*(?:,\s*|$)/y
+    separator.lastIndex = cursor
+
+    if (!separator.test(body)) {
+      return null
+    }
+
+    cursor = separator.lastIndex
+  }
+
+  return labels
+}
+
+function toCharacter(code: number) {
+  return code <= 0x10ffff ? String.fromCodePoint(code) : "\ufffd"
+}
+
+// Two exports selected together can both describe a day. A blank in one of
+// them never erases the value from the other.
+function setKnownValues(row: DailyMetricRow, values: Partial<DailyMetricRow>) {
+  for (const [key, value] of Object.entries(values)) {
+    if (value != null) {
+      Object.assign(row, { [key]: value })
+    }
   }
 }
 

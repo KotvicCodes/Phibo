@@ -307,23 +307,24 @@ export function createOptimalView(
     saveOptimalOverrides(optimalExcludedTags, optimalIncludedTags)
   }
 
+  // The overrides apply to every target, and a tag can be in the best day of
+  // one target and not of another. So each button replaces the tag's earlier
+  // override instead of only undoing it, which makes one click enough.
   function removeOptimalTag(tag: string) {
-    if (optimalIncludedTags.includes(tag)) {
-      optimalIncludedTags = optimalIncludedTags.filter((item) => item !== tag)
-    } else if (!optimalExcludedTags.includes(tag)) {
-      optimalExcludedTags = [...optimalExcludedTags, tag]
-    }
-
+    optimalIncludedTags = optimalIncludedTags.filter((item) => item !== tag)
+    optimalExcludedTags = [
+      ...optimalExcludedTags.filter((item) => item !== tag),
+      tag
+    ]
     persistOptimalOverrides()
   }
 
   function addOptimalTag(tag: string) {
-    if (optimalExcludedTags.includes(tag)) {
-      optimalExcludedTags = optimalExcludedTags.filter((item) => item !== tag)
-    } else if (!optimalIncludedTags.includes(tag)) {
-      optimalIncludedTags = [...optimalIncludedTags, tag]
-    }
-
+    optimalExcludedTags = optimalExcludedTags.filter((item) => item !== tag)
+    optimalIncludedTags = [
+      ...optimalIncludedTags.filter((item) => item !== tag),
+      tag
+    ]
     persistOptimalOverrides()
   }
 
@@ -718,7 +719,7 @@ function methodDetails() {
       h(
         "li",
         null,
-        "Best days is the average score of your top 10% of all imported days in that category, tagged or not, even when untagged days are excluded from the analysis. If you have 900 days of data, it is the average of your 90 highest sleep, readiness, or activity scores. It acts as a realistic ceiling for the estimate, because your optimal day cannot be better than the best days you have actually recorded."
+        "Best days is the average score of your top 10% of all imported days in that category, tagged or not, even when untagged days are excluded from the analysis. If you have 900 days of data, it is the average of your 90 highest sleep, readiness, or activity scores. It limits how far your tags can lift the estimate, because an optimal day should not promise more than the best days you have actually recorded. If your baseline is already higher, the estimate stays at the baseline."
       ),
       " ",
       h(
@@ -766,7 +767,7 @@ function methodDetails() {
       h(
         "li",
         null,
-        "The estimate starts at your baseline and flattens out as it approaches your best days average, which it can never cross."
+        "The estimate starts at your baseline and flattens out as it rises toward your best days average. Tags never lift it past that average."
       )
     )
   )

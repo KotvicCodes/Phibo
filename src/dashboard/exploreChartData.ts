@@ -1,9 +1,11 @@
-import type {
-  ExploreDay,
-  ExploreMetricDefinition
+import {
+  daytimeMetricKeys,
+  type ExploreDay,
+  type ExploreMetricDefinition
 } from "../lib/analysis/correlations"
 import type { AxisBounds, ZoomWindow } from "./chartScale"
 import { formatMetricValue, metricAxisLabel } from "./exploreCharts"
+import { shiftDate } from "./format"
 import { formatTagLabel, sortTagsForDisplay } from "./tagLabels"
 
 // Explore chart palette, shared by both charts so tagged and selected days
@@ -27,7 +29,11 @@ const dayMs = 86_400_000
 export type ChartSegment = Array<readonly [number, number]>
 
 export interface ChartPoint {
+  // The Explore day the point belongs to.
   date: string
+  // The date to show for it. Activity happened on the day before the date of
+  // its night.
+  shownDate: string
   matches: boolean
   tags: string[]
   x: number
@@ -260,6 +266,12 @@ function rollingAverageSegments(
   return splitAtNulls(samples)
 }
 
+function getShownDate(day: ExploreDay, metrics: ExploreMetricDefinition[]) {
+  return metrics.every((metric) => daytimeMetricKeys.includes(metric.key))
+    ? shiftDate(day.date, -1)
+    : day.date
+}
+
 export function buildTimelineModel(
   days: ExploreDay[],
   metric: ExploreMetricDefinition
@@ -268,9 +280,10 @@ export function buildTimelineModel(
     .filter((day) => day.metric[metric.key] != null)
     .map((day) => ({
       date: day.date,
+      shownDate: getShownDate(day, [metric]),
       matches: day.matches,
       tags: day.tags,
-      x: dateMs(day.date),
+      x: dateMs(getShownDate(day, [metric])),
       y: day.metric[metric.key] as number
     }))
     .sort((a, b) => a.x - b.x)
@@ -311,6 +324,7 @@ export function buildScatterModel(
   )
   const toPoint = (day: ExploreDay): ChartPoint => ({
     date: day.date,
+    shownDate: getShownDate(day, [xMetric, yMetric]),
     matches: day.matches,
     tags: day.tags,
     x: day.metric[xMetric.key] as number,
@@ -383,7 +397,7 @@ export function tooltipContent(
   metrics: Array<{ metric: ExploreMetricDefinition; value: number }>
 ): ChartTooltipContent {
   return {
-    date: formatChartDate(point.date),
+    date: formatChartDate(point.shownDate),
     rows: metrics.map(({ metric, value }) => ({
       label: metric.label,
       value: formatMetricValue(value, metric)
@@ -422,7 +436,7 @@ export function timelineSummary(model: TimelineModel) {
   const values = model.points.map((point) => point.y)
 
   return [
-    `${model.metric.label} timeline, ${model.points.length} days from ${formatChartDate(first.date)} to ${formatChartDate(last.date)}`,
+    `${model.metric.label} timeline, ${model.points.length} days from ${formatChartDate(first.shownDate)} to ${formatChartDate(last.shownDate)}`,
     `${tagged} tagged`,
     `values from ${formatMetricValue(Math.min(...values), model.metric)} to ${formatMetricValue(Math.max(...values), model.metric)}`
   ].join(", ") + "."

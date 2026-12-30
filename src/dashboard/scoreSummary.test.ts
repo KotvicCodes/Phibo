@@ -81,7 +81,7 @@ describe("weekly score summary (#22)", () => {
   })
 
   it("keeps the scale label when there is no data at all", () => {
-    expect(formatScoreWeekDetail(summarizeScoreWeek([], "sleepScore"))).toBe(
+    expect(formatScoreWeekDetail(summarizeScoreWeek([], "sleepScore", "2026-01-10"))).toBe(
       "0-100 scale"
     )
   })

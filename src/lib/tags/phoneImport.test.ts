@@ -141,6 +141,14 @@ describe("rows the user changed on the computer", () => {
   })
 })
 
+it("keeps using the computer's name for a tag the phone sends again (#121)", async () => {
+  await importPhoneTags(file({ tags: [tag(1, "wine")] }))
+  await renameTag("wine", "red wine")
+  await importPhoneTags(file({ tags: [tag(1, "wine"), { ...tag(2, "wine"), date: "2026-01-03" }] }))
+
+  expect((await db.tagEntries.toArray()).map((row) => row.tag)).toEqual(["red wine", "red wine"])
+})
+
 describe("phone file import", () => {
   it("imports with the right code and leaves no history entry", async () => {
     const code = createTransferCode()

@@ -24,7 +24,10 @@ export function trapFocus(node: HTMLElement) {
 
     const focusable = getFocusable()
 
+    // While every control is disabled, the dialog itself holds the focus.
     if (focusable.length === 0) {
+      event.preventDefault()
+      node.focus()
       return
     }
 
@@ -33,7 +36,7 @@ export function trapFocus(node: HTMLElement) {
     const active = document.activeElement
 
     if (event.shiftKey) {
-      if (active === first || !node.contains(active)) {
+      if (active === first || active === node || !node.contains(active)) {
         event.preventDefault()
         last.focus()
       }

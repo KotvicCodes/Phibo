@@ -114,4 +114,30 @@ describe("optimal tag rows", () => {
     view.destroy()
   })
 
+  it("puts a tag back with one click after another target excluded it (#83)", async () => {
+    localStorage.setItem("phibo.optimalExcludedTags", JSON.stringify(["Wine", "Tea"]))
+    const scores = { sleepScore: 75, readinessScore: 70, activityScore: 80 }
+    result = {
+      target: "total", baselines: scores, bestDayAverages: scores,
+      estimates: scores, estimateDeltas: { ...categories }, contributions: [],
+      otherEligibleTags: [row("Wine", 2, false)], eligibleTagCount: 1,
+      adjustedCategories: ["sleepScore", "readinessScore", "activityScore"]
+    }
+    const container = document.createElement("div")
+    const view = mountComponent(container, createOptimalView, {
+      analysisMetrics: metrics, analysisEntries: entries, dailyMetrics: metrics
+    })
+    const saved = (list: string) => JSON.parse(localStorage.getItem(`phibo.optimal${list}Tags`)!)
+    container.querySelector<HTMLElement>(".optimal-others .optimal-tag-action")!.click()
+    expect(saved("Excluded")).toEqual(["Tea"])
+    expect(saved("Included")).toEqual(["Wine"])
+
+    result = { ...result, contributions: result.otherEligibleTags, otherEligibleTags: [] }
+    view.update({ analysisMetrics: [...metrics], analysisEntries: entries, dailyMetrics: metrics })
+    await Promise.resolve()
+    container.querySelector<HTMLElement>(".optimal-tag-action")!.click()
+    expect(saved("Excluded")).toEqual(["Tea", "Wine"])
+    expect(saved("Included")).toEqual([])
+    view.destroy()
+  })
 })

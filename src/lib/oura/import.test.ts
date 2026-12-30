@@ -563,6 +563,27 @@ describe("custom tags in an export ZIP", () => {
     ])
   })
 
+  it("never replaces a known name with a placeholder (#123)", async () => {
+    const named = { "App Data/tag.csv": tagCsv, "App Data/customtagtype.csv": customTagCsv }
+    const unnamed = {
+      "App Data/tag.csv": `${tagCsv}\nt3\t2026-01-03\t\t["${sauna}"]\t\t2026-01-03T21:00:00+01:00`,
+      "App Data/customtagtype.csv": `${customTagHeader}\n${coldPlunge}\tCold plunge`
+    }
+
+    await importZip(named)
+    await importZip(unnamed)
+    expect((await storedTags()).map((entry) => entry.tag)).toEqual([
+      "Sauna", "Cold plunge", "tea", "Sauna"
+    ])
+
+    // A later import that does know the name replaces a stored placeholder.
+    await db.tagEntries.clear()
+    await importZip(unnamed)
+    expect((await db.tagEntries.get(`t1:${sauna}`))?.tag).toBe("Custom tag 9057793a")
+    await importZip(named)
+    expect((await db.tagEntries.get(`t1:${sauna}`))?.tag).toBe("Sauna")
+  })
+
   it("renames rows stored under the raw id but keeps the user's own rename", async () => {
     await db.tagEntries.bulkPut([
       {

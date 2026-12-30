@@ -252,15 +252,15 @@
 }
 
 .settings-rename-modal-form {
-  display: grid;
+  display: flex;
   gap: 0.55rem;
-  grid-template-columns: minmax(0, 1fr) auto;
 }
 
 .settings-rename-modal-form input {
   background: #fbf7ef;
   border: 1px solid #cdcfc2;
   border-radius: 8px;
+  flex: 1;
   font: inherit;
   min-width: 0;
   padding: 0.5rem 0.65rem;

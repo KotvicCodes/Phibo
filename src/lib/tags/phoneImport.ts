@@ -4,7 +4,7 @@ import { db, type PhiboTables } from "../db"
 import type { TagEntryRow } from "../db/types"
 import { assertImportRunActive, ImportRunCancelledError } from "../oura/importRun"
 import { decryptPhoneTags, PhoneTransferError, type PhoneTags } from "./phoneTransfer"
-import { getDayNoteStates, withDayNote } from "./store"
+import { getDayNoteStates, getTagRenames, withDayNote, withKnownRename } from "./store"
 
 export interface PhoneImportResult {
   added: number
@@ -64,6 +64,10 @@ export async function importPhoneTags(
 
       const liveTags = tags.filter((tag) => !deletedIds.has(tag.id))
       const storedRows = await tx.tagEntries.bulkGet(liveTags.map((tag) => tag.id))
+      const renames = getTagRenames([
+        ...(await tx.deletedTagIds.toArray()).flatMap((row) => row.entry ?? []),
+        ...(await tx.tagEntries.toArray())
+      ])
       const dayNotes = await getDayNoteStates(tx, liveTags.map((tag) => tag.date))
       const changedNoteDates = new Set<string>()
       const keptNoteDates = new Set<string>()
@@ -90,7 +94,7 @@ export async function importPhoneTags(
           return
         }
 
-        const row: TagEntryRow = {
+        const row = withKnownRename({
           id: tag.id,
           date: tag.date,
           tag: tag.tag,
@@ -98,12 +102,13 @@ export async function importPhoneTags(
           source: "user",
           sourceUpdatedAt: note?.updatedAt ?? null,
           syncedAt
-        }
+        }, renames)
         const dayNote = dayNotes.get(tag.date)
 
-        // A note edited here covers the whole day. An unedited one belongs to
-        // the Oura tag it came with, so the phone's note stays beside it.
-        if (dayNote?.edited) {
+        // A note edited here covers the whole day, unless its tags hold several.
+        // An unedited one belongs to the Oura tag it came with, so the phone's
+        // note stays beside it.
+        if (dayNote?.edited && dayNote.shared) {
           if (comment && dayNote.note !== comment) keptNoteDates.add(tag.date)
           rows.push(withDayNote(row, dayNote))
         } else {

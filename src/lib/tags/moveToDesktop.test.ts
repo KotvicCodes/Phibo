@@ -26,9 +26,9 @@ const stored = async () =>
 
 beforeEach(clear)
 
-// The order the README gives for moving from the extension to the desktop
-// app. Importing first would make the restore skip the user's own edits.
-it("keeps tag edits when a backup is restored before the export is imported", async () => {
+const restore = (file: string) => restoreTagBackup(parseTagBackup(file).backup)
+
+it("keeps tag edits whether the backup or the export comes first (#119)", async () => {
   await importOuraFiles([exportFile()])
   await renameTag((await db.tagEntries.get("a"))!.tag, "wine")
   await updateDayComment("2025-01-01", "my note")
@@ -39,13 +39,56 @@ it("keeps tag edits when a backup is restored before the export is imported", as
     buildTagBackup(await db.tagEntries.toArray(), await db.deletedTagIds.toArray())
   )
 
-  await clear()
-  await restoreTagBackup(parseTagBackup(file).backup)
-  await importOuraFiles([exportFile()])
+  for (const steps of [
+    [() => restore(file), () => importOuraFiles([exportFile()])],
+    [() => importOuraFiles([exportFile()]), () => restore(file)],
+    [() => importOuraFiles([exportFile()]), () => restore(file), () => restore(file)]
+  ]) {
+    await clear()
+    for (const step of steps) await step()
+    expect(await stored()).toEqual(before)
+  }
 
-  expect(await stored()).toEqual(before)
   expect(before).toEqual([
     { date: "2025-01-01", tag: "sauna", comment: "my note" },
     { date: "2025-01-01", tag: "wine", comment: "my note" }
   ])
+})
+
+it("keeps changes made here after the backup (#119)", async () => {
+  await importOuraFiles([exportFile()])
+  await renameTag("alcohol", "wine")
+  await updateDayComment("2025-01-01", "note in the backup")
+  const file = JSON.stringify(buildTagBackup(await db.tagEntries.toArray(), []))
+
+  await renameTag("wine", "red wine")
+  await updateDayComment("2025-01-01", "newer note")
+
+  expect(await restore(file)).toMatchObject({ added: 0, updated: 0, skipped: 2 })
+  expect(await db.tagEntries.get("a")).toMatchObject({ tag: "red wine", comment: "newer note" })
+})
+
+it("renames rows that only a newer export holds, in both orders (#119, #121)", async () => {
+  const newerExport = () =>
+    new File(
+      [
+        "id,start_day,tag_type_code,comment\n",
+        "a,2025-01-01,tag_generic_alcohol,\n",
+        "c,2025-01-08,tag_generic_alcohol,\n"
+      ],
+      "enhancedtag.csv"
+    )
+
+  await importOuraFiles([exportFile()])
+  await renameTag("alcohol", "wine")
+  const file = JSON.stringify(buildTagBackup(await db.tagEntries.toArray(), []))
+
+  for (const steps of [
+    [() => restore(file), () => importOuraFiles([newerExport()])],
+    [() => importOuraFiles([newerExport()]), () => restore(file)]
+  ]) {
+    await clear()
+    for (const step of steps) await step()
+    expect((await stored()).map((row) => row.tag)).toEqual(["stress", "wine", "wine"])
+  }
 })

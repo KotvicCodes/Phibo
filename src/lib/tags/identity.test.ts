@@ -133,7 +133,23 @@ describe("names the user types", () => {
     expect(resolveUserTagLabel(typed, [])).toBeNull()
   })
 
+  it.each([
+    ["Sleep solo", "slept alone"],
+    ["MORNING SUNLIGHT", "sunrise exposure"],
+    ["evening  sunlight", "sunset exposure"]
+  ])("finds the tag shown as %s (#131)", (typed, stored) => {
+    expect(resolveUserTagLabel(typed, ["tea", stored])).toBe(stored)
+    expect(resolveUserTagLabel(typed, ["tea"])).toBe(stored)
+    // A tag stored under exactly that name is still that tag.
+    expect(resolveUserTagLabel(typed, [stored, typed.replace("  ", " ")])).toBe(typed.replace("  ", " "))
+  })
+
   it("reuses the spelling of a tag that already exists", () => {
     expect(resolveUserTagLabel("sAuNa", ["Sauna"])).toBe("Sauna")
   })
+})
+
+it.each(["Stress на роботі", "Dreams 👍", "Dreams 👎"])("keeps %s typed in the picker apart from the built-in tag (#128)", (label) => {
+  // Typed names are stored in lower case.
+  expect(resolveUserTagLabel(label, ["stress", "dreams"])).toBe(label.toLocaleLowerCase())
 })

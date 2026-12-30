@@ -8,7 +8,6 @@ import {
   type ConfidenceLevel
 } from "./stats"
 import {
-  modelPValue,
   testBacksShownValue,
   sharedSteadyStateAssessments,
   weightedSteadyStateEffect,
@@ -106,8 +105,7 @@ function meetsMediumConfidence(level: ConfidenceLevel | null) {
 // The result is never stronger than the steady state's own badge, so
 // equal shares (the same z-score) reproduce it exactly.
 function contributionLevel(
-  model: TagEffectsModel,
-  weighted: { effect: number; testEffect: number; standardError: number | null },
+  weighted: NonNullable<ReturnType<typeof weightedSteadyStateEffect>>,
   assessment: SteadyStateAssessment
 ): ConfidenceLevel | null {
   // No badge for a contribution its test does not back (see
@@ -117,9 +115,8 @@ function contributionLevel(
   // assessed beyond the steady state it rescales; keep that badge.
   if (weighted.standardError === null) return assessment.level
   if (!(weighted.standardError > 0)) return null
-  // Tested on the inference fit's combination, like every model badge,
-  // with its fixed-b p-value.
-  const pValue = modelPValue(model, weighted.testEffect / weighted.standardError)
+  // Tested on the inference fit's combination, like every model badge.
+  const { pValue } = weighted
   if (pValue === null) return null
   // A p-value that underflowed to zero has no finite q/p ratio, so the
   // largest Benjamini-Hochberg factor, the family size, stands in for it.
@@ -315,7 +312,6 @@ export function calculateOptimalDay(
             weighted === null
               ? null
               : contributionLevel(
-                  model,
                   weighted,
                   assessment as SteadyStateAssessment
                 )
@@ -332,7 +328,6 @@ export function calculateOptimalDay(
             present === null
               ? null
               : contributionLevel(
-                  model,
                   present,
                   assessment as SteadyStateAssessment
                 )

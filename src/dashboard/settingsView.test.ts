@@ -31,6 +31,9 @@ function setup(overrides: Partial<SettingsViewProps> = {}) {
     excludedUntaggedDayCount: 0, updateExcludeUntaggedDays: vi.fn(),
     updateShowTagCounts: vi.fn(), updateTagTimingMode: vi.fn(), cycleExploreMetricPreference: vi.fn(),
     isImportOrSyncRunning: false, onDataDeleted: vi.fn(), onTagRenamed: vi.fn(),
+    reloadData: async () => update({
+      tagEntries: await db.tagEntries.getAllByIndex("date"), deletedTagRows: await db.deletedTagIds.toArray()
+    }),
     onChange: (patch) => { props = { ...props, ...patch }; mounted!.update(props) }, ...overrides
   }
   mounted = mountComponent(host, createSettingsView, props)
@@ -49,7 +52,7 @@ afterEach(() => {
 
 describe("settings tag operations", () => {
   it("keeps the submitted source label while a rename is pending", async () => {
-    const pending = deferred<{ renamedCount: number }>()
+    const pending = deferred<Awaited<ReturnType<typeof store.renameTag>>>()
     const rename = vi.spyOn(store, "renameTag").mockReturnValue(pending.promise)
     const { host, button, renamed } = setup({ tagEntries: [entry("coffee"), entry("tea", "Tea")] })
     button("Rename tags").click(); await Promise.resolve()
@@ -60,7 +63,7 @@ describe("settings tag operations", () => {
     await Promise.resolve()
     expect(button("Tea").disabled).toBe(true)
     button("Tea").click()
-    pending.resolve({ renamedCount: 1 })
+    pending.resolve({ entries: [entry("coffee", "espresso")], tombstones: [] })
     await vi.waitFor(() => expect(renamed).toHaveBeenCalledWith("Coffee", "espresso"))
     expect(rename).toHaveBeenCalledWith("Coffee", "espresso")
   })
@@ -157,6 +160,101 @@ describe("settings tag operations", () => {
   })
 })
 
+describe("results and focus after a saved change", () => {
+  const type = async (host: HTMLElement, name: string) => {
+    const input = host.querySelector<HTMLInputElement>('[aria-label="New tag name"]')!
+    input.value = name
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+    host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))
+    await Promise.resolve()
+  }
+  const openRename = async (button: (text: string) => HTMLButtonElement, tag: string) => {
+    button("Rename tags").click(); await Promise.resolve()
+    button(tag).click(); await Promise.resolve()
+  }
+  const chooseFile = (host: HTMLElement, file: unknown) => {
+    const input = host.querySelector<HTMLInputElement>('input[accept=".json,application/json"]')!
+    Object.defineProperty(input, "files", { configurable: true, value: [file] })
+    input.dispatchEvent(new Event("change", { bubbles: true }))
+  }
+
+  it("renames without reading the data again (#90)", async () => {
+    const rows = [entry("one", "tea"), entry("two", "coffee")]
+    await db.tagEntries.bulkPut(rows)
+    const reloadData = vi.fn().mockRejectedValue(new Error("synthetic failure"))
+    const { host, button } = setup({ tagEntries: rows, reloadData })
+    await openRename(button, "Tea")
+    await type(host, "Green tea")
+    await vi.waitFor(() => expect(host.textContent).toContain("Renamed 1 entries to Green tea."))
+    expect(button("Green tea")).toBeDefined()
+    expect(button("Tea")).toBeUndefined()
+    expect(host.querySelector("form")).toBeNull()
+  })
+
+  it("merges two tags only after a second click, for names shown on screen too (#121, #131)", async () => {
+    const rows = [entry("one", "slept alone"), entry("two", "solo night")]
+    await db.tagEntries.bulkPut(rows)
+    const { host, button } = setup({ tagEntries: rows })
+    await openRename(button, "Solo night")
+    await type(host, "SLEEP solo")
+    expect(host.textContent).toContain("Another tag already uses that name.")
+    expect((await db.tagEntries.get("two"))?.tag).toBe("solo night")
+
+    button("Merge").click()
+    await vi.waitFor(async () => expect((await db.tagEntries.get("two"))?.tag).toBe("slept alone"))
+  })
+
+  it("reports a saved restore when only the refresh failed (#91)", async () => {
+    const { host } = setup({ reloadData: () => Promise.reject(new Error("synthetic failure")) })
+    chooseFile(host, { text: async () => JSON.stringify(backup.buildTagBackup([entry("one")], [])) })
+    await vi.waitFor(() => expect(host.textContent).toContain("Restored 1 tags"))
+    expect(host.textContent).toContain("The data is saved, but this page could not refresh.")
+    expect(await db.tagEntries.count()).toBe(1)
+
+    chooseFile(host, { text: async () => "{}" })
+    await vi.waitFor(() => expect(host.textContent).toContain("not a Phibo tag backup"))
+    expect(host.textContent).not.toContain("The data is saved")
+  })
+
+  it("counts only removed duplicates and offers no Undo for none (#92)", async () => {
+    const rows = [entry("one"), entry("two")]
+    await db.tagEntries.bulkPut(rows)
+    const { host, button } = setup({ tagEntries: rows })
+    await db.tagEntries.delete("two")
+    button("Remove 1 duplicates").click(); await Promise.resolve()
+    button("Remove without a backup").click()
+    await vi.waitFor(() => expect(host.textContent).toContain("No duplicates were left to remove."))
+    expect(button("Undo")).toBeUndefined()
+    expect(await db.tagEntries.count()).toBe(1)
+    // The list was out of date, so it is read again.
+    await vi.waitFor(() => expect(button("Remove 1 duplicates")).toBeUndefined())
+  })
+
+  it("keeps focus in the cleanup dialog while waiting, then moves it to Undo (#88, #89)", async () => {
+    const rows = [entry("one"), entry("two")]
+    await db.tagEntries.bulkPut(rows)
+    const pending = deferred<[TagEntryRow[], []]>()
+    vi.spyOn(db, "transaction").mockReturnValueOnce(pending.promise)
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test")
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
+    const { host, button } = setup({ tagEntries: rows })
+    const trigger = button("Remove 1 duplicates")
+    trigger.focus(); trigger.click(); await Promise.resolve()
+    const confirm = button("Download backup, then remove")
+    confirm.focus(); confirm.click(); await Promise.resolve()
+
+    const dialog = host.querySelector<HTMLElement>('[role="dialog"]')!
+    expect(document.activeElement).toBe(dialog)
+    const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })
+    dialog.dispatchEvent(tab)
+    expect(tab.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(dialog)
+
+    pending.resolve([rows, []])
+    await vi.waitFor(() => expect(document.activeElement).toBe(button("Undo")))
+  })
+})
+
 it("keeps Restore tags focusable and natively disables it during restoration", async () => {
   const style = document.createElement("style")
   style.textContent = readFileSync("src/dashboard/settingsView.css", "utf8")
@@ -179,7 +277,7 @@ it("keeps Restore tags focusable and natively disables it during restoration", a
   input.dispatchEvent(new Event("change", { bubbles: true }))
   await Promise.resolve()
   expect(input.disabled).toBe(true)
-  pending.resolve({ added: 0, skipped: 0, deleted: 0, invalidRows: 0 })
+  pending.resolve({ added: 0, updated: 0, skipped: 0, deleted: 0, invalidRows: 0 })
   await vi.waitFor(() => expect(input.disabled).toBe(false))
 })
 
@@ -191,8 +289,7 @@ describe("tags from the phone", () => {
       { tags: [{ id: newPhoneTagId(), date: "2026-01-02", tag: "sauna", createdAt }], removed: [], notes: [] },
       code
     )
-    const onChange = vi.fn()
-    const { host } = setup({ onChange })
+    const { host, button } = setup()
     const choose = async (value: string) => {
       const codeInput = host.querySelector<HTMLInputElement>('[aria-label="Code from the phone app"]')!
       codeInput.value = value
@@ -209,8 +306,7 @@ describe("tags from the phone", () => {
     await vi.waitFor(() => expect(host.textContent).toContain("The code does not match"))
     await choose(code)
     await vi.waitFor(() => expect(host.textContent).toContain("Added 1 tags"))
-    await vi.waitFor(() =>
-      expect(onChange).toHaveBeenCalledWith({ tagEntries: [expect.objectContaining({ tag: "sauna" })] })
-    )
+    button("Rename tags").click()
+    await vi.waitFor(() => expect(button("Sauna")).toBeDefined())
   })
 })

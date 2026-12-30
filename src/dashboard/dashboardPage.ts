@@ -27,7 +27,7 @@ import {
 import { ImportRunCancelledError } from "../lib/oura/importRun"
 import { syncOuraRange } from "../lib/oura/sync"
 import { renameTagInList } from "../lib/tags/identity"
-import { memo, type Component } from "../ui/component"
+import { listen, memo, type Component } from "../ui/component"
 import { h, type Child, type VElement } from "../ui/dom"
 import {
   getVisibleExploreMetricKeys,
@@ -35,6 +35,7 @@ import {
 } from "./exploreCharts"
 import { createExploreView } from "./exploreView"
 import { daysAgo, formatInputDate } from "./format"
+import { describeImportResult, refreshFailedNotice } from "./importMessage"
 import { createImportModal, type ImportModalProps } from "./importModal"
 import { createInsightsView } from "./insightsView"
 import {
@@ -47,6 +48,7 @@ import { exploreTagsSettingKey, renameSavedTagList } from "./storedSettings"
 import {
   getEffectiveTagEntries,
   getTaggedMetricDates,
+  pairNightsWithPreviousDay,
   reconcileSessionDeletedRows,
   reconcileTagFilter,
   type TagTimingMode
@@ -85,6 +87,9 @@ interface ActiveView {
   component: Component<never>
 }
 
+// How often to check whether the date changed while the page stays open.
+const todayCheckMs = 60_000
+
 export interface DashboardPageProps {
   // False where Phibo has no network access and only imports files.
   supportsApiSync: boolean
@@ -100,7 +105,8 @@ export function createDashboardPage(
   let excludeUntaggedDays = true
   let showTagCounts = false
   let dailyMetrics: DailyMetricRow[] = []
-  let endDate = formatInputDate(new Date())
+  let today = formatInputDate(new Date())
+  let endDate = today
   let importMessage = "Import your Oura personal data export to begin."
   let isImportModalOpen = false
   let isSyncing = false
@@ -113,7 +119,11 @@ export function createDashboardPage(
   let syncMessage = "Connect an Oura key or import an export to begin."
   let tagTimingMode: TagTimingMode = "morning"
   let tagEntries: TagEntryRow[] = []
-  let tagsViewDate = formatInputDate(new Date())
+  let tagsViewDate = today
+  // Whether the Tags view moves on with the calendar or stays on a day the
+  // user picked, and whether a note or the tag picker is open for that day.
+  let tagsViewFollowsToday = true
+  let isTagsDayInUse = false
   let tagsFilterSearch = ""
   let tagsFilterTags: string[] = []
   let deletedTagRows: DeletedTagIdRow[] = []
@@ -141,12 +151,22 @@ export function createDashboardPage(
   // Set once the stored tags have been read, so a view can tell an empty
   // tag list from one that has not loaded yet.
   let tagsLoaded = false
+  // Counts changes made on this page, so a reload that was already reading
+  // can tell that its rows are outdated.
+  let localEditCount = 0
+  // Loads can overlap. A load that finishes after a newer one is dropped.
+  let startedLoads = 0
+  let newestFinishedLoad = 0
+  // True after the stored data could not be read, until a load succeeds.
+  let loadFailed = false
+  let isRetryingLoad = false
 
   let importModal: Component<ImportModalProps> | null = null
   let currentView: ActiveView | null = null
 
   const getEffectiveEntries = memo(getEffectiveTagEntries)
   const getTaggedDates = memo(getTaggedMetricDates)
+  const getPairedMetrics = memo(pairNightsWithPreviousDay)
   const getAnalysisDailyMetrics = memo(
     (metrics: DailyMetricRow[], exclude: boolean, tagged: Set<string>) =>
       exclude ? metrics.filter((day) => tagged.has(day.date)) : metrics
@@ -243,14 +263,39 @@ export function createDashboardPage(
   }
 
   async function refreshFromOtherTab(wiped: boolean) {
-    const [savedToken] = await Promise.all([
-      db.authTokens.get("oura"),
-      loadLocalOuraData()
-    ])
+    // Only an announced wipe resets. Deleting the last tag also empties the
+    // tables, but this tab's restorable deletions must survive that. The
+    // reset comes first, so deleted data leaves the screen even when the
+    // reload below fails.
+    if (wiped) {
+      localEditCount += 1
+      dailyMetrics = []
+      tagEntries = []
+      deletedTagRows = []
+      lastDedupeIds = []
+      tagsLoaded = true
+      handleDataDeleted()
+      // The open view may hold tag choices in memory; remount it. A wipe
+      // in this tab happens on Settings, which holds none, and keeps its
+      // confirmation message.
+      dataResetCount += 1
+      invalidate()
+    }
 
-    savedOuraToken = savedToken ?? null
+    await refreshFromStorage()
+  }
+
+  // Loads the stored data at startup, after a change in another tab, and on
+  // Retry. A failure keeps what is on screen; render() reports it.
+  async function refreshFromStorage() {
+    try {
+      await loadLocalOuraData()
+    } catch {
+      return
+    }
+
     lastDedupeIds = getSavedDedupeIds(deletedTagRows)
-
+    dedupeUndoRestored = true
     sessionDeletedTagRows = reconcileSessionDeletedRows(
       sessionDeletedTagRows,
       tagEntries,
@@ -261,17 +306,13 @@ export function createDashboardPage(
       tagEntries,
       deletedTagRows
     )
+    invalidate()
+  }
 
-    // Only an announced wipe resets. Deleting the last tag also empties the
-    // tables, but this tab's restorable deletions must survive that.
-    if (wiped) {
-      handleDataDeleted()
-      // The open view may hold tag choices in memory; remount it. A wipe
-      // in this tab happens on Settings, which holds none, and keeps its
-      // confirmation message.
-      dataResetCount += 1
-    }
-
+  async function retryLoading() {
+    isRetryingLoad = true
+    await loadInitialData()
+    isRetryingLoad = false
     invalidate()
   }
 
@@ -290,26 +331,22 @@ export function createDashboardPage(
     tagTimingMode = getSavedTagTimingMode()
     tagSortMode = getSavedTagSortMode()
 
-    const [savedToken, savedMetrics, savedTags, savedDeletedRows] =
-      await Promise.all([
-        db.authTokens.get("oura"),
-        loadStoredDailyMetrics(),
-        loadStoredTagEntries(),
-        db.deletedTagIds.toArray()
-      ])
+    await loadInitialData()
+  }
 
-    savedOuraToken = savedToken ?? null
-    tagEntries = savedTags
-    tagsLoaded = true
-    deletedTagRows = savedDeletedRows
-    lastDedupeIds = getSavedDedupeIds(savedDeletedRows)
-    dedupeUndoRestored = true
+  async function loadInitialData() {
+    const isFirstLoad = !tagsLoaded
 
-    if (savedMetrics.length > 0) {
-      dailyMetrics = withDerivedMetricFields(savedMetrics)
-      importMessage = `Loaded ${savedMetrics.length} saved Oura days from local storage.`
-      syncMessage = `Loaded ${savedMetrics.length} saved Oura days.`
-    } else if (savedToken) {
+    await refreshFromStorage()
+
+    if (!isFirstLoad || !tagsLoaded) {
+      return
+    }
+
+    if (dailyMetrics.length > 0) {
+      importMessage = `Loaded ${dailyMetrics.length} saved Oura days from local storage.`
+      syncMessage = `Loaded ${dailyMetrics.length} saved Oura days.`
+    } else if (savedOuraToken) {
       syncMessage = "Oura key is connected. Your data stays on this device."
     }
 
@@ -333,6 +370,36 @@ export function createDashboardPage(
 
   function closeImportModal() {
     isImportModalOpen = false
+    invalidate()
+  }
+
+  // Follows the calendar while the page stays open. The day selected in Tags
+  // moves only if the user did not pick another one, and not while they are
+  // still writing its note or choosing its tags.
+  function refreshToday() {
+    const now = formatInputDate(new Date())
+
+    if (now !== today) {
+      if (endDate === today) endDate = now
+      today = now
+      invalidate()
+    }
+
+    if (tagsViewFollowsToday && !isTagsDayInUse && tagsViewDate !== today) {
+      tagsViewDate = today
+      invalidate()
+    }
+  }
+
+  // Shows data that was just saved. Returns what to add to the success
+  // message when only this step failed.
+  async function reloadAfterSaving() {
+    try {
+      await loadLocalOuraData()
+      return ""
+    } catch {
+      return refreshFailedNotice
+    }
   }
 
   async function importFiles(files: File[]) {
@@ -353,28 +420,7 @@ export function createDashboardPage(
     try {
       const result = await importOuraFiles(files)
 
-      await loadLocalOuraData()
-      const skippedParts = [
-        result.skippedFiles > 0
-          ? `${result.skippedFiles} unreadable ${pluralize(result.skippedFiles, "file")}`
-          : null,
-        result.unsupportedFiles > 0
-          ? `${result.unsupportedFiles} unrecognized ${pluralize(result.unsupportedFiles, "file")}`
-          : null,
-        result.invalidDateRows > 0
-          ? `${result.invalidDateRows} ${pluralize(result.invalidDateRows, "row")} with an invalid date`
-          : null
-      ].filter((part): part is string => part !== null)
-      const skippedText =
-        skippedParts.length > 0 ? ` Skipped ${skippedParts.join(" and ")}.` : ""
-      const ignoredText =
-        result.ignoredFiles > 0
-          ? ` ${result.ignoredFiles} other export files hold data Phibo does not use (raw time series, device info, or empty files).`
-          : ""
-      importMessage =
-        result.tagEntries.length > 0
-          ? `Imported ${result.dailyMetrics.length} days and ${result.tagEntries.length} tags from ${result.filesImported} Oura files.${skippedText}${ignoredText}`
-          : `Imported ${result.dailyMetrics.length} days. No tags were found in this export; existing local tags remain available.${skippedText}${ignoredText}`
+      importMessage = `${describeImportResult(result)}${await reloadAfterSaving()}`
     } catch (error) {
       // Only fixed text and counts are shown; anything else could quote
       // file names or file content.
@@ -424,6 +470,7 @@ export function createDashboardPage(
         }
 
         await db.authTokens.put(authToken)
+        localEditCount += 1
         savedOuraToken = authToken
         isEditingToken = false
         accessToken = ""
@@ -473,21 +520,29 @@ export function createDashboardPage(
     })
     const lastSyncedAt = new Date().toISOString()
 
-    await loadLocalOuraData()
-    syncMessage = `Synced ${result.dailyMetrics.length} days and ${result.tagEntries.length} tags.`
+    syncMessage = `Synced ${result.dailyMetrics.length} days and ${result.tagEntries.length} tags.${await reloadAfterSaving()}`
 
     if (savedOuraToken) {
-      savedOuraToken = {
+      const syncedToken = {
         ...savedOuraToken,
         lastSyncedAt,
         updatedAt: lastSyncedAt
       }
-      await db.authTokens.put(savedOuraToken)
+
+      try {
+        await db.authTokens.put(syncedToken)
+        localEditCount += 1
+        savedOuraToken = syncedToken
+      } catch {
+        // Only the "Last synced" date is missing. The synced data is saved,
+        // so this must not read as a failed sync.
+      }
     }
   }
 
   async function disconnectOura() {
     await db.authTokens.delete("oura")
+    localEditCount += 1
     accessToken = ""
     savedOuraToken = null
     isEditingToken = true
@@ -584,9 +639,7 @@ export function createDashboardPage(
       return false
     }
 
-    const today = formatInputDate(new Date())
-
-    if (endDate > today) {
+    if (endDate > formatInputDate(new Date())) {
       syncMessage = "End date cannot be in the future."
       return false
     }
@@ -624,10 +677,6 @@ export function createDashboardPage(
       : "Sync failed."
   }
 
-  function pluralize(count: number, noun: string) {
-    return count === 1 ? noun : `${noun}s`
-  }
-
   function handleDataDeleted() {
     importMessage = "Import your Oura personal data export to begin."
     // Settings and selections that reference the wiped data go with it, so
@@ -638,7 +687,8 @@ export function createDashboardPage(
     tagsFilterSearch = ""
     tagsFilterTags = []
     sessionDeletedTagRows = []
-    tagsViewDate = formatInputDate(new Date())
+    tagsViewDate = today
+    tagsViewFollowsToday = true
     selectedExploreDate = ""
     hoveredExploreDate = ""
     openExploreImpactCategories = []
@@ -663,13 +713,38 @@ export function createDashboardPage(
     )
   }
 
+  // Reads everything again if the user changed something meanwhile, because
+  // the rows read before the change would undo it on screen.
   async function loadLocalOuraData() {
-    const [savedMetrics, savedTags, savedDeletedRows] = await Promise.all([
-      loadStoredDailyMetrics(),
-      loadStoredTagEntries(),
-      db.deletedTagIds.toArray()
-    ])
+    const load = ++startedLoads
+    let editsBeforeReading: number
+    let rows: Awaited<ReturnType<typeof readLocalData>>
 
+    try {
+      do {
+        editsBeforeReading = localEditCount
+        rows = await readLocalData()
+      } while (localEditCount !== editsBeforeReading)
+    } catch (error) {
+      // An older load that still succeeds must not hide this failure.
+      if (load > newestFinishedLoad) {
+        newestFinishedLoad = load
+        loadFailed = true
+        invalidate()
+      }
+
+      throw error
+    }
+
+    if (load < newestFinishedLoad) {
+      return
+    }
+
+    const [savedToken, savedMetrics, savedTags, savedDeletedRows] = rows
+
+    newestFinishedLoad = load
+    loadFailed = false
+    savedOuraToken = savedToken ?? null
     tagEntries = savedTags
     tagsLoaded = true
     deletedTagRows = savedDeletedRows
@@ -680,6 +755,15 @@ export function createDashboardPage(
     invalidate()
   }
 
+  function readLocalData() {
+    return Promise.all([
+      db.authTokens.get("oura"),
+      loadStoredDailyMetrics(),
+      loadStoredTagEntries(),
+      db.deletedTagIds.toArray()
+    ])
+  }
+
   // Another dashboard tab (the popup opens a new one each time) can import,
   // edit tags, or delete everything. Reload when it commits so this tab
   // never keeps showing or analyzing stale or wiped data.
@@ -687,11 +771,17 @@ export function createDashboardPage(
     void refreshFromOtherTab(wiped)
   })
 
+  const todayTimer = setInterval(refreshToday, todayCheckMs)
+  // Timers pause while the computer sleeps, so also check on return.
+  const stopFocus = listen(window, "focus", refreshToday)
+  const stopVisibility = listen(document, "visibilitychange", refreshToday)
+
   void restoreDashboard()
 
   function createView(
     viewId: DashboardView,
     analysisDailyMetrics: DailyMetricRow[],
+    pairedMetrics: DailyMetricRow[],
     effectiveTagEntries: TagEntryRow[],
     availableTags: string[],
     tagNightCounts: Map<string, number>
@@ -716,7 +806,9 @@ export function createDashboardPage(
       return use(createInsightsView, {
         analysisMetrics: analysisDailyMetrics,
         analysisEntries: effectiveTagEntries,
-        dailyMetrics,
+        dailyMetrics: pairedMetrics,
+        storedMetrics: dailyMetrics,
+        today,
         selectedInsightKey,
         setSelectedInsightKey: (key: string) => {
           selectedInsightKey = key
@@ -729,7 +821,7 @@ export function createDashboardPage(
       return use(createExploreView, {
         analysisMetrics: analysisDailyMetrics,
         analysisEntries: effectiveTagEntries,
-        dailyMetrics,
+        dailyMetrics: pairedMetrics,
         availableTags,
         tagsLoaded,
         tagNightCounts,
@@ -755,7 +847,7 @@ export function createDashboardPage(
       return use(createOptimalView, {
         analysisMetrics: analysisDailyMetrics,
         analysisEntries: effectiveTagEntries,
-        dailyMetrics
+        dailyMetrics: pairedMetrics
       })
     }
 
@@ -764,6 +856,7 @@ export function createDashboardPage(
         tagEntries,
         deletedTagRows,
         sessionDeletedTagRows,
+        today,
         tagsViewDate,
         tagsFilterSearch,
         tagsFilterTags,
@@ -773,7 +866,13 @@ export function createDashboardPage(
         showTagCounts,
         tagSortMode,
         setTagSortMode,
+        setDayInUse: (inUse) => (isTagsDayInUse = inUse),
         onChange: (patch) => {
+          if (patch.tagsViewDate) {
+            tagsViewFollowsToday = patch.tagsViewDate === today
+          }
+
+          if (patch.tagEntries || patch.deletedTagRows) localEditCount += 1
           tagEntries = patch.tagEntries ?? tagEntries
           deletedTagRows = patch.deletedTagRows ?? deletedTagRows
           sessionDeletedTagRows =
@@ -797,9 +896,9 @@ export function createDashboardPage(
       tagTimingMode,
       exploreFavoriteMetrics,
       exploreHiddenMetrics,
+      // Counted from the rows the analysis reads, not from the stored days.
       analysisDayCount: analysisDailyMetrics.length,
-      excludedUntaggedDayCount:
-        dailyMetrics.length - analysisDailyMetrics.length,
+      excludedUntaggedDayCount: pairedMetrics.length - analysisDailyMetrics.length,
       updateExcludeUntaggedDays,
       updateShowTagCounts,
       updateTagTimingMode,
@@ -807,7 +906,9 @@ export function createDashboardPage(
       isImportOrSyncRunning: isImporting || isSyncing,
       onDataDeleted: handleDataDeleted,
       onTagRenamed: handleTagRenamed,
+      reloadData: loadLocalOuraData,
       onChange: (patch) => {
+        localEditCount += 1
         dailyMetrics = patch.dailyMetrics ?? dailyMetrics
         tagEntries = patch.tagEntries ?? tagEntries
         deletedTagRows = patch.deletedTagRows ?? deletedTagRows
@@ -823,6 +924,7 @@ export function createDashboardPage(
   // count, so nothing of the old view's DOM is reused.
   function renderView(
     analysisDailyMetrics: DailyMetricRow[],
+    pairedMetrics: DailyMetricRow[],
     effectiveTagEntries: TagEntryRow[],
     availableTags: string[],
     tagNightCounts: Map<string, number>
@@ -831,6 +933,7 @@ export function createDashboardPage(
     const { component, props } = createView(
       activeView,
       analysisDailyMetrics,
+      pairedMetrics,
       effectiveTagEntries,
       availableTags,
       tagNightCounts
@@ -889,11 +992,36 @@ export function createDashboardPage(
     }
   }
 
+  function loadFailedNotice(isDataUnreadable: boolean) {
+    return h(
+      "section",
+      { class: "dashboard-load-failed", role: "alert" },
+      h(
+        "p",
+        null,
+        isDataUnreadable
+          ? "Phibo could not read your saved data. It has not been deleted."
+          : "Phibo could not refresh this page, so it may be out of date."
+      ),
+      " ",
+      h(
+        "button",
+        {
+          type: "button",
+          disabled: isRetryingLoad,
+          on: { click: () => void retryLoading() }
+        },
+        isRetryingLoad ? "Retrying" : "Retry"
+      )
+    )
+  }
+
   function render(): Child {
     const hasLocalData = dailyMetrics.length > 0
     const effectiveTagEntries = getEffectiveEntries(tagEntries, tagTimingMode)
+    const pairedMetrics = getPairedMetrics(dailyMetrics)
     const analysisDailyMetrics = getAnalysisDailyMetrics(
-      dailyMetrics,
+      pairedMetrics,
       excludeUntaggedDays,
       getTaggedDates(effectiveTagEntries)
     )
@@ -909,14 +1037,17 @@ export function createDashboardPage(
     }
 
     let modal: Child = null
+    // Nothing was ever loaded, so the views would look like there is no data.
+    const isDataUnreadable = loadFailed && !tagsLoaded
 
-    if (isImportModalOpen) {
+    if (isImportModalOpen && !isDataUnreadable) {
       const props = importModalProps(hasLocalData)
 
       importModal ??= createImportModal(props)
       importModal.update(props)
       modal = importModal.render()
     } else {
+      importModal?.destroy()
       importModal = null
     }
 
@@ -945,6 +1076,7 @@ export function createDashboardPage(
           {
             type: "button",
             class: "dashboard-sync-button",
+            disabled: isDataUnreadable,
             on: { click: openImportModal }
           },
           isImporting ? "Importing" : "Import data"
@@ -972,12 +1104,16 @@ export function createDashboardPage(
       " ",
       modal,
       " ",
-      renderView(
-        analysisDailyMetrics,
-        effectiveTagEntries,
-        availableTags,
-        tagNightCounts
-      )
+      loadFailed && loadFailedNotice(isDataUnreadable),
+      " ",
+      !isDataUnreadable &&
+        renderView(
+          analysisDailyMetrics,
+          pairedMetrics,
+          effectiveTagEntries,
+          availableTags,
+          tagNightCounts
+        )
     )
   }
 
@@ -986,6 +1122,11 @@ export function createDashboardPage(
     render,
     destroy() {
       stopListening()
+      clearInterval(todayTimer)
+      stopFocus()
+      stopVisibility()
+      importModal?.destroy()
+      importModal = null
       currentView?.component.destroy()
       currentView = null
     }

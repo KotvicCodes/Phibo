@@ -106,6 +106,25 @@ body {
   transform: translateY(1px);
 }
 
+.dashboard-load-failed {
+  align-items: center;
+  background: rgba(251, 247, 239, 0.78);
+  border: 1px solid #d9b3a6;
+  border-radius: 8px;
+  color: #8a3f2f;
+  display: flex;
+  flex-wrap: wrap;
+  font-weight: 700;
+  gap: 0.75rem;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+  padding: 0.8rem 1rem;
+}
+
+.dashboard-load-failed p {
+  margin: 0;
+}
+
 @media (max-width: 820px) {
   .dashboard {
     padding: 1rem;

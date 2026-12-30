@@ -12,6 +12,7 @@ import { createSeededRng } from "./stats"
 import {
   adjustedHeadlineEffect,
   calculateTagEffects,
+  modelPValue,
   pooledSteadyStateConfidence,
   summedEffectConfidence,
   type TagEffectsModel
@@ -221,6 +222,103 @@ describe("steady-state contrast (#14) and its multiplicity (#15)", () => {
     for (const card of [...cards.rewarding, ...cards.concerning]) {
       expect(card.adjustedConfidence).not.toBe("high")
     }
+  })
+})
+
+describe("power of the steady-state badge (#104)", () => {
+  // One tag with a large effect, three with a moderate one, and eight without
+  // any, on persistent scores. `carryOver` is the next-day share of each effect.
+  function badgeRates(carryOver: number, histories = 40) {
+    const effects = [6, -2, 2, -2, 0, 0, 0, 0, 0, 0, 0, 0]
+    let found = 0
+    let falseBadges = 0
+
+    for (let history = 0; history < histories; history += 1) {
+      const rng = createSeededRng(5000 + history)
+      const metrics: DailyMetricRow[] = []
+      const tags: TagEntryRow[] = []
+      let noise = 0
+      let previous = effects.map(() => 0)
+
+      for (let index = 0; index < 365; index += 1) {
+        const date = isoDate(index)
+        const today = effects.map((effect, tag) => {
+          if (rng() >= 0.15 + (tag % 4) * 0.1) return 0
+          tags.push(tagRow(date, `tag${tag}`))
+          return effect
+        })
+        noise = 0.6 * noise + gaussian(rng) * 5
+        metrics.push(
+          sleepDay(
+            date,
+            today.reduce((sum, effect) => sum + effect, 78 + noise) +
+              previous.reduce((sum, effect) => sum + effect * carryOver, 0)
+          )
+        )
+        previous = today
+      }
+
+      const model = calculateTagEffects(metrics, tags, "sleepScore")!
+      effects.forEach((effect, tag) => {
+        if (model.effects.get(`tag${tag}`)!.steadyStateConfidence === "low") return
+        if (effect === 0) falseBadges += 1
+        else found += 1
+      })
+    }
+
+    return { found: found / (4 * histories), falseBadges: falseBadges / (8 * histories) }
+  }
+
+  it("finds more of the effects that have no next-day part", () => {
+    const rates = badgeRates(0)
+
+    // The contrast on its own finds 39% of them.
+    expect(rates.found).toBeGreaterThan(0.45)
+    expect(rates.falseBadges).toBeLessThan(0.08)
+  })
+
+  it.each([
+    [0, true],
+    [0.5, false]
+  ])("adds the same-day test only with enough next days (missing: %s)", (missing, combines) => {
+    let combined = 0
+
+    for (let history = 0; history < 10; history += 1) {
+      const rng = createSeededRng(300 + history)
+      const metrics: DailyMetricRow[] = []
+      const tags: TagEntryRow[] = []
+      let previous = false
+
+      for (let index = 0; index < 365; index += 1) {
+        const date = isoDate(index)
+        const tagged = rng() < 0.2
+        const isMissing = previous && rng() < missing
+        const score = 78 + gaussian(rng) * 4 + (tagged ? 3 : 0)
+
+        if (tagged) tags.push(tagRow(date, "sauna"))
+        metrics.push(sleepDay(date, isMissing ? null : score))
+        previous = tagged
+      }
+
+      const model = calculateTagEffects(metrics, tags, "sleepScore")!
+      const effect = model.effects.get("sauna")!
+      const contrast = modelPValue(
+        model,
+        effect.steadyStateTestEffect! / effect.steadyStateStandardError!
+      )!
+
+      if (Math.abs(effect.steadyStatePValue! - contrast) > 1e-9) combined += 1
+    }
+
+    if (combines) expect(combined).toBeGreaterThan(0)
+    else expect(combined).toBe(0)
+  })
+
+  it("does not badge effects that the next day cancels", () => {
+    const rates = badgeRates(-1)
+
+    expect(rates.found).toBeLessThan(0.1)
+    expect(rates.falseBadges).toBeLessThan(0.08)
   })
 })
 

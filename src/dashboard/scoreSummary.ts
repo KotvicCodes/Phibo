@@ -1,5 +1,5 @@
 import type { DailyMetricRow } from "../lib/db/types"
-import { average, formatDate, formatInputDate, shiftDate } from "./format"
+import { average, formatDate, shiftDate } from "./format"
 
 export type SummaryScoreKey = keyof Pick<
   DailyMetricRow,
@@ -29,7 +29,7 @@ export interface ScoreWeekSummary {
 export function summarizeScoreWeek(
   metrics: DailyMetricRow[],
   key: SummaryScoreKey,
-  today = formatInputDate(new Date())
+  today: string
 ): ScoreWeekSummary {
   // Rows with a date but no values at all (an export line with only a day)
   // carry no data, so they must not move the window past the last real day.
