@@ -4,6 +4,7 @@ import {
   type SleepFinding,
   type SleepSummary
 } from "../lib/analysis/sleepSummary"
+import { calculateTagEffectsMemoized } from "../lib/analysis/tagEffects"
 import type { DailyMetricRow, TagEntryRow } from "../lib/db/types"
 import { memo, type Component } from "../ui/component"
 import { h, type Child } from "../ui/dom"
@@ -39,7 +40,8 @@ export function createSummaryView(
   let token = 0
   let hiddenTags = getSavedTagList(summaryHiddenSettingKey)
 
-  // The model fits take a moment on a long history, so the page paints first.
+  // The two model fits take a moment on a long history, so the page paints
+  // first and each fit gets its own idle callback.
   const schedule = memo((nights: DailyMetricRow[], tags: TagEntryRow[]) => {
     const current = ++token
 
@@ -48,8 +50,12 @@ export function createSummaryView(
     if (summary === null) {
       deferToIdle(() => {
         if (current !== token) return
-        summary = calculateSleepSummaryMemoized(nights, tags)
-        invalidate()
+        calculateTagEffectsMemoized(nights, tags, "sleepScore")
+        deferToIdle(() => {
+          if (current !== token) return
+          summary = calculateSleepSummaryMemoized(nights, tags)
+          invalidate()
+        })
       })
     }
   })
