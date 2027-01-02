@@ -31,7 +31,7 @@ function setup() {
 
   document.body.append(host)
   const view = mountComponent(host, createSummaryView, {
-    nights: [], tagEntries: [], storedMetrics: [], today: "2026-01-10"
+    nights: [], tagEntries: [], storedMetrics: [], evening: "2026-01-10"
   })
   const titles = () => [...host.querySelectorAll("h3")].map((node) => node.textContent)
   const click = async (name: string) => {
@@ -158,7 +158,7 @@ describe("summary page", () => {
 
     summary = { ...summary, findings: [finding("late meal"), finding("espresso")] }
     localStorage.setItem(summaryHiddenSettingKey, '["espresso"]')
-    view.update({ nights: [], tagEntries: [], storedMetrics: [], today: "2026-01-10" })
+    view.update({ nights: [], tagEntries: [], storedMetrics: [], evening: "2026-01-10" })
     await Promise.resolve()
     expect(titles()).toEqual(["Fewer nights with Late meal"])
     expect(host.textContent).toContain("1 left out because you cannot change it.")

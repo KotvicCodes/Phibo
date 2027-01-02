@@ -29,7 +29,7 @@ export interface SummaryViewProps {
   tagEntries: TagEntryRow[]
   // The days as Oura dates them, for the nights of an experiment.
   storedMetrics: DailyMetricRow[]
-  today: string
+  evening: string
 }
 
 const SHOWN_FINDINGS = 3

@@ -88,10 +88,10 @@ export function describeInseparable({ from }: InseparableFactor) {
   return `cannot be told apart from ${names}`
 }
 
-const points = (value: number) => `${value} ${value === 1 ? "point" : "points"}`
+export const points = (value: number) => `${value} ${value === 1 ? "point" : "points"}`
 
 // "about 5 points", and never a whole point for an effect that rounds to none.
-function describeSize({ effect }: SleepFinding) {
+export function describeSize({ effect }: { effect: number }) {
   const size = Math.round(Math.abs(effect))
 
   return size === 0 ? "less than 1 point" : `about ${points(size)}`
