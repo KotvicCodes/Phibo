@@ -1,6 +1,9 @@
 // Explore's saved tag selections reference imported data, so the key lives
 // here where both ExploreView and the local data wipe can reach it.
 export const exploreTagsSettingKey = "phibo.exploreTags"
+// Tags and habits the user took off the Summary page. Tag names are personal,
+// so a wipe removes this list too.
+export const summaryHiddenSettingKey = "phibo.summaryHidden"
 
 // Reads a JSON string-list setting from localStorage, tolerating missing
 // or malformed values. Used for saved tag selections and override lists.

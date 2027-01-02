@@ -44,9 +44,10 @@ it("imports an export, analyzes it, and keeps it across restarts", async () => {
   const first = await start()
 
   await importDemo(first.page)
-  await first.page.getByText("Demo: Evening walk").first().waitFor()
+  // A new user starts on the Summary, which answers from the demo's tags.
+  await first.page.getByRole("heading", { name: "Fewer nights with Demo: Late meal" }).waitFor()
 
-  for (const view of ["Explore", "Optimal", "Tags", "Settings", "Insights"]) {
+  for (const view of ["Summary", "Explore", "Optimal", "Tags", "Settings", "Insights"]) {
     await openView(first.page, view)
     await expect.poll(() => first.page.locator("main").innerText()).toMatch(/\S{3}/)
   }

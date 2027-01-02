@@ -44,7 +44,12 @@ import {
 } from "./optimalOverrides"
 import { createOptimalView } from "./optimalView"
 import { createSettingsView } from "./settingsView"
-import { exploreTagsSettingKey, renameSavedTagList } from "./storedSettings"
+import {
+  exploreTagsSettingKey,
+  renameSavedTagList,
+  summaryHiddenSettingKey
+} from "./storedSettings"
+import { createSummaryView } from "./summaryView"
 import {
   getEffectiveTagEntries,
   getTaggedMetricDates,
@@ -61,7 +66,7 @@ function isElement(child: Child): child is VElement {
   return typeof child === "object" && child !== null && !Array.isArray(child) && child.kind === "element"
 }
 
-type DashboardView = "explore" | "insights" | "optimal" | "tags" | "settings"
+type DashboardView = "summary" | "explore" | "insights" | "optimal" | "tags" | "settings"
 
 const activeViewSettingKey = "phibo.activeView"
 const tagSortModeSettingKey = "phibo.tagSortMode"
@@ -73,6 +78,7 @@ const exploreHiddenMetricsSettingKey = "phibo.exploreHiddenMetrics"
 const lastDedupeIdsSettingKey = "phibo.lastDedupeIds"
 
 const viewTabs: { id: DashboardView; label: string }[] = [
+  { id: "summary", label: "Summary" },
   { id: "insights", label: "Insights" },
   { id: "explore", label: "Explore" },
   { id: "optimal", label: "Optimal" },
@@ -100,7 +106,7 @@ export function createDashboardPage(
   invalidate: () => void
 ): Component<DashboardPageProps> {
   let accessToken = ""
-  let activeView: DashboardView = "insights"
+  let activeView: DashboardView = "summary"
   let tagSortMode: TagSortMode = "alpha"
   let excludeUntaggedDays = true
   let showTagCounts = false
@@ -629,11 +635,12 @@ export function createDashboardPage(
   function getSavedActiveView(): DashboardView {
     const savedView = localStorage.getItem(activeViewSettingKey)
 
-    return isDashboardView(savedView) ? savedView : "insights"
+    return isDashboardView(savedView) ? savedView : "summary"
   }
 
   function isDashboardView(value: string | null): value is DashboardView {
     return (
+      value === "summary" ||
       value === "explore" ||
       value === "insights" ||
       value === "optimal" ||
@@ -702,6 +709,7 @@ export function createDashboardPage(
     // like the active view, sort modes, and metric choices stay.
     clearOptimalOverrides()
     localStorage.removeItem(exploreTagsSettingKey)
+    localStorage.removeItem(summaryHiddenSettingKey)
     tagsFilterSearch = ""
     tagsFilterTags = []
     sessionDeletedTagRows = []
@@ -714,13 +722,13 @@ export function createDashboardPage(
   }
 
   // Settings that store tag labels must follow a rename: the Optimal
-  // include/exclude overrides, Explore's saved selection, and the Tags view
-  // filter selections.
+  // include/exclude overrides, Explore's saved selection, the tags hidden on the
+  // Summary page, and the Tags view filter selections.
   function handleTagRenamed(fromLabel: string, toLabel: string) {
     renameOptimalOverrideTags(fromLabel, toLabel)
-    renameSavedTagList(exploreTagsSettingKey, (labels) =>
-      renameTagInList(labels, fromLabel, toLabel)
-    )
+    for (const key of [exploreTagsSettingKey, summaryHiddenSettingKey]) {
+      renameSavedTagList(key, (labels) => renameTagInList(labels, fromLabel, toLabel))
+    }
     tagsFilterTags = renameTagInList(tagsFilterTags, fromLabel, toLabel)
     // Session crossed-out chips carry entry snapshots too, so they follow
     // the rename like the database tombstones do.
@@ -818,6 +826,13 @@ export function createDashboardPage(
         (existing as Component<P> | null) ?? factory(props, invalidate)
 
       return { component: component as Component<never>, props }
+    }
+
+    if (viewId === "summary") {
+      return use(createSummaryView, {
+        nights: pairedMetrics,
+        tagEntries: effectiveTagEntries
+      })
     }
 
     if (viewId === "insights") {
