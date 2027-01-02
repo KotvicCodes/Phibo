@@ -52,6 +52,17 @@ function setup(data = model) {
   return { chart, plot, onSelectDay, at, props }
 }
 
+it("labels a trend in a shade for text and draws it in the one for marks", () => {
+  const trend: ScatterModel["trends"][number] = {
+    tone: "match", from: [0, 10], to: [100, 90], label: "Tagged", r: 0.5, count: 20
+  }
+  const { chart } = setup({ ...model, trends: [trend] })
+
+  expect(document.querySelector(".chart-trend-label")!.getAttribute("fill")).toBe("var(--good-text)")
+  expect(document.querySelector("line[stroke-dasharray='8 5']")!.getAttribute("stroke")).toBe("var(--good)")
+  chart.destroy()
+})
+
 describe("scatter chart selection", () => {
   it("selects a day on a press and release over its marker", () => {
     const { chart, plot, onSelectDay, at } = setup()
