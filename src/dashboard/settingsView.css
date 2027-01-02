@@ -26,7 +26,9 @@
   margin-top: 0.25rem;
 }
 
-.settings-row input {
+/* Only the checkboxes and radio buttons: a plain input selector also shrank
+   the phone code field to this size. */
+.settings-row input:is([type="checkbox"], [type="radio"]) {
   accent-color: #1d2a22;
   height: 1.25rem;
   width: 1.25rem;
@@ -350,6 +352,7 @@
   font-size: 0.84rem;
   min-height: 42px;
   box-sizing: border-box;
+  max-width: 100%;
   padding: 0.5rem 0.6rem;
   width: 13rem;
 }

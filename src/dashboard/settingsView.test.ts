@@ -282,6 +282,19 @@ it("keeps Restore tags focusable and natively disables it during restoration", a
 })
 
 describe("tags from the phone", () => {
+  it("shows the whole code field, not a checkbox sized one", () => {
+    const style = document.createElement("style")
+    style.textContent = readFileSync("src/dashboard/settingsView.css", "utf8")
+    document.body.append(style)
+    const { host } = setup()
+    const code = host.querySelector('[aria-label="Code from the phone app"]')!
+    const checkbox = host.querySelector('input[type="checkbox"]')!
+
+    expect(getComputedStyle(code).width).toBe("208px")
+    expect(getComputedStyle(checkbox).width).toBe("20px")
+    style.remove()
+  })
+
   it("imports a phone file with its code and shows the new tags", async () => {
     const code = createTransferCode()
     const createdAt = "2026-01-02T08:00:00.000Z"
