@@ -930,6 +930,42 @@ describe("tags lasting several days (#126)", () => {
   })
 })
 
+describe("restoring a backup of the same tags changes nothing", () => {
+  it("keeps the name of a tag added under a name that was renamed away", async () => {
+    await importSampleTags()
+    await renameTag("alcohol", "wine")
+    await addUserTagEntry({ date: "2026-01-03", tag: "alcohol", comment: null })
+    const before = await db.tagEntries.toArray()
+
+    await restoreTagBackup(await backUp())
+    expect(await db.tagEntries.toArray()).toEqual(before)
+
+    // Also one added after the backup was made.
+    const backup = await backUp()
+    await addUserTagEntry({ date: "2026-01-04", tag: "alcohol", comment: null })
+    await restoreTagBackup(backup)
+    expect(await storedTagLabels()).toContain("2026-01-04:alcohol")
+  })
+
+  it("keeps a tag's own note when it equals the source of another tag's edited note", async () => {
+    const tags = (note: string) =>
+      enhancedTagCsv([
+        { id: "a", day: "2026-01-01", code: "tag_generic_alcohol", comment: note },
+        { id: "b", day: "2026-01-01", code: "tag_generic_stress", comment: "late" }
+      ])
+
+    await importOuraFiles([tags("early")])
+    await updateDayComment("2026-01-01", "edited", "early")
+    const backup = await backUp()
+    await db.tagEntries.clear()
+    await importOuraFiles([tags("late")])
+    await restoreTagBackup(backup)
+
+    expect((await row("a"))?.comment).toBe("edited")
+    expect((await row("b"))?.comment).toBe("late")
+  })
+})
+
 it("keeps line breaks in a note through a backup (#132)", async () => {
   await importSampleTags()
   await updateDayComment("2026-01-01", "first line\nsecond line!")

@@ -2,9 +2,10 @@ import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it } from "vitest"
 import { db } from "../db"
 import type { TagEntryRow } from "../db/types"
+import { buildTagBackup, restoreTagBackup } from "./backup"
 import { importPhoneFile, importPhoneTags } from "./phoneImport"
 import { createTransferCode, encryptPhoneTags, type PhoneTags } from "./phoneTransfer"
-import { deleteTagEntries, renameTag, updateDayComment } from "./store"
+import { deleteTagEntries, renameTag, restoreTagEntries, updateDayComment } from "./store"
 
 const date = "2026-01-02"
 const id = (n: number) => `phone-00000000-0000-4000-8000-${String(n).padStart(12, "0")}`
@@ -138,6 +139,68 @@ describe("rows the user changed on the computer", () => {
 
     expect(await importPhoneTags(await prepare())).toMatchObject({ removed: 1, keptTags: 0 })
     expect(Object.values(await stored())).toEqual(["computer"])
+  })
+})
+
+describe("removals on the phone against decisions made here", () => {
+  const removeFirst = (patch: Partial<PhoneTags> = {}) =>
+    file({ removed: [{ id: id(1), removedAt: time(3) }], ...patch })
+
+  it("keeps a tag the user deleted and brought back after the phone removed it", async () => {
+    await importPhoneTags(file({ tags: [tag(1, "wine")] }))
+    const { sessionRows } = await deleteTagEntries([id(1)])
+    await restoreTagEntries(sessionRows)
+
+    expect(await importPhoneTags(removeFirst())).toMatchObject({ removed: 0, keptTags: 0 })
+    expect(await stored()).toEqual({ wine: null })
+  })
+
+  it("keeps the edited note when another tag of the day has its own (#120)", async () => {
+    await db.tagEntries.put(oura)
+    await importPhoneTags(file({ tags: [tag(1, "wine")], notes: [note("phone", 2)] }))
+    await updateDayComment(date, "computer", "phone")
+
+    expect(
+      await importPhoneTags(removeFirst({ tags: [tag(2, "walk")], notes: [note("phone", 2)] }))
+    ).toMatchObject({ added: 1, removed: 0, keptTags: 1 })
+    expect(await stored()).toEqual({ stress: "deadline", wine: "computer", walk: "phone" })
+  })
+
+  it("moves the edited note to the new tag when the day's other tags have none", async () => {
+    await db.tagEntries.put({ ...oura, comment: null })
+    await importPhoneTags(file({ tags: [tag(1, "wine")] }))
+    await db.tagEntries.update(id(1), { comment: "computer", localEdits: { comment: true } })
+    const replaced = removeFirst({ tags: [tag(2, "wine")] })
+
+    expect(await importPhoneTags(replaced)).toMatchObject({ added: 1, removed: 1, keptTags: 0 })
+    expect(await stored()).toEqual({ stress: null, wine: "computer" })
+  })
+
+  it.each(["backup first", "phone file first"])(
+    "brings the edited note to another computer with the %s", async (order) => {
+      await importPhoneTags(file({ tags: [tag(1, "wine")] }))
+      await updateDayComment(date, "computer")
+      await importPhoneTags(removeFirst())
+      const backup = buildTagBackup(await db.tagEntries.toArray(), await db.deletedTagIds.toArray())
+      await db.tagEntries.clear()
+      await db.deletedTagIds.clear()
+
+      const steps = [() => restoreTagBackup(backup), () => importPhoneTags(removeFirst())]
+      for (const step of order === "backup first" ? steps : steps.reverse()) await step()
+
+      expect(await stored()).toEqual({ wine: "computer" })
+      expect(await db.deletedTagIds.count()).toBe(0)
+    }
+  )
+
+  it("does not let a backup bring back an unedited tag the phone removed", async () => {
+    await importPhoneTags(file({ tags: [tag(1, "wine")], notes: [note("phone", 2)] }))
+    const backup = buildTagBackup(await db.tagEntries.toArray(), [])
+    await db.tagEntries.clear()
+    await importPhoneTags(removeFirst())
+    await restoreTagBackup(backup)
+
+    expect(await db.tagEntries.count()).toBe(0)
   })
 })
 

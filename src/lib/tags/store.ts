@@ -215,7 +215,7 @@ export interface DayNoteState {
   shared: boolean
 }
 
-function toDayNoteState(rows: TagEntryRow[]): DayNoteState {
+export function toDayNoteState(rows: TagEntryRow[]): DayNoteState {
   // A cleared note counts too: the note left on another tag is not the day's.
   const notes = new Set(
     rows.flatMap((row) => row.comment || (row.localEdits?.comment ? "" : []))
@@ -271,13 +271,16 @@ export async function getDayNoteStates(tx: TagTables, dates: string[]) {
   return states
 }
 
+// Marks the ids of tags typed in the dashboard, apart from Oura's and the phone's.
+export const userTagIdPrefix = "user-"
+
 export async function addUserTagEntry(input: {
   date: string
   tag: string
   comment: string | null
 }) {
   let entry: TagEntryRow = {
-    id: `user-${crypto.randomUUID()}`,
+    id: `${userTagIdPrefix}${crypto.randomUUID()}`,
     date: input.date,
     tag: input.tag,
     comment: input.comment || null,
@@ -514,6 +517,13 @@ export async function restoreTagEntries(rows: DeletedTagIdRow[]) {
   })
 
   return { removedTombstoneIds, restoredEntries }
+}
+
+// True when the user brought the row back after the given deletion.
+export function wasRestoredAfter(entry: TagEntryRow | undefined, deletedAt: string) {
+  return (
+    entry?.restoredAt !== undefined && compareTimes(entry.restoredAt, deletedAt) >= 0
+  )
 }
 
 function withRestoreTime(entry: TagEntryRow): TagEntryRow {
