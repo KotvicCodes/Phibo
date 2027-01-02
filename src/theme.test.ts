@@ -24,10 +24,12 @@ const themes = { light: readColors(lightCss), dark: readColors(darkCss) }
 // A see-through color is read as it looks on the given background.
 function toRgb(value: string, behind: Rgb = [0, 0, 0]): Rgb {
   if (value.startsWith("#")) {
-    return [1, 3, 5].map((at) => parseInt(value.slice(at, at + 2), 16)) as Rgb
+    const hex = value.length === 4 ? value.replace(/[^#]/g, "$&$&") : value
+
+    return [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)) as Rgb
   }
 
-  const [red, green, blue, alpha] = value.match(/[\d.]+/g)!.map(Number)
+  const [red, green, blue, alpha = 1] = value.match(/[\d.]+/g)!.map(Number)
 
   return [red, green, blue].map(
     (channel, index) => channel * alpha + behind[index] * (1 - alpha)
@@ -99,6 +101,12 @@ describe("theme", () => {
     }
   )
 
+  it("reads every way to write a color", () => {
+    for (const color of ["#123", "#112233", "rgb(17, 34, 51)", "rgba(17, 34, 51, 1)"]) {
+      expect(toRgb(color)).toEqual([17, 34, 51])
+    }
+  })
+
   // 4.5 is the WCAG AA limit for text of this size.
   it.each(["light", "dark"] as const)("keeps %s text readable", (name) => {
     const colors = themes[name]
@@ -109,7 +117,8 @@ describe("theme", () => {
     const check = (text: string, background: string, behind: Rgb) => {
       const ratio = contrast(toRgb(colors.get(text)!), behind)
 
-      if (ratio < 4.5) unreadable.push(`${text} on ${background}: ${ratio.toFixed(2)}`)
+      // Written so that a color the parser cannot read fails too.
+      if (!(ratio >= 4.5)) unreadable.push(`${text} on ${background}: ${ratio.toFixed(2)}`)
     }
 
     for (const text of ["text", "text-muted", "accent", "good-text", "bad", "danger"]) {
