@@ -49,7 +49,7 @@ beforeEach(() => {
     findings: ["late meal", "coffee", "alcohol", "nap"].map((tag) => finding(tag)),
     noDifference: [finding("meditation", { low: -1.2, high: 2.3, confidence: "low" })],
     unclear: [finding("travel", { nightsWith: 7, confidence: "low" })],
-    nights: 120, nightsNeeded: 60, habitNights: 0
+    nights: 120, nightsNeeded: 60, habitNights: 0, inseparable: [], habitsHoldTags: true
   }
 })
 

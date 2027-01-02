@@ -3,10 +3,12 @@ import { getHabitKey, getHabits, toHabitEntries, toHabitTag, type Habit } from "
 import { groupTagsByName } from "./shared"
 import type { ConfidenceLevel } from "./stats"
 import {
+  DAY_BEFORE_SUFFIX,
   calculateTagEffects,
   calculateTagEffectsMemoized,
   modelPValue,
   pooledSteadyStateAssessments,
+  shiftDate,
   type TagEffect,
   type TagEffectsModel
 } from "./tagEffects"
@@ -29,6 +31,16 @@ export interface SleepFinding {
   possibleGain: number
 }
 
+// A tag or habit that nearly always comes together with others, so the nights
+// cannot tell whose effect it is.
+export interface InseparableFactor {
+  tag: string
+  habit: Habit | null
+  // Names as the analysis knows them: tags, habit tags, or "Mondays". Those of
+  // the day before end in DAY_BEFORE_SUFFIX.
+  from: string[]
+}
+
 export interface SleepSummary {
   // High confidence first, then the largest possible gain.
   findings: SleepFinding[]
@@ -36,10 +48,14 @@ export interface SleepSummary {
   noDifference: SleepFinding[]
   // Tags and habits the nights cannot decide yet.
   unclear: SleepFinding[]
+  inseparable: InseparableFactor[]
   // Scored nights, and how many the analysis needs at least.
   nights: number
   nightsNeeded: number
   habitNights: number
+  // False when the tags cover too little of the history to hold them constant
+  // while comparing the habits.
+  habitsHoldTags: boolean
 }
 
 // A difference of 3 points is less than half of what the score usually moves
@@ -75,23 +91,22 @@ function fitHabits(
   metrics: DailyMetricRow[],
   tags: TagEntryRow[],
   habits: Habit[]
-): TagEffectsModel | null {
+): { model: TagEffectsModel | null; withTags: boolean } {
   const scored = metrics.filter((night) => night.sleepScore != null)
   // The model starts on the first night with an entry, where tags begin.
   const first = tags.reduce((date, tag) => (tag.date < date ? tag.date : date), "9999")
   const last = tags.reduce((date, tag) => (tag.date > date ? tag.date : date), "")
   const tagged = scored.filter((night) => night.date >= first && night.date <= last)
   const withTags = tagged.length >= Math.max(NIGHTS_NEEDED, scored.length * MIN_TAGGED_SPAN_SHARE)
-  const nights = (withTags ? tagged : scored).filter((night) =>
-    habits.every((habit) => habit.knownDates.has(night.date))
+  // The model looks at a night and the one before it. An unknown one would
+  // count as a night without the habit.
+  const isKnown = (date: string) => habits.every((habit) => habit.knownDates.has(date))
+  const nights = (withTags ? tagged : scored).filter(
+    (night) => isKnown(night.date) && isKnown(shiftDate(night.date, -1))
   )
-  const dates = new Set(nights.map((night) => night.date))
-  const entries = [
-    ...toHabitEntries(habits).filter((entry) => dates.has(entry.date)),
-    ...(withTags ? tags : [])
-  ]
+  const entries = [...toHabitEntries(habits), ...(withTags ? tags : [])]
 
-  return calculateTagEffects(nights, entries, "sleepScore")
+  return { model: calculateTagEffects(nights, entries, "sleepScore"), withTags }
 }
 
 // The distance from an estimate, in standard errors, that holds the real
@@ -146,9 +161,11 @@ export function calculateSleepSummary(
     findings: [],
     noDifference: [],
     unclear: [],
+    inseparable: [],
     nights: scoredDates.length,
     nightsNeeded: NIGHTS_NEEDED,
-    habitNights: 0
+    habitNights: 0,
+    habitsHoldTags: true
   }
 
   if (scoredDates.length < NIGHTS_NEEDED) {
@@ -163,7 +180,8 @@ export function calculateSleepSummary(
     )
   )
   const tagModel = calculateTagEffectsMemoized(metrics, tags, "sleepScore")
-  const fullHabitModel = habits.length > 0 ? fitHabits(metrics, tags, habits) : null
+  const habitFit = habits.length > 0 ? fitHabits(metrics, tags, habits) : null
+  const fullHabitModel = habitFit?.model ?? null
   const habitModel = fullHabitModel && {
     ...fullHabitModel,
     effects: new Map(
@@ -173,6 +191,7 @@ export function calculateSleepSummary(
   const assessments = pooledSteadyStateAssessments([tagModel, habitModel])
 
   summary.habitNights = habitModel?.modeledDays ?? 0
+  summary.habitsHoldTags = tags.length === 0 || (habitFit?.withTags ?? true)
 
   const addFindings = (
     model: TagEffectsModel,
@@ -196,6 +215,17 @@ export function calculateSleepSummary(
           ...finding,
           habit: findHabit(effect.tag),
           confidence: disagrees ? "low" : finding.confidence
+        })
+      } else if (effect.confoundedWith.length > 0) {
+        summary.inseparable.push({
+          tag: effect.tag,
+          habit: findHabit(effect.tag),
+          // The same name for the day before adds nothing to the name itself.
+          from: [...new Set(effect.confoundedWith)].filter(
+            (name) =>
+              !name.endsWith(DAY_BEFORE_SUFFIX) ||
+              !effect.confoundedWith.includes(name.slice(0, -DAY_BEFORE_SUFFIX.length))
+          )
         })
       }
     }
