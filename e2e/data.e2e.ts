@@ -53,6 +53,11 @@ it("imports an export, analyzes it, and keeps it across restarts", async () => {
   }
 
   await openView(first.page, "Summary")
+  await first.page.getByText("An ordinary week.").waitFor()
+  for (let week = 0; week < 5; week += 1) {
+    await first.page.getByRole("button", { name: "Earlier week" }).click()
+  }
+  await first.page.getByText("Maybe different, or just chance: shorter sleep").waitFor()
   await first.page.getByRole("button", { name: "Test it: No Demo: Late meal" }).click()
   await first.page.getByRole("button", { name: "Start tonight" }).click()
   await first.page.getByText("Tonight, night 1 of 28").waitFor()

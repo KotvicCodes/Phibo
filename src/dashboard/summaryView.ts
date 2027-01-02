@@ -21,6 +21,7 @@ import {
   getRangeShares,
   supportTexts
 } from "./summaryText"
+import { createWeekPanel } from "./weekPanel"
 import "./summaryView.css"
 
 export interface SummaryViewProps {
@@ -44,6 +45,7 @@ export function createSummaryView(
   let props = initialProps
   let summary: SleepSummary | null = null
   let token = 0
+  const week = createWeekPanel(initialProps, invalidate)
   const experiments = createExperimentPanel(initialProps, invalidate)
   let hiddenTags = getSavedTagList(summaryHiddenSettingKey)
 
@@ -286,8 +288,6 @@ export function createSummaryView(
           )
       ),
       " ",
-      experiments.render(),
-      " ",
       summary &&
         otherList(
           "Also stands out",
@@ -295,6 +295,10 @@ export function createSummaryView(
           findings.slice(SHOWN_FINDINGS),
           describeShortly
         ),
+      " ",
+      props.storedMetrics.length > 0 && week.render(),
+      " ",
+      experiments.render(),
       " ",
       summary &&
         otherList(
@@ -320,6 +324,7 @@ export function createSummaryView(
   return {
     update(next) {
       props = next
+      week.update(next)
       experiments.update(next)
       // Renaming a tag in another window also renames it in this list.
       hiddenTags = getSavedTagList(summaryHiddenSettingKey)
