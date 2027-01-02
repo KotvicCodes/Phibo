@@ -1,7 +1,7 @@
 /* Explore charts. Class prefix: chart */
 
 .chart-box {
-  border-top: 1px solid #d8d8cc;
+  border-top: 1px solid var(--line);
   padding-block: 0.65rem;
   position: relative;
   width: 100%;
@@ -23,7 +23,7 @@
 }
 
 .chart-frame text {
-  fill: #6f786f;
+  fill: var(--text-muted);
   font-size: 12px;
 }
 
@@ -34,7 +34,7 @@
 .chart-focus-ring {
   fill: none;
   pointer-events: none;
-  stroke: #9ca69a;
+  stroke: var(--neutral);
   stroke-width: 2;
 }
 
@@ -86,16 +86,16 @@
 }
 
 .chart-slider-handle:focus-visible .chart-handle-bar {
-  stroke: #17201b;
+  stroke: var(--text);
   stroke-width: 1.5;
 }
 
 .chart-slider-label {
-  fill: #6f786f;
+  fill: var(--text-muted);
   font-size: 12px;
   paint-order: stroke;
   pointer-events: none;
-  stroke: #fbf7ef;
+  stroke: var(--surface);
   stroke-linejoin: round;
   stroke-width: 4px;
 }
@@ -115,18 +115,18 @@
 }
 
 .chart-window-control span {
-  color: #6f786f;
+  color: var(--text-muted);
   font-size: 0.75rem;
   font-weight: 800;
   grid-column: 1 / -1;
 }
 
 .chart-window-control button {
-  background: #fbf7ef;
-  border: 1px solid #c5cbbd;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
   box-sizing: border-box;
-  color: #17201b;
+  color: var(--text);
   cursor: pointer;
   font: inherit;
   font-size: 0.8rem;
@@ -141,17 +141,17 @@
 }
 
 .chart-window-control button:focus-visible {
-  outline: 2px solid #1e2c64;
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
 
 .chart-tooltip {
-  background: #ffffff;
-  border: 1px solid #ffffff;
+  background: var(--raised);
+  border: 1px solid var(--raised);
   border-radius: 4px;
-  box-shadow: 1px 2px 10px rgba(0, 0, 0, 0.2);
+  box-shadow: 1px 2px 10px var(--shadow);
   box-sizing: border-box;
-  color: #666666;
+  color: var(--text-muted);
   font-size: 14px;
   left: 0;
   line-height: 1.5;

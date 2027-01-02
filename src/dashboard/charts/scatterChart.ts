@@ -327,7 +327,7 @@ export function createScatterChart(
                 y: 6 + index * trendLineHeight,
                 "text-anchor": "end",
                 "dominant-baseline": "hanging",
-                fill: trendColor(trend.tone)
+                fill: trend.tone === "match" ? chartColors.matchText : chartColors.text
               },
               trendLabel(trend)
             )

@@ -2,7 +2,7 @@
 
 .settings-row {
   align-items: center;
-  border-block: 1px solid #d8d8cc;
+  border-block: 1px solid var(--line);
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 1rem;
@@ -20,7 +20,7 @@
 
 .settings-row p,
 .settings-summary p {
-  color: #6f786f;
+  color: var(--text-muted);
   font-size: 0.9rem;
   line-height: 1.4;
   margin-top: 0.25rem;
@@ -30,7 +30,7 @@
    the phone code field to this size. */
 .settings-row input[type="checkbox"],
 .settings-row input[type="radio"] {
-  accent-color: #1d2a22;
+  accent-color: var(--strong);
   height: 1.25rem;
   width: 1.25rem;
 }
@@ -43,7 +43,7 @@
 
 .settings-option {
   align-items: flex-start;
-  border: 1px solid #d8d8cc;
+  border: 1px solid var(--line);
   border-radius: 8px;
   cursor: pointer;
   display: grid;
@@ -59,7 +59,7 @@
 }
 
 .settings-option small {
-  color: #6f786f;
+  color: var(--text-muted);
   font-size: 0.78rem;
   font-weight: 700;
   line-height: 1.35;
@@ -73,7 +73,7 @@
 
 .settings-row.settings-delete-data-setting {
   align-items: start;
-  border-top: 1px solid #d8d8cc;
+  border-top: 1px solid var(--line);
   margin-top: 0.4rem;
 }
 
@@ -83,9 +83,9 @@
 }
 
 .settings-confirm-modal {
-  background: #fbf7ef;
+  background: var(--surface);
   border-radius: 12px;
-  box-shadow: 0 18px 48px rgba(23, 32, 27, 0.28);
+  box-shadow: 0 18px 48px var(--shadow);
   display: grid;
   gap: 0.7rem;
   max-width: 460px;
@@ -98,7 +98,7 @@
 }
 
 .settings-confirm-modal p {
-  color: #6f786f;
+  color: var(--text-muted);
   font-size: 0.9rem;
   line-height: 1.4;
 }
@@ -132,15 +132,15 @@
 /* Green pushes the safe path; the no-backup option wears the danger red so
    it reads as the risky choice. */
 .settings-confirm-button.settings-primary {
-  background: #4f8a63;
-  border-color: #4f8a63;
-  color: #f8f3ea;
+  background: var(--good-text);
+  border-color: var(--good-text);
+  color: var(--on-strong);
 }
 
 .settings-confirm-button.settings-danger {
   background: transparent;
-  border-color: #d2b5a5;
-  color: #8a3f2f;
+  border-color: var(--danger-line);
+  color: var(--danger);
   font-size: 0.82rem;
   font-weight: 700;
   min-height: 38px;
@@ -149,13 +149,13 @@
 .settings-confirm-button.settings-ghost {
   background: transparent;
   border-color: transparent;
-  color: #6f786f;
+  color: var(--text-muted);
   font-size: 0.82rem;
   min-height: 34px;
 }
 
 .settings-delete-data-message {
-  color: #8a3f2f;
+  color: var(--danger);
   font-weight: 700;
 }
 
@@ -168,10 +168,10 @@
 .settings-delete-data-button,
 .settings-delete-data-cancel {
   appearance: none;
-  border: 1px solid #d2b5a5;
+  border: 1px solid var(--danger-line);
   border-radius: 8px;
-  background: #fbf7ef;
-  color: #8a3f2f;
+  background: var(--surface);
+  color: var(--danger);
   cursor: pointer;
   font: inherit;
   font-size: 0.84rem;
@@ -182,9 +182,9 @@
 }
 
 .settings-delete-data-button.settings-armed {
-  background: #8a3f2f;
-  border-color: #8a3f2f;
-  color: #f8f3ea;
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--on-strong);
 }
 
 .settings-delete-data-button:disabled {
@@ -193,8 +193,8 @@
 }
 
 .settings-delete-data-cancel {
-  border-color: #c5cbbd;
-  color: #17201b;
+  border-color: var(--line-strong);
+  color: var(--text);
 }
 
 .settings-row.settings-tag-backup-setting {
@@ -207,9 +207,9 @@
 }
 
 .settings-rename-modal {
-  background: #fbf7ef;
+  background: var(--surface);
   border-radius: 12px;
-  box-shadow: 0 18px 48px rgba(23, 32, 27, 0.28);
+  box-shadow: 0 18px 48px var(--shadow);
   display: grid;
   gap: 0.7rem;
   max-height: min(80vh, 40rem);
@@ -233,7 +233,7 @@
   appearance: none;
   background: transparent;
   border: 0;
-  color: #6f786f;
+  color: var(--text-muted);
   cursor: pointer;
   font-size: 1.4rem;
   line-height: 1;
@@ -241,7 +241,7 @@
 }
 
 .settings-rename-modal-hint {
-  color: #6f786f;
+  color: var(--text-muted);
   font-size: 0.9rem;
   line-height: 1.4;
 }
@@ -260,8 +260,8 @@
 }
 
 .settings-rename-modal-form input {
-  background: #fbf7ef;
-  border: 1px solid #cdcfc2;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
   flex: 1;
   font: inherit;
@@ -271,10 +271,10 @@
 
 .settings-rename-modal-form button {
   appearance: none;
-  background: #1d2a22;
-  border: 1px solid #1d2a22;
+  background: var(--strong);
+  border: 1px solid var(--strong);
   border-radius: 8px;
-  color: #f8f3ea;
+  color: var(--on-strong);
   cursor: pointer;
   font: inherit;
   font-size: 0.84rem;
@@ -289,12 +289,12 @@
 }
 
 .settings-tag-backup-message {
-  color: #17201b;
+  color: var(--text);
   font-weight: 700;
 }
 
 .settings-tag-backup-message.settings-is-error {
-  color: #8a3f2f;
+  color: var(--danger);
 }
 
 .settings-tag-backup-actions {
@@ -305,10 +305,10 @@
 
 .settings-tag-backup-button {
   appearance: none;
-  background: #fbf7ef;
-  border: 1px solid #c5cbbd;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
-  color: #17201b;
+  color: var(--text);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -328,7 +328,7 @@
 }
 
 .settings-tag-backup-button:focus-within {
-  outline: 2px solid #1e2c64;
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
 
@@ -345,10 +345,10 @@
 }
 
 .settings-phone-code {
-  background: #fff;
-  border: 1px solid #c5cbbd;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
-  color: #17201b;
+  color: var(--text);
   font-family: ui-monospace, monospace;
   font-size: 0.84rem;
   min-height: 42px;
@@ -359,7 +359,7 @@
 }
 
 .settings-summary span {
-  color: #6f786f;
+  color: var(--text-muted);
   font-size: 0.72rem;
   font-weight: 800;
   text-transform: uppercase;
@@ -372,7 +372,7 @@
 }
 
 .settings-metric-preference-group h4 {
-  color: #6f786f;
+  color: var(--text-muted);
   font-size: 0.72rem;
   font-weight: 800;
   margin: 0 0 0.35rem;
@@ -387,10 +387,10 @@
 
 .settings-metric-preference-chips button {
   appearance: none;
-  background: #f7f1e8;
-  border: 1px solid #d8d8cc;
+  background: var(--chip);
+  border: 1px solid var(--line);
   border-radius: 999px;
-  color: #1f2520;
+  color: var(--text);
   cursor: pointer;
   font: inherit;
   font-size: 0.78rem;
@@ -399,14 +399,14 @@
 }
 
 .settings-metric-preference-chips button.settings-favorite {
-  background: #1e2c64;
-  border-color: #1e2c64;
-  color: #fbf7ef;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
 }
 
 .settings-metric-preference-chips button.settings-hidden-metric {
   background: transparent;
-  color: #9ca69a;
+  color: var(--text-muted);
   text-decoration: line-through;
 }
 

@@ -13,6 +13,8 @@ import { join } from "path"
 
 // Built with join so it matches the paths findFiles returns on every OS.
 const sharedCssPath = join("src", "dashboard", "shared.css")
+// Only color definitions, checked by theme.test.ts.
+const themeCssPath = join("src", "theme.css")
 
 function findFiles(dir, extension) {
   const files = []
@@ -66,7 +68,7 @@ for (const selectors of sharedSelectors) {
 }
 
 for (const cssPath of findFiles("src", ".css")) {
-  if (cssPath === sharedCssPath) {
+  if (cssPath === sharedCssPath || cssPath === themeCssPath) {
     continue
   }
 

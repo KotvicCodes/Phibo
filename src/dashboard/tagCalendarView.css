@@ -1,7 +1,7 @@
 /* Explore tag activity calendar. Class prefix: tag-calendar */
 
 .tag-calendar-section {
-  border-top: 10px solid rgba(231, 233, 223, 0.9);
+  border-top: 10px solid var(--separator);
   display: grid;
   gap: 0.95rem;
   margin-inline: -1rem;
@@ -21,7 +21,7 @@
 }
 
 .tag-calendar-range {
-  color: #6f786f;
+  color: var(--text-muted);
   display: grid;
   font-size: 0.72rem;
   font-weight: 800;
@@ -38,7 +38,7 @@
 }
 
 .tag-calendar-range-meta strong {
-  color: #1f2520;
+  color: var(--text);
   font-size: 0.78rem;
 }
 
@@ -52,11 +52,11 @@
 }
 
 .tag-calendar-date-control select {
-  background: #fbf7ef;
-  border: 1px solid #c5cbbd;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
   box-sizing: border-box;
-  color: #17201b;
+  color: var(--text);
   font: inherit;
   min-height: 44px;
   min-width: 44px;
@@ -65,7 +65,7 @@
 }
 
 .tag-calendar-date-control select:focus-visible {
-  outline: 2px solid #1e2c64;
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
 
@@ -80,10 +80,10 @@
 
 .tag-calendar-range-actions button {
   appearance: none;
-  background: #f7f1e8;
-  border: 1px solid #d8d8cc;
+  background: var(--chip);
+  border: 1px solid var(--line);
   border-radius: 999px;
-  color: #6f786f;
+  color: var(--text-muted);
   cursor: pointer;
   font: inherit;
   font-size: 0.68rem;
@@ -94,9 +94,9 @@
 }
 
 .tag-calendar-range-actions button.active {
-  background: #1e2c64;
-  border-color: #1e2c64;
-  color: #fbf7ef;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
 }
 
 .tag-calendar {
@@ -118,14 +118,14 @@
 }
 
 .tag-calendar-weekday {
-  color: #6f786f;
+  color: var(--text-muted);
   font-size: 0.68rem;
   font-weight: 800;
   text-transform: uppercase;
 }
 
 .tag-calendar-months {
-  color: #6f786f;
+  color: var(--text-muted);
   display: grid;
   font-size: 0.68rem;
   font-weight: 800;
@@ -152,7 +152,7 @@
 
 .tag-calendar-day {
   aspect-ratio: 1;
-  background: #ebe7dd;
+  background: var(--track);
   border: 1px solid transparent;
   border-radius: 2px;
   box-sizing: border-box;
@@ -174,15 +174,15 @@ button.tag-calendar-day {
 }
 
 .tag-calendar-day.tagged {
-  background: #1e2c64;
-  border-color: #1e2c64;
+  background: var(--accent);
+  border-color: var(--accent);
 }
 
 /* Declared after .tagged so the selection wins on tagged days. The same
    yellow marks the selected day's point in the charts. */
 .tag-calendar-day.selected {
-  background: #e0a92e;
-  border-color: #b8871e;
+  background: var(--selected);
+  border-color: var(--selected-line);
 }
 
 @media (max-width: 560px) {

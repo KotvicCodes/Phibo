@@ -1,5 +1,6 @@
 // Dashboard entry of the desktop app, the counterpart of tabs/dashboard.ts
 // in the extension.
+import "../theme.css"
 import "../dashboard/shared.css"
 import { createDashboardPage } from "../dashboard/dashboardPage"
 import { mountComponent } from "../ui/component"

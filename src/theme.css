@@ -1,0 +1,110 @@
+/* Every color of the dashboard, popup, desktop app, and phone app, in a light
+   and a dark set that follows the system. theme.test.ts checks that no other
+   file names a color and that text stays readable on its background. */
+
+:root {
+  color-scheme: light dark;
+
+  /* Page and panels, from back to front. */
+  --page: #ebe7dc;
+  --page-glow: #f6efe6;
+  --page-start: #ebe5d9;
+  --page-middle: #e7e9df;
+  --page-end: #dde4d8;
+  --panel: rgba(251, 247, 239, 0.88);
+  --surface: #fbf7ef;
+  --surface-hover: rgba(255, 252, 246, 0.62);
+  --raised: #ffffff;
+  --chip: #f7f1e8;
+  --tint: rgba(31, 37, 32, 0.08);
+  --track: #ebe7dd;
+  --separator: rgba(231, 233, 223, 0.9);
+  --line: #d3d5c8;
+  --line-strong: #c5cbbd;
+  --overlay: rgba(23, 32, 27, 0.45);
+  --shadow: rgba(23, 32, 27, 0.25);
+  --shadow-soft: rgba(55, 64, 54, 0.045);
+
+  --text: #17201b;
+  --text-muted: #566157;
+
+  /* Main buttons and active choices. */
+  --strong: #1d2a22;
+  --strong-hover: #304235;
+  --on-strong: #f8f3ea;
+  --on-strong-tint: rgba(248, 243, 234, 0.22);
+  --accent: #1e2c64;
+  --accent-soft: rgba(30, 44, 100, 0.1);
+  --accent-ring: rgba(30, 44, 100, 0.25);
+  --on-accent: #fbf7ef;
+  --logo: #1d2a22;
+
+  /* What a value means. The text shade is darker than the bar shade. */
+  --good: #4f8a63;
+  --good-text: #3a6f4b;
+  --bad: #a8423e;
+  --caution: #a96745;
+  --neutral: #9ca69a;
+  --danger: #8a3f2f;
+  --danger-line: #d2b5a5;
+  --badge-good: #e9efe2;
+  --badge-caution: #f3eadf;
+  --badge-neutral: #ececec;
+  --selected: #e0a92e;
+  --selected-line: #b8871e;
+
+  --chart-grid: rgba(207, 210, 196, 0.56);
+  --chart-axis: #cfd2c4;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #121613;
+    --page-glow: #1c1f1a;
+    --page-start: #151814;
+    --page-middle: #131714;
+    --page-end: #111613;
+    --panel: rgba(27, 33, 29, 0.92);
+    --surface: #1b211d;
+    --surface-hover: rgba(232, 235, 228, 0.06);
+    --raised: #252c27;
+    --chip: #252c27;
+    --tint: rgba(232, 235, 228, 0.1);
+    --track: #2f3731;
+    --separator: rgba(13, 16, 14, 0.9);
+    --line: #353e37;
+    --line-strong: #4a554c;
+    --overlay: rgba(0, 0, 0, 0.6);
+    --shadow: rgba(0, 0, 0, 0.5);
+    --shadow-soft: rgba(0, 0, 0, 0.2);
+
+    --text: #e8ebe4;
+    --text-muted: #a7b1a8;
+
+    --strong: #dfe5da;
+    --strong-hover: #f4f6f1;
+    --on-strong: #141a16;
+    --on-strong-tint: rgba(20, 26, 22, 0.16);
+    --accent: #a9b7f2;
+    --accent-soft: rgba(169, 183, 242, 0.16);
+    --accent-ring: rgba(169, 183, 242, 0.4);
+    --on-accent: #141a33;
+    --logo: #2f3b33;
+
+    --good: #5fa579;
+    --good-text: #7fc295;
+    --bad: #e58a84;
+    --caution: #d39a72;
+    --neutral: #7d897f;
+    --danger: #f0a48f;
+    --danger-line: #6d4a3f;
+    --badge-good: #26382b;
+    --badge-caution: #3b3123;
+    --badge-neutral: #2f3431;
+    --selected: #e0a92e;
+    --selected-line: #f3c760;
+
+    --chart-grid: rgba(232, 235, 228, 0.1);
+    --chart-axis: #4a554c;
+  }
+}

@@ -11,13 +11,13 @@ body {
     "Segoe UI",
     sans-serif;
   background:
-    radial-gradient(circle at top left, #f6efe6 0%, #f1eadf 34%, transparent 58%),
-    linear-gradient(135deg, #ebe5d9 0%, #e7e9df 58%, #dde4d8 100%);
+    radial-gradient(circle at top left, var(--page-glow) 0%, transparent 58%),
+    linear-gradient(135deg, var(--page-start) 0%, var(--page-middle) 58%, var(--page-end) 100%);
   /* Gradients size to the document by default, so filtering the day list
      (which changes the page height) visibly shifted the colors. Fixed
      attachment sizes them to the viewport instead. */
   background-attachment: fixed;
-  color: #17201b;
+  color: var(--text);
 }
 
 .dashboard {
@@ -45,7 +45,7 @@ body {
   width: 1.55rem;
   height: 1.55rem;
   border-radius: 999px;
-  background: #1d2a22;
+  background: var(--logo);
   padding: 0.28rem;
   box-sizing: border-box;
   flex: 0 0 auto;
@@ -71,8 +71,8 @@ body {
   appearance: none;
   border: 0;
   border-radius: 999px;
-  background: #1d2a22;
-  color: #f8f3ea;
+  background: var(--strong);
+  color: var(--on-strong);
   cursor: pointer;
   font: inherit;
   font-weight: 700;
@@ -83,7 +83,7 @@ body {
 }
 
 .dashboard-sync-button:hover {
-  background: #304235;
+  background: var(--strong-hover);
   transform: translateY(-1px);
 }
 
@@ -94,7 +94,7 @@ body {
 }
 
 .dashboard-view-tabs {
-  border-bottom: 1px solid #d3d5c8;
+  border-bottom: 1px solid var(--line);
   display: flex;
   gap: 0.35rem;
   margin-bottom: 1rem;
@@ -106,7 +106,7 @@ body {
 .dashboard-view-tabs button {
   background: transparent;
   border-radius: 8px 8px 0 0;
-  color: #6f786f;
+  color: var(--text-muted);
   flex: none;
   font-size: 0.9rem;
   font-weight: 800;
@@ -114,18 +114,18 @@ body {
 }
 
 .dashboard-view-tabs button.active {
-  background: rgba(251, 247, 239, 0.78);
-  border-color: #d3d5c8;
-  border-bottom-color: rgba(251, 247, 239, 0.78);
-  color: #17201b;
+  background: var(--panel);
+  border-color: var(--line);
+  border-bottom-color: var(--panel);
+  color: var(--text);
 }
 
 .dashboard-load-failed {
   align-items: center;
-  background: rgba(251, 247, 239, 0.78);
-  border: 1px solid #d9b3a6;
+  background: var(--panel);
+  border: 1px solid var(--danger-line);
   border-radius: 8px;
-  color: #8a3f2f;
+  color: var(--danger);
   display: flex;
   flex-wrap: wrap;
   font-weight: 700;
