@@ -193,6 +193,32 @@ describe("removals on the phone against decisions made here", () => {
     }
   )
 
+  // The phone's removal counts as long as another tag holds the note.
+  it.each([
+    { left: "another tag", tags: [tag(2, "sauna")], removes: [1], result: { sauna: "computer" } },
+    { left: "a new tag", tags: [tag(3, "tea")], removes: [1, 2], result: { tea: "computer" } },
+    { left: "no tag", tags: [], removes: [1, 2], result: { wine: "computer" } }
+  ])("leaves the edited note on $left in either order", async ({ tags, removes, result }) => {
+    await importPhoneTags(file({ tags: [tag(1, "wine"), tag(2, "sauna")] }))
+    await updateDayComment(date, "computer")
+    const backup = buildTagBackup(await db.tagEntries.toArray(), [])
+    const later = file({
+      tags, removed: removes.map((n) => ({ id: id(n), removedAt: time(3) }))
+    })
+
+    for (const order of ["backup first", "phone file first"]) {
+      await db.tagEntries.clear()
+      await db.deletedTagIds.clear()
+      const steps = [() => restoreTagBackup(backup), () => importPhoneTags(later)]
+      for (const step of order === "backup first" ? steps : steps.reverse()) await step()
+
+      expect(await stored(), order).toEqual(result)
+      // Repeating the phone file confirms the result.
+      await importPhoneTags(later)
+      expect(await stored(), order).toEqual(result)
+    }
+  })
+
   it("does not let a backup bring back an unedited tag the phone removed", async () => {
     await importPhoneTags(file({ tags: [tag(1, "wine")], notes: [note("phone", 2)] }))
     const backup = buildTagBackup(await db.tagEntries.toArray(), [])
