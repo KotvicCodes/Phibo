@@ -462,6 +462,8 @@ export function createMobileApp(
             "aria-label": "Find or add a tag",
             placeholder: "Find or add a tag",
             autocomplete: "off",
+            // The keyboard would turn the name of a tag into a word it knows.
+            autocorrect: "off",
             enterkeyhint: "done",
             maxlength: maxTagLength,
             value: search,
