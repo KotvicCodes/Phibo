@@ -19,6 +19,7 @@ import {
   getRangeShares,
   supportTexts
 } from "./summaryText"
+import { createWeekPanel } from "./weekPanel"
 import "./summaryView.css"
 
 export interface SummaryViewProps {
@@ -42,6 +43,7 @@ export function createSummaryView(
   let props = initialProps
   let summary: SleepSummary | null = null
   let token = 0
+  const week = createWeekPanel(initialProps, invalidate)
   const experiments = createExperimentPanel(initialProps, invalidate)
   let hiddenTags = getSavedTagList(summaryHiddenSettingKey)
 
@@ -271,6 +273,8 @@ export function createSummaryView(
           )
       ),
       " ",
+      props.storedMetrics.length > 0 && week.render(),
+      " ",
       experiments.render(),
       " ",
       summary &&
@@ -302,6 +306,7 @@ export function createSummaryView(
   return {
     update(next) {
       props = next
+      week.update(next)
       experiments.update(next)
     },
     render,

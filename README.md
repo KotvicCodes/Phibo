@@ -35,6 +35,7 @@ tags. Import it in a separate browser profile to keep it apart from personal dat
 - Imports Oura personal data exports directly on your computer, no account or upload.
 - Keeps Oura scores, tags, dates, and any optional API key in local browser storage.
 - Says in plain words, on the Summary page, which three things most likely help your sleep, how sure that is, and what it cannot tell. It also works without tags, from your bedtimes, steps, and workouts.
+- Tells what really changed in your week, and what was only the usual ups and downs.
 - Runs a personal experiment on one change, with the nights drawn by chance and an honest result at the end.
 - Highlights rewarding and concerning tags, ranked and confidence-labelled, in the Insights view.
 - Estimates each tag's adjusted effect with a ridge regression that holds your other tags, the day of week, annual seasonality, and the long-term trend constant, so a tag is not credited for something a co-occurring habit or the season caused.
@@ -137,6 +138,8 @@ Other export files (raw heart rate and temperature time series, intraday stress,
 ## Main Views
 
 **Summary** is the first page. It lists up to three things that most likely help your sleep score, each with its size, its likely range, how often findings like it held up in tests with made-up data, and what it cannot tell. Below are the things that seem to make little difference and those Phibo cannot judge yet. It uses your tags and four things Oura records by itself: an early bedtime, a steady bedtime, many steps, and a workout. **I cannot change this** takes something off the list, such as an illness.
+
+**Your week** compares the newest 7 nights with the 12 weeks before them and says what was clearly different, what maybe was, and what was just your usual ups and downs. **Earlier** goes back week by week.
 
 An **experiment** on the same page tests one change, for example no caffeine after 14:00. Phibo draws by chance on which nights you make the change and on which you do as usual, tells you what tonight is, and shows the result only after the last night. Both kinds of nights come from the same weeks, so a season, a trend, or one good week does not look like an effect, as it can when you compare before and after. Experiments stay on your device and are part of the tag backup.
 
