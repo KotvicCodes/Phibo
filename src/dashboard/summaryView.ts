@@ -1,6 +1,7 @@
 import {
   calculateSleepSummaryMemoized,
   peekSleepSummary,
+  type InseparableFactor,
   type SleepFinding,
   type SleepSummary
 } from "../lib/analysis/sleepSummary"
@@ -12,6 +13,7 @@ import { deferToIdle } from "./deferToIdle"
 import { getSavedTagList, summaryHiddenSettingKey } from "./storedSettings"
 import {
   describeFinding,
+  describeInseparable,
   describeNoDifference,
   describeShortly,
   getFindingName,
@@ -140,8 +142,8 @@ export function createSummaryView(
     )
   }
 
-  function nothingFound({ nights, nightsNeeded, noDifference, unclear }: SleepSummary) {
-    const checked = noDifference.length + unclear.length
+  function nothingFound({ nights, nightsNeeded, noDifference, unclear, inseparable }: SleepSummary) {
+    const checked = noDifference.length + unclear.length + inseparable.length
 
     if (nights === 0) {
       return `Import your Oura export first. After ${nightsNeeded} nights with a sleep score, this page lists what most likely helps you sleep. Your data stays on this device.`
@@ -156,7 +158,12 @@ export function createSummaryView(
       : `Nothing stands out. None of the ${checked} things Phibo checked moved your sleep score clearly enough to tell it from chance.`
   }
 
-  function otherList(title: string, note: string, findings: SleepFinding[], detail: (finding: SleepFinding) => string): Child {
+  function otherList<Item extends SleepFinding | InseparableFactor>(
+    title: string,
+    note: string,
+    findings: Item[],
+    detail: (finding: Item) => string
+  ): Child {
     return (
       findings.length > 0 &&
       h(
@@ -244,7 +251,11 @@ export function createSummaryView(
             h(
               "p",
               null,
-              "Phibo compares your nights with and without each tag, and with and without four things Oura records by itself: an early bedtime, a steady bedtime, many steps, and a workout. It holds the weekday, season, trend, and your other tags constant."
+              "Phibo compares your nights with and without each tag, and with and without four things Oura records by itself: an early bedtime, a steady bedtime, many steps, and a workout. It holds the weekday, season, and trend constant.",
+              " ",
+              summary.habitsHoldTags
+                ? "Your other tags are held constant too."
+                : "Your other tags are held constant only when it compares tags. They cover too little of your history to do so for the four things Oura records."
             ),
             " ",
             h(
@@ -274,9 +285,12 @@ export function createSummaryView(
       summary &&
         otherList(
           "Cannot tell yet",
-          "These could help, harm, or do nothing. More nights with and without them will show.",
-          summary.unclear,
-          (finding) => `${finding.nightsWith} of ${finding.nights} nights`
+          "These could help, harm, or do nothing. More nights with and without each of them will show.",
+          [...summary.unclear, ...summary.inseparable],
+          (finding) =>
+            "from" in finding
+              ? describeInseparable(finding)
+              : `${finding.nightsWith} of ${finding.nights} nights`
         )
     )
   }
@@ -284,6 +298,8 @@ export function createSummaryView(
   return {
     update(next) {
       props = next
+      // Renaming a tag in another window also renames it in this list.
+      hiddenTags = getSavedTagList(summaryHiddenSettingKey)
     },
     render,
     destroy() {

@@ -1,6 +1,7 @@
-import type { Habit } from "../lib/analysis/habits"
-import type { SleepFinding } from "../lib/analysis/sleepSummary"
-import { formatTagLabel } from "./tagLabels"
+import { getHabitKey, type Habit, type HabitKey } from "../lib/analysis/habits"
+import type { InseparableFactor, SleepFinding } from "../lib/analysis/sleepSummary"
+import { DAY_BEFORE_SUFFIX } from "../lib/analysis/tagEffects"
+import { formatConfounders, formatTagLabel } from "./tagLabels"
 
 // The Summary page in plain words. Nothing here may say more than the
 // analysis supports, so every claim keeps its range and its doubt.
@@ -64,11 +65,37 @@ function describeHabit({ key, threshold }: Habit) {
   }
 }
 
-export function getFindingName(finding: SleepFinding) {
+export function getFindingName(finding: Pick<SleepFinding, "tag" | "habit">) {
   return finding.habit ? describeHabit(finding.habit).name : formatTagLabel(finding.tag)
 }
 
+const habitShortNames: Record<HabitKey, string> = {
+  earlyBedtime: "an early bedtime",
+  regularBedtime: "a steady bedtime",
+  steps: "many steps",
+  workout: "a workout"
+}
+
+export function describeInseparable({ from }: InseparableFactor) {
+  const names = formatConfounders(from, (label) => {
+    const suffix = label.endsWith(DAY_BEFORE_SUFFIX) ? DAY_BEFORE_SUFFIX : ""
+    const tag = suffix ? label.slice(0, -suffix.length) : label
+    const key = getHabitKey(tag)
+
+    return `${key ? habitShortNames[key] : formatTagLabel(tag)}${suffix}`
+  })
+
+  return `cannot be told apart from ${names}`
+}
+
 const points = (value: number) => `${value} ${value === 1 ? "point" : "points"}`
+
+// "about 5 points", and never a whole point for an effect that rounds to none.
+function describeSize({ effect }: SleepFinding) {
+  const size = Math.round(Math.abs(effect))
+
+  return size === 0 ? "less than 1 point" : `about ${points(size)}`
+}
 
 // The range from its careful end, in whole points: "4 to 8 points".
 function describeRange(finding: SleepFinding) {
@@ -99,7 +126,12 @@ export function describeFinding(finding: SleepFinding): FindingText {
   const nights = habit ? habit.nights[helps ? 0 : 1] : `nights with ${label}`
   // A habit has two sides, so its better side is always the one described.
   const describesBetter = helps || habit !== null
-  const size = Math.max(1, Math.round(Math.abs(finding.effect)))
+  const shown = describesBetter && !helps ? mirror(finding) : finding
+  // A range of "0 to 0 points" would only repeat the size.
+  const range =
+    Math.max(Math.abs(finding.low), Math.abs(finding.high)) < 0.5
+      ? ""
+      : ` Most likely ${describeRange(shown)}.`
   const sharePercent = Math.round((finding.nightsWith / finding.nights) * 100)
   const share = habit && !helps ? 100 - sharePercent : sharePercent
   const title = habit
@@ -108,9 +140,9 @@ export function describeFinding(finding: SleepFinding): FindingText {
 
   return {
     title,
-    result: `Your sleep score was about ${points(size)} ${describesBetter ? "higher" : "lower"} on ${nights}, most likely ${describeRange(
-      describesBetter && !helps ? mirror(finding) : finding
-    )}.`,
+    // The effect adds up the same night and the next one, so it must not read
+    // as what one night with it scores.
+    result: `${nights[0].toLocaleUpperCase()}${nights.slice(1)} go with a sleep score ${describeSize(finding)} ${describesBetter ? "higher" : "lower"}, counting that night and the next.${range}`,
     share: habit
       ? `You already do this on ${share}% of nights.`
       : `You tagged it on ${share}% of nights.`,
@@ -156,9 +188,7 @@ export const supportTexts = {
 }
 
 export function describeShortly(finding: SleepFinding) {
-  const size = Math.max(1, Math.round(Math.abs(finding.effect)))
-
-  return `about ${points(size)} ${finding.effect > 0 ? "higher" : "lower"}, ${supportTexts[
+  return `${describeSize(finding)} ${finding.effect > 0 ? "higher" : "lower"}, ${supportTexts[
     finding.confidence === "high" ? "high" : "medium"
   ].label.toLowerCase()}`
 }

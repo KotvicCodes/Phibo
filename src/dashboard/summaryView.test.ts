@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { Habit, HabitKey } from "../lib/analysis/habits"
+import { toHabitTag, type Habit, type HabitKey } from "../lib/analysis/habits"
 import type { SleepFinding, SleepSummary } from "../lib/analysis/sleepSummary"
 import { mountComponent } from "../ui/component"
 import { summaryHiddenSettingKey } from "./storedSettings"
-import { describeFinding, describeNoDifference, formatClock } from "./summaryText"
+import { describeFinding, describeNoDifference, describeShortly, formatClock } from "./summaryText"
 
 let summary: SleepSummary
 
@@ -109,6 +109,46 @@ describe("summary page", () => {
     second.view.destroy()
   })
 
+  it("names what always comes together instead of leaving it out", () => {
+    summary = {
+      ...summary, findings: [], noDifference: [], unclear: [],
+      inseparable: [
+        { tag: "tea", habit: null, from: ["reading", "Mondays"] },
+        { tag: "late work", habit: null, from: [`${toHabitTag("steps")} (the day before)`] }
+      ]
+    }
+    const { host, view } = setup()
+
+    expect(host.textContent).toContain("None of the 2 things Phibo checked")
+    expect(host.textContent).toContain("Tea cannot be told apart from Reading and Mondays")
+    expect(host.textContent).toContain("Late work cannot be told apart from many steps (the day before)")
+    view.destroy()
+  })
+
+  it("says whether tags were held constant for what Oura records", () => {
+    const first = setup()
+    expect(first.host.textContent).toContain("Your other tags are held constant too.")
+    first.view.destroy()
+
+    summary = { ...summary, habitsHoldTags: false }
+    const second = setup()
+    expect(second.host.textContent).toContain("They cover too little of your history")
+    second.view.destroy()
+  })
+
+  it("keeps a renamed tag left out when another window renames it", async () => {
+    localStorage.setItem(summaryHiddenSettingKey, '["coffee"]')
+    const { host, titles, view } = setup()
+
+    summary = { ...summary, findings: [finding("late meal"), finding("espresso")] }
+    localStorage.setItem(summaryHiddenSettingKey, '["espresso"]')
+    view.update({ nights: [], tagEntries: [] })
+    await Promise.resolve()
+    expect(titles()).toEqual(["Fewer nights with Late meal"])
+    expect(host.textContent).toContain("1 left out because you cannot change it.")
+    view.destroy()
+  })
+
   it("marks a hint as one", () => {
     summary = { ...summary, findings: [finding("nap", { confidence: "medium" })] }
     const { host, view } = setup()
@@ -124,12 +164,12 @@ describe("finding texts", () => {
     expect(describeFinding(finding("late meal"))).toMatchObject({
       title: "Fewer nights with Late meal",
       result:
-        "Your sleep score was about 5 points lower on nights with Late meal, most likely 2 to 8 points.",
+        "Nights with Late meal go with a sleep score about 5 points lower, counting that night and the next. Most likely 2 to 8 points.",
       share: "You tagged it on 25% of nights."
     })
     expect(
       describeFinding(finding("reading", { effect: 3, low: -0.6, high: 6.8 })).result
-    ).toContain("about 3 points higher on nights with Reading, most likely 1 point lower to 7 higher.")
+    ).toContain("about 3 points higher, counting that night and the next. Most likely 1 point lower to 7 higher.")
   })
 
   it("always describes the better side of a habit", () => {
@@ -138,15 +178,27 @@ describe("finding texts", () => {
     expect(describeFinding(finding("habit:earlyBedtime", { ...early, effect: 4, low: 2, high: 6 }))).toMatchObject({
       title: "Go to bed before 00:15",
       result:
-        "Your sleep score was about 4 points higher on nights you went to bed before 00:15, most likely 2 to 6 points.",
+        "Nights you went to bed before 00:15 go with a sleep score about 4 points higher, counting that night and the next. Most likely 2 to 6 points.",
       share: "You already do this on 25% of nights."
     })
     expect(describeFinding(finding("habit:earlyBedtime", early))).toMatchObject({
       title: "Go to bed after 00:15",
       result:
-        "Your sleep score was about 5 points higher on nights you went to bed after 00:15, most likely 2 to 8 points.",
+        "Nights you went to bed after 00:15 go with a sleep score about 5 points higher, counting that night and the next. Most likely 2 to 8 points.",
       share: "You already do this on 75% of nights."
     })
+  })
+
+  it("does not round a tiny difference up to a whole point", () => {
+    const tiny = finding("nap", { effect: -0.3, low: -0.45, high: -0.1 })
+
+    expect(describeFinding(tiny).result).toBe(
+      "Nights with Nap go with a sleep score less than 1 point lower, counting that night and the next."
+    )
+    expect(describeFinding({ ...tiny, low: -0.9 }).result).toContain(
+      "less than 1 point lower, counting that night and the next. Most likely 0 to 1 point."
+    )
+    expect(describeShortly(tiny)).toBe("less than 1 point lower, well supported")
   })
 
   it("rounds the largest possible difference up, never down", () => {
