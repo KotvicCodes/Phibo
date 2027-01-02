@@ -5,8 +5,10 @@ import {
   getDayNoteStates,
   getNoteEdits,
   getTagRenames,
+  toDayNoteState,
   userTagIdPrefix,
   wasRestoredAfter,
+  withDayNote,
   withKnownNote,
   withKnownRename,
   type NoteEdits
@@ -213,7 +215,8 @@ export async function restoreTagBackup(
     await tx.deletedTagIds.bulkDelete(revokedRemovals.map((row) => row.id))
 
     const localById = new Map((await tx.tagEntries.toArray()).map((row) => [row.id, row]))
-    const locallyDeletedIds = new Set(localTombstones.map((row) => row.id))
+    const localTombstoneById = new Map(localTombstones.map((row) => [row.id, row]))
+    const locallyDeletedIds = new Set(localTombstoneById.keys())
     const backupRows = [
       ...backup.deletedTagIds.flatMap((row) => row.entry ?? []),
       ...backup.tagEntries
@@ -291,7 +294,19 @@ export async function restoreTagBackup(
       return isSameRow(local, edited) ? [] : [edited]
     })
 
-    await tx.tagEntries.bulkPut([...addedRows, ...updatedRows])
+    const liveRows = new Map(
+      [...localById.values(), ...updatedRows, ...addedRows].map((row) => [row.id, row])
+    )
+    const { heirs, holders } = findMissingNoteHolders(
+      backup.tagEntries.filter((row) => isUnknownPhoneRemoval(localTombstoneById.get(row.id))),
+      [...liveRows.values()],
+      backup.tagEntries
+    )
+
+    await tx.deletedTagIds.bulkDelete(holders.map((row) => row.id))
+    addedRows.push(...holders.map(withLocalEdits))
+
+    await tx.tagEntries.bulkPut([...addedRows, ...updatedRows, ...heirs])
     result.added = addedRows.length
     result.updated = updatedRows.length
 
@@ -308,16 +323,58 @@ export async function restoreTagBackup(
 }
 
 // A phone file can list a removal before the tag itself was ever here. The
-// backup then decides, as the computer it came from did: that tag stays when
-// the user brought it back or edited its note there.
+// backup then decides, as the computer it came from did.
+function isUnknownPhoneRemoval(removal: DeletedTagIdRow | undefined) {
+  return removal !== undefined && removal.entry === undefined && isPhoneTagId(removal.id)
+}
+
+// The user brought this tag back after the phone had removed it.
 function isRevokedRemoval(removal: DeletedTagIdRow, backup: TagEntryRow | undefined) {
   return (
     backup !== undefined &&
-    removal.entry === undefined &&
-    isPhoneTagId(removal.id) &&
-    ((hasOwnNote(backup) && Boolean(backup.comment)) ||
-      wasRestoredAfter(backup, removal.deletedAt))
+    isUnknownPhoneRemoval(removal) &&
+    wasRestoredAfter(backup, removal.deletedAt)
   )
+}
+
+// A note edited on the computer outlives the tags the phone removed, as in a
+// phone import: a tag the phone added since takes over the day's only note,
+// and otherwise one of the removed tags stays to hold it.
+function findMissingNoteHolders(
+  removed: TagEntryRow[],
+  live: TagEntryRow[],
+  backupRows: TagEntryRow[]
+) {
+  const noteKey = (row: TagEntryRow) => `${row.date} ${row.comment}`
+  const held = new Set(live.map(noteKey))
+  const backupIds = new Set(backupRows.map((row) => row.id))
+  const heirs: TagEntryRow[] = []
+  const holders: TagEntryRow[] = []
+
+  for (const row of [...removed].sort((left, right) => compareTimes(left.id, right.id))) {
+    if (!hasOwnNote(row) || !row.comment || held.has(noteKey(row))) {
+      continue
+    }
+
+    const dayNote = toDayNoteState(backupRows.filter((other) => other.date === row.date))
+    const newTags = live.filter(
+      (other) =>
+        other.date === row.date &&
+        isPhoneTagId(other.id) &&
+        !backupIds.has(other.id) &&
+        !hasOwnNote(other)
+    )
+
+    if (dayNote.shared && newTags.length > 0) {
+      heirs.push(...newTags.map((other) => withDayNote(other, dayNote)))
+    } else {
+      holders.push(row)
+    }
+
+    held.add(noteKey(row))
+  }
+
+  return { heirs, holders }
 }
 
 function partition<T>(rows: T[], matches: (row: T) => boolean) {
