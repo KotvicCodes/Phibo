@@ -581,7 +581,7 @@ export function createOptimalView(
           { class: "analysis-panel optimal-panel" },
           h(
             "div",
-            { class: "panel-heading" },
+            { class: "panel-heading optimal-heading" },
             h(
               "div",
               null,
