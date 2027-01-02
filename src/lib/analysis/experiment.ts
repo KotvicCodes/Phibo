@@ -90,6 +90,9 @@ export function analyzeExperiment(
   const tosses = listTosses(differences.length)
   const effect = average(differences)
   const spread = Math.max(...differences) - Math.min(...differences)
+  // Asked directly, because the search below stops a rounding error short of
+  // the edge, which would turn an edge at exactly 0 into a clear result.
+  const canBeNothing = getTossShare(differences, tosses, 0) > 0.05
   // The effects that the tosses do not rule out at 5%.
   const findEdge = (direction: 1 | -1) => {
     let inside = effect
@@ -102,15 +105,15 @@ export function analyzeExperiment(
       else outside = middle
     }
 
-    return inside
+    return canBeNothing && direction * inside < 0 ? 0 : inside
   }
   const [low, high] = [findEdge(-1), findEdge(1)]
 
   return {
     verdict:
-      low > 0
+      !canBeNothing && low > 0
         ? "better"
-        : high < 0
+        : !canBeNothing && high < 0
           ? "worse"
           : low > -LARGEST_IGNORED_POINTS && high < LARGEST_IGNORED_POINTS
             ? "no-difference"
