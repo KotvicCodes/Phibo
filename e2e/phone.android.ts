@@ -5,7 +5,7 @@ import { afterAll, beforeAll, expect, it } from "vitest"
 import { db } from "../src/lib/db"
 import { importPhoneFile } from "../src/lib/tags/phoneImport"
 import {
-  adb, appId, expectOnScreen, installFresh, openPage, requireEmulator, shell, startApp, stopApp,
+  adb, appId, expectOnScreen, installFresh, openPage, requireEmulator, shell, startApp, stopApp, waitUntilQuiet,
   tapInPage, tapOnScreen, until, wait
 } from "./device"
 
@@ -45,6 +45,7 @@ beforeAll(async () => {
     await adb("wait-for-device")
     return (await shell("id -u")).trim() === "0"
   })
+  await waitUntilQuiet()
   // Room for the whole run, so a failure can be traced afterwards.
   await adb("logcat", "-G", "16M")
   await shell(`rm -f ${downloads}/*.phibo`)
@@ -61,7 +62,17 @@ it("adds a tag with real taps and typing, clear of the system bars and keyboard"
     page.evaluate(`!!document.querySelector('[aria-label="Remove Alcohol"]')`)
   )
   await tapInPage(page, '[aria-label="Find or add a tag"]')
-  await shell("input text coldplunge")
+  // Typing before the field has the focus would go nowhere.
+  await until("the field to take the focus", () =>
+    page.evaluate(`document.activeElement.getAttribute("aria-label") === "Find or add a tag"`)
+  )
+  // A stalled emulator repeats a key or drops one, so wrong text is typed again.
+  await until("the typed text", async () => {
+    await page.evaluate(`document.activeElement.value = ""`)
+    await shell("input text coldplunge")
+    await wait(500)
+    return page.evaluate(`document.activeElement.value === "coldplunge"`)
+  }, () => page.evaluate(`document.activeElement.value`))
   await until("the keyboard", async () =>
     (await shell("dumpsys input_method")).includes("mInputShown=true")
   )
@@ -71,8 +82,16 @@ it("adds a tag with real taps and typing, clear of the system bars and keyboard"
   )
   expect(bottom).toBeLessThanOrEqual(height)
   // Asks the keyboard not to learn from tags and notes.
-  const options = [...(await shell("dumpsys input_method")).matchAll(/imeOptions=0x([0-9a-f]+)/g)]
+  const keyboard = await shell("dumpsys input_method")
+  const options = [...keyboard.matchAll(/imeOptions=0x([0-9a-f]+)/g)]
   expect(options.some(([, value]) => (parseInt(value, 16) & 0x1000000) !== 0)).toBe(true)
+  // And not to correct the name: "coldplunge" became "Cold plunge".
+  const types = [...keyboard.matchAll(/inputType=0x([0-9a-f]+)/g)]
+    .map(([, value]) => parseInt(value, 16))
+    // Text fields of a page, not those of other apps in the same list.
+    .filter((type) => (type & 0xff0) === 0xa0)
+  expect(types.length).toBeGreaterThan(0)
+  expect(types.filter((type) => (type & 0x8000) !== 0)).toEqual([])
   await shell("input keyevent ENTER")
   await until("the new tag", () =>
     page.evaluate(`!!document.querySelector('[aria-label="Remove Coldplunge"]')`)
@@ -304,6 +323,9 @@ it.each([
 
   for (let round = 0; round < 3; round += 1) {
     page.close()
+    // Clearing a running app also ends its task up to a second later, which
+    // can hit the app that was just started again.
+    await stopApp()
     await shell(`pm clear ${appId}`)
     await startApp()
     page = await openPage()
@@ -366,6 +388,28 @@ it("reminds daily, also after a restart, without naming any tag", async () => {
   await startApp()
   await until("the alarm after opening the app", alarm)
   page = await openPage()
+})
+
+it("keeps a reminder that was changed right before the app ended", async () => {
+  for (const time of ["20:15", "20:30", "21:00"]) {
+    await page.click("Send and settings")
+    const pid = (await shell(`pidof ${appId}`)).trim()
+    await page.evaluate(`new Promise((done) => {
+      const field = document.querySelector('input[type="time"]')
+      addEventListener("phibo-reminder", done, { once: true })
+      field.value = "${time}"
+      field.dispatchEvent(new Event("change", { bubbles: true }))
+    }).then(() => true)`)
+    await shell(`kill -9 ${pid}`)
+    page.close()
+    // Android may not have noticed the end yet and would then open nothing.
+    await stopApp()
+    await startApp()
+    page = await openPage()
+    await page.click("Send and settings")
+    expect(await page.evaluate(`document.querySelector('input[type="time"]').value`)).toBe(time)
+    await page.click("Back to tags")
+  }
 })
 
 // Android 13 and later ask for permission instead, which the test above grants.

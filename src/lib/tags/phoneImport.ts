@@ -3,8 +3,21 @@
 import { db, type PhiboTables } from "../db"
 import type { TagEntryRow } from "../db/types"
 import { assertImportRunActive, ImportRunCancelledError } from "../oura/importRun"
-import { decryptPhoneTags, PhoneTransferError, type PhoneTags } from "./phoneTransfer"
-import { getDayNoteStates, getTagRenames, withDayNote, withKnownRename } from "./store"
+import {
+  decryptPhoneTags,
+  PhoneTransferError,
+  type PhoneTag,
+  type PhoneTags
+} from "./phoneTransfer"
+import {
+  getDayNoteStates,
+  getTagRenames,
+  toDayNoteState,
+  wasRestoredAfter,
+  withDayNote,
+  withKnownRename,
+  type DayNoteState
+} from "./store"
 
 export interface PhoneImportResult {
   added: number
@@ -12,8 +25,8 @@ export interface PhoneImportResult {
   removed: number
   // Phone notes that lost to a note the user edited on this computer.
   keptNotes: number
-  // Tags removed on the phone that stay, because without them the day's note
-  // the user edited on this computer would have nowhere to live.
+  // Tags removed on the phone that stay, because without them a note the user
+  // edited on this computer would have nowhere to live.
   keptTags: number
 }
 
@@ -40,14 +53,25 @@ export async function importPhoneTags(
       const tags = fileTags.filter((tag) => !foreignIds.has(tag.id))
       const removed = fileRemoved.filter((row) => !foreignIds.has(row.id))
       const deletedIds = new Set(await tx.deletedTagIds.primaryKeys())
-      const requested = removed.filter((row) => !deletedIds.has(row.id))
-      const keptIds = await findLastNoteHolders(
+      const storedById = new Map(
+        (
+          await tx.tagEntries.bulkGet([...tags, ...removed].map((row) => row.id))
+        ).flatMap((row) => (row ? [[row.id, row] as const] : []))
+      )
+      const isNew = (tag: PhoneTag) => !deletedIds.has(tag.id) && !storedById.has(tag.id)
+      // A tag brought back on this computer after the phone removed it stays.
+      const requested = removed.filter(
+        (row) =>
+          !deletedIds.has(row.id) &&
+          !wasRestoredAfter(storedById.get(row.id), row.removedAt)
+      )
+      const { keptIds, movedNotes } = await findLastNoteHolders(
         tx,
         new Set(requested.map((row) => row.id)),
-        new Set(tags.filter((tag) => !deletedIds.has(tag.id)).map((tag) => tag.date))
+        new Set(tags.filter(isNew).map((tag) => tag.date))
       )
       const newRemovals = requested.filter((row) => !keptIds.has(row.id))
-      const removedRows = await tx.tagEntries.bulkGet(newRemovals.map((row) => row.id))
+      const removedRows = newRemovals.map((row) => storedById.get(row.id))
 
       // Kept for rows never seen here too, so an older file cannot add them.
       await tx.deletedTagIds.bulkPut(
@@ -63,18 +87,20 @@ export async function importPhoneTags(
       newRemovals.forEach((row) => deletedIds.add(row.id))
 
       const liveTags = tags.filter((tag) => !deletedIds.has(tag.id))
-      const storedRows = await tx.tagEntries.bulkGet(liveTags.map((tag) => tag.id))
       const renames = getTagRenames([
         ...(await tx.deletedTagIds.toArray()).flatMap((row) => row.entry ?? []),
         ...(await tx.tagEntries.toArray())
       ])
-      const dayNotes = await getDayNoteStates(tx, liveTags.map((tag) => tag.date))
+      const dayNotes = new Map([
+        ...(await getDayNoteStates(tx, liveTags.map((tag) => tag.date))),
+        ...movedNotes
+      ])
       const changedNoteDates = new Set<string>()
       const keptNoteDates = new Set<string>()
       const rows: TagEntryRow[] = []
 
-      liveTags.forEach((tag, index) => {
-        const stored = storedRows[index]
+      liveTags.forEach((tag) => {
+        const stored = storedById.get(tag.id)
         const note = noteByDate.get(tag.date)
         const comment = note?.note || null
 
@@ -126,34 +152,47 @@ export async function importPhoneTags(
   return result
 }
 
-// For each day that would lose its last tag, the row that holds a note the
-// user edited on this computer. Days that also get a tag keep the note there.
+// Finds where each note that the user edited on this computer goes when the
+// phone removes its tags. Another tag of the day may hold the same note, and a
+// new tag takes over a note that the whole day shares. Otherwise one of the
+// removed tags stays to hold it.
 async function findLastNoteHolders(
   tx: Pick<PhiboTables, "tagEntries">,
   removedIds: Set<string>,
-  incomingDates: Set<string>
+  newTagDates: Set<string>
 ) {
-  const holders = new Map<string, string>()
+  const keptIds = new Set<string>()
+  const movedNotes = new Map<string, DayNoteState>()
+  const removedRows = await tx.tagEntries.bulkGet([...removedIds])
+  const dates = new Set(
+    removedRows.flatMap((row) => (row && hasEditedNote(row) ? row.date : []))
+  )
 
-  for (const row of await tx.tagEntries.bulkGet([...removedIds])) {
-    if (
-      !row?.localEdits?.comment ||
-      !row.comment ||
-      incomingDates.has(row.date) ||
-      holders.has(row.date)
-    ) {
+  for (const date of dates) {
+    const dayRows = await tx.tagEntries.getAllByIndex("date", date)
+    const remaining = dayRows.filter((row) => !removedIds.has(row.id))
+    const dayNote = toDayNoteState(dayRows)
+
+    if (newTagDates.has(date) && dayNote.shared) {
+      movedNotes.set(date, dayNote)
       continue
     }
 
-    const dayRows = await tx.tagEntries.getAllByIndex("date", row.date)
+    const heldNotes = new Set(remaining.map((row) => row.comment))
 
-    if (dayRows.every((other) => removedIds.has(other.id))) {
-      holders.set(row.date, row.id)
+    for (const row of dayRows) {
+      if (hasEditedNote(row) && !heldNotes.has(row.comment)) {
+        heldNotes.add(row.comment)
+        keptIds.add(row.id)
+      }
     }
   }
 
-  return new Set(holders.values())
+  return { keptIds, movedNotes }
 }
+
+const hasEditedNote = (row: TagEntryRow) =>
+  Boolean(row.comment && row.localEdits?.comment)
 
 // Registers a run first, so deleting all local data while the file is being
 // read cancels the import instead of being undone by it.

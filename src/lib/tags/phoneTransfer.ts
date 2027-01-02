@@ -34,6 +34,7 @@ export class PhoneTransferError extends Error {}
 
 // Limits what a phone file can touch on the computer to the phone's own rows.
 const phoneIdPattern = /^phone-[0-9a-f-]{36}$/
+export const isPhoneTagId = (id: string) => phoneIdPattern.test(id)
 const timestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
 
 // Not crypto.randomUUID, which older Android WebViews do not have.
@@ -66,7 +67,7 @@ export function parsePhoneTags(value: unknown): PhoneTags | null {
     return null
   }
 
-  const isId = (id: unknown) => typeof id === "string" && phoneIdPattern.test(id)
+  const isId = (id: unknown) => typeof id === "string" && isPhoneTagId(id)
   const valid =
     tags.map(asRecord).every(
       (row) =>

@@ -5,10 +5,16 @@ import {
   getDayNoteStates,
   getNoteEdits,
   getTagRenames,
+  toDayNoteState,
+  userTagIdPrefix,
+  wasRestoredAfter,
+  withDayNote,
   withKnownNote,
-  withKnownRename
+  withKnownRename,
+  type NoteEdits
 } from "./store"
 import { getTagIdentityKey } from "./identity"
+import { isPhoneTagId } from "./phoneTransfer"
 import type { DeletedTagIdRow, TagEntryRow } from "../db/types"
 
 interface PhiboTagBackup {
@@ -200,9 +206,17 @@ export async function restoreTagBackup(
   await db.transaction("rw", ["tagEntries", "deletedTagIds", "importRuns"], async (tx) => {
     if (importRunId) await assertImportRunActive(tx, importRunId)
 
-    const localTombstones = await tx.deletedTagIds.toArray()
+    const backupTagById = new Map(backup.tagEntries.map((row) => [row.id, row]))
+    const [revokedRemovals, localTombstones] = partition(
+      await tx.deletedTagIds.toArray(),
+      (row) => isRevokedRemoval(row, backupTagById.get(row.id))
+    )
+
+    await tx.deletedTagIds.bulkDelete(revokedRemovals.map((row) => row.id))
+
     const localById = new Map((await tx.tagEntries.toArray()).map((row) => [row.id, row]))
-    const locallyDeletedIds = new Set(localTombstones.map((row) => row.id))
+    const localTombstoneById = new Map(localTombstones.map((row) => [row.id, row]))
+    const locallyDeletedIds = new Set(localTombstoneById.keys())
     const backupRows = [
       ...backup.deletedTagIds.flatMap((row) => row.entry ?? []),
       ...backup.tagEntries
@@ -265,24 +279,34 @@ export async function restoreTagBackup(
       }
     }
 
-    const hasOwnNote = (row: TagEntryRow) => row.localEdits?.comment === true
     const backupNoteEdits = getNoteEdits(
       backupRows,
       new Map([...localById].filter(([, row]) => !hasOwnNote(row)))
     )
     const updatedRows = [...localById.values()].flatMap((local) => {
-      const merged = withKnownRename(
-        withBackupEdits(local, backupRowById.get(local.id)),
-        backupRenames
-      )
-      const edited = hasOwnNote(merged)
-        ? merged
-        : withKnownNote(merged, backupNoteEdits, new Map())
+      const listed = backupRowById.get(local.id)
+      // The backup says itself whether it renamed or edited a row it lists, so
+      // only the others follow what it did to rows like them.
+      const edited = listed
+        ? withBackupEdits(local, listed)
+        : withSimilarBackupEdits(local, backupRenames, backupNoteEdits)
 
       return isSameRow(local, edited) ? [] : [edited]
     })
 
-    await tx.tagEntries.bulkPut([...addedRows, ...updatedRows])
+    const liveRows = new Map(
+      [...localById.values(), ...updatedRows, ...addedRows].map((row) => [row.id, row])
+    )
+    const { heirs, holders } = findMissingNoteHolders(
+      backup.tagEntries.filter((row) => isUnknownPhoneRemoval(localTombstoneById.get(row.id))),
+      [...liveRows.values()],
+      backup.tagEntries
+    )
+
+    await tx.deletedTagIds.bulkDelete(holders.map((row) => row.id))
+    addedRows.push(...holders.map(withLocalEdits))
+
+    await tx.tagEntries.bulkPut([...addedRows, ...updatedRows, ...heirs])
     result.added = addedRows.length
     result.updated = updatedRows.length
 
@@ -298,14 +322,88 @@ export async function restoreTagBackup(
   return result
 }
 
+// A phone file can list a removal before the tag itself was ever here. The
+// backup then decides, as the computer it came from did.
+function isUnknownPhoneRemoval(removal: DeletedTagIdRow | undefined) {
+  return removal !== undefined && removal.entry === undefined && isPhoneTagId(removal.id)
+}
+
+// The user brought this tag back after the phone had removed it.
+function isRevokedRemoval(removal: DeletedTagIdRow, backup: TagEntryRow | undefined) {
+  return (
+    backup !== undefined &&
+    isUnknownPhoneRemoval(removal) &&
+    wasRestoredAfter(backup, removal.deletedAt)
+  )
+}
+
+// A note edited on the computer outlives the tags the phone removed, as in a
+// phone import: a tag the phone added since takes over the day's only note,
+// and otherwise one of the removed tags stays to hold it.
+function findMissingNoteHolders(
+  removed: TagEntryRow[],
+  live: TagEntryRow[],
+  backupRows: TagEntryRow[]
+) {
+  const noteKey = (row: TagEntryRow) => `${row.date} ${row.comment}`
+  const held = new Set(live.map(noteKey))
+  const backupIds = new Set(backupRows.map((row) => row.id))
+  const heirs: TagEntryRow[] = []
+  const holders: TagEntryRow[] = []
+
+  for (const row of [...removed].sort((left, right) => compareTimes(left.id, right.id))) {
+    if (!hasOwnNote(row) || !row.comment || held.has(noteKey(row))) {
+      continue
+    }
+
+    const dayNote = toDayNoteState(backupRows.filter((other) => other.date === row.date))
+    const newTags = live.filter(
+      (other) =>
+        other.date === row.date &&
+        isPhoneTagId(other.id) &&
+        !backupIds.has(other.id) &&
+        !hasOwnNote(other)
+    )
+
+    if (dayNote.shared && newTags.length > 0) {
+      heirs.push(...newTags.map((other) => withDayNote(other, dayNote)))
+    } else {
+      holders.push(row)
+    }
+
+    held.add(noteKey(row))
+  }
+
+  return { heirs, holders }
+}
+
+function partition<T>(rows: T[], matches: (row: T) => boolean) {
+  return [rows.filter(matches), rows.filter((row) => !matches(row))] as const
+}
+
 // A deletion in a backup only removes a tag that an import brought here after
 // it. A tag that was here before, or that the user brought back since, stays.
 function outlivesDeletion(local: TagEntryRow, deletion: DeletedTagIdRow) {
   return (
     compareTimes(local.syncedAt, deletion.deletedAt) < 0 ||
-    (local.restoredAt !== undefined &&
-      compareTimes(local.restoredAt, deletion.deletedAt) >= 0)
+    wasRestoredAfter(local, deletion.deletedAt)
   )
+}
+
+const hasOwnNote = (row: TagEntryRow) => row.localEdits?.comment === true
+
+// A name typed on this computer is the user's choice, so only tags that came
+// from Oura or the phone follow a rename made elsewhere.
+function withSimilarBackupEdits(
+  local: TagEntryRow,
+  renames: Map<string, string>,
+  noteEdits: NoteEdits
+) {
+  const renamed = local.id.startsWith(userTagIdPrefix)
+    ? local
+    : withKnownRename(local, renames)
+
+  return hasOwnNote(renamed) ? renamed : withKnownNote(renamed, noteEdits, new Map())
 }
 
 // Takes a rename or note edit the backup made and the local row did not.

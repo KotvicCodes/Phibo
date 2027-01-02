@@ -60,6 +60,31 @@ export async function requireEmulator() {
   }
 }
 
+// Right after its start an emulator is busy for a while and then freezes for
+// seconds, which loses taps and repeats keys. Goes on after two minutes anyway,
+// so a busy emulator still gets its chance.
+export async function waitUntilQuiet() {
+  const readTimes = async () => {
+    const [user, nice, system, idle, disk, ...rest] = (await shell("head -n 1 /proc/stat"))
+      .trim().split(/\s+/).slice(1).map(Number)
+    const waiting = idle + disk
+
+    return { waiting, all: waiting + [user, nice, system, ...rest].reduce((sum, time) => sum + time, 0) }
+  }
+  const start = Date.now()
+  let before = await readTimes()
+
+  for (let quiet = 0; quiet < 5 && Date.now() - start < 120_000; ) {
+    await wait(2000)
+    const now = await readTimes()
+
+    quiet = (now.waiting - before.waiting) / (now.all - before.all) > 0.6 ? quiet + 1 : 0
+    before = now
+  }
+
+  console.log(`Waited ${Math.round((Date.now() - start) / 1000)} s for the emulator to settle.`)
+}
+
 export async function installFresh(type: "debug" | "release") {
   await adb("uninstall", appId).catch(() => "")
   await adb("install", apk(type))
@@ -71,8 +96,18 @@ export async function startApp() {
   await shell(`am start -W -n ${appId}/.MainActivity`)
 }
 
-// A connection to the page inside the running app.
+// A connection to the page inside the running app. While the emulator is still
+// busy starting, the first one can open and then never answer.
 export async function openPage() {
+  try {
+    return await connectToPage()
+  } catch (error) {
+    if (!String(error).includes("did not answer")) throw error
+    return connectToPage()
+  }
+}
+
+async function connectToPage() {
   const pid = await until("the app to run", async () =>
     (await shell(`pidof ${appId}`).catch(() => "")).trim()
   )
