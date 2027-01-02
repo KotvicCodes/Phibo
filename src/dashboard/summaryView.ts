@@ -269,7 +269,7 @@ export function createSummaryView(
       summary &&
         otherList(
           "Also stands out",
-          "The same kind of pattern, with less left to gain or less support.",
+          "The same kind of pattern, with less left to gain or less support. The points are for such nights in a row.",
           findings.slice(SHOWN_FINDINGS),
           describeShortly
         ),

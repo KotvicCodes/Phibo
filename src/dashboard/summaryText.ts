@@ -140,9 +140,9 @@ export function describeFinding(finding: SleepFinding): FindingText {
 
   return {
     title,
-    // The effect adds up the same night and the next one, so it must not read
-    // as what one night with it scores.
-    result: `${nights[0].toLocaleUpperCase()}${nights.slice(1)} go with a sleep score ${describeSize(finding)} ${describesBetter ? "higher" : "lower"}, counting that night and the next.${range}`,
+    // The effect includes what carries over from the night before, so it is the
+    // difference per night once such nights follow each other.
+    result: `When they come in a row, ${nights} score ${describeSize(finding)} ${describesBetter ? "higher" : "lower"} than other nights.${range}`,
     share: habit
       ? `You already do this on ${share}% of nights.`
       : `You tagged it on ${share}% of nights.`,

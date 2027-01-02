@@ -66,6 +66,7 @@ describe("summary page", () => {
       "Fewer nights with Late meal", "Fewer nights with Coffee", "Fewer nights with Alcohol"
     ])
     const lists = [...host.querySelectorAll(".summary-others")].map((node) => node.textContent)
+    expect(lists[0]).toContain("The points are for such nights in a row.")
     expect(lists[0]).toContain("Nap about 5 points lower, well supported")
     expect(lists[1]).toContain("Meditation at most 3 points either way")
     expect(lists[2]).toContain("Travel 7 of 120 nights")
@@ -164,12 +165,12 @@ describe("finding texts", () => {
     expect(describeFinding(finding("late meal"))).toMatchObject({
       title: "Fewer nights with Late meal",
       result:
-        "Nights with Late meal go with a sleep score about 5 points lower, counting that night and the next. Most likely 2 to 8 points.",
+        "When they come in a row, nights with Late meal score about 5 points lower than other nights. Most likely 2 to 8 points.",
       share: "You tagged it on 25% of nights."
     })
     expect(
       describeFinding(finding("reading", { effect: 3, low: -0.6, high: 6.8 })).result
-    ).toContain("about 3 points higher, counting that night and the next. Most likely 1 point lower to 7 higher.")
+    ).toContain("about 3 points higher than other nights. Most likely 1 point lower to 7 higher.")
   })
 
   it("always describes the better side of a habit", () => {
@@ -178,13 +179,13 @@ describe("finding texts", () => {
     expect(describeFinding(finding("habit:earlyBedtime", { ...early, effect: 4, low: 2, high: 6 }))).toMatchObject({
       title: "Go to bed before 00:15",
       result:
-        "Nights you went to bed before 00:15 go with a sleep score about 4 points higher, counting that night and the next. Most likely 2 to 6 points.",
+        "When they come in a row, nights you went to bed before 00:15 score about 4 points higher than other nights. Most likely 2 to 6 points.",
       share: "You already do this on 25% of nights."
     })
     expect(describeFinding(finding("habit:earlyBedtime", early))).toMatchObject({
       title: "Go to bed after 00:15",
       result:
-        "Nights you went to bed after 00:15 go with a sleep score about 5 points higher, counting that night and the next. Most likely 2 to 8 points.",
+        "When they come in a row, nights you went to bed after 00:15 score about 5 points higher than other nights. Most likely 2 to 8 points.",
       share: "You already do this on 75% of nights."
     })
   })
@@ -193,10 +194,10 @@ describe("finding texts", () => {
     const tiny = finding("nap", { effect: -0.3, low: -0.45, high: -0.1 })
 
     expect(describeFinding(tiny).result).toBe(
-      "Nights with Nap go with a sleep score less than 1 point lower, counting that night and the next."
+      "When they come in a row, nights with Nap score less than 1 point lower than other nights."
     )
     expect(describeFinding({ ...tiny, low: -0.9 }).result).toContain(
-      "less than 1 point lower, counting that night and the next. Most likely 0 to 1 point."
+      "less than 1 point lower than other nights. Most likely 0 to 1 point."
     )
     expect(describeShortly(tiny)).toBe("less than 1 point lower, well supported")
   })
