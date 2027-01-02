@@ -141,6 +141,7 @@ export function createDashboardPage(
   let hoveredExploreDate = ""
   let openExploreImpactCategories: ExploreMetricCategory[] = []
   let selectedInsightKey = ""
+  let shownTab: DashboardView | null = null
   // Bumped by a wipe in another tab to remount the open view.
   let dataResetCount = 0
   // Explore selections and the undo ids are saved on every change, so
@@ -606,6 +607,23 @@ export function createDashboardPage(
   function setActiveView(view: DashboardView) {
     activeView = view
     localStorage.setItem(activeViewSettingKey, view)
+  }
+
+  // The tab bar scrolls sideways in narrow windows. Only the bar moves, and
+  // only for a new view, because this runs on every render.
+  function showActiveTab(bar: HTMLElement | null) {
+    const tab = bar?.querySelector(".active")
+
+    if (!bar || !tab || shownTab === activeView) {
+      return
+    }
+
+    const barBox = bar.getBoundingClientRect()
+    const tabBox = tab.getBoundingClientRect()
+
+    shownTab = activeView
+    bar.scrollLeft +=
+      tabBox.left + tabBox.width / 2 - (barBox.left + barBox.width / 2)
   }
 
   function getSavedActiveView(): DashboardView {
@@ -1092,7 +1110,8 @@ export function createDashboardPage(
         "nav",
         {
           class: "view-tabs dashboard-view-tabs",
-          "aria-label": "Dashboard views"
+          "aria-label": "Dashboard views",
+          ref: showActiveTab
         },
         viewTabs.map((tab) =>
           h(
@@ -1100,6 +1119,7 @@ export function createDashboardPage(
             {
               type: "button",
               class: { active: activeView === tab.id },
+              "aria-current": activeView === tab.id ? "page" : undefined,
               on: { click: () => setActiveView(tab.id) }
             },
             tab.label

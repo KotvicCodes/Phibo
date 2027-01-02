@@ -98,12 +98,16 @@ body {
   display: flex;
   gap: 0.35rem;
   margin-bottom: 1rem;
+  /* Tabs that do not fit scroll inside the bar instead of widening the page. */
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .dashboard-view-tabs button {
   background: transparent;
   border-radius: 8px 8px 0 0;
   color: #6f786f;
+  flex: none;
   font-size: 0.9rem;
   font-weight: 800;
   padding: 0.7rem 0.9rem;
@@ -114,7 +118,6 @@ body {
   border-color: #d3d5c8;
   border-bottom-color: rgba(251, 247, 239, 0.78);
   color: #17201b;
-  transform: translateY(1px);
 }
 
 .dashboard-load-failed {
@@ -150,5 +153,14 @@ body {
 
   .dashboard-sync-button {
     width: 100%;
+  }
+
+  .dashboard-view-tabs {
+    gap: 0;
+  }
+
+  .dashboard-view-tabs button {
+    font-size: 0.85rem;
+    padding-inline: 0.6rem;
   }
 }

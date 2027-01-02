@@ -140,6 +140,7 @@ export function createInsightsView(
 ): Component<InsightsViewProps> {
   let props = initialProps
   let correlations: TagMetricCorrelation[] = []
+  let detailPanel: HTMLElement | null = null
 
   // Confidence tests the WHOLE candidate pool the ranking selected from
   // and corrects across it (Benjamini-Hochberg), because the displayed
@@ -514,6 +515,22 @@ export function createInsightsView(
     return "Keep observing"
   }
 
+  // In a narrow window the detail sits below the cards, where choosing
+  // another card would change nothing on screen.
+  function showDetail() {
+    if (
+      detailPanel &&
+      detailPanel.getBoundingClientRect().top > window.innerHeight * 0.75
+    ) {
+      detailPanel.scrollIntoView({
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+          ? "auto"
+          : "smooth",
+        block: "start"
+      })
+    }
+  }
+
   function insightCards(
     items: TagInsight[],
     kind: "rewarding" | "concerning",
@@ -553,7 +570,12 @@ export function createInsightsView(
               "insights-low-confidence": level === "low"
             }
           ],
-          on: { click: () => props.setSelectedInsightKey(insightKey(item)) }
+          on: {
+            click: () => {
+              props.setSelectedInsightKey(insightKey(item))
+              showDetail()
+            }
+          }
         },
         h(
           "div",
@@ -936,7 +958,7 @@ export function createInsightsView(
         " ",
         h(
           "div",
-          { class: "trend-panel" },
+          { class: "trend-panel", ref: (node) => (detailPanel = node) },
           h(
             "div",
             { class: "panel-heading" },
