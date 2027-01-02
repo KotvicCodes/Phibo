@@ -1,8 +1,8 @@
 import "fake-indexeddb/auto"
-import { beforeEach, expect, it } from "vitest"
+import { beforeEach, expect, it, vi } from "vitest"
 import { db } from "../db"
 import { importOuraFiles } from "../oura/import"
-import { buildTagBackup, parseTagBackup, restoreTagBackup } from "./backup"
+import { buildTagBackup, parseTagBackup, restoreTagBackup, restoreTagBackupFile } from "./backup"
 import { addUserTagEntry, deleteTagEntries, renameTag, updateDayComment } from "./store"
 
 const exportFile = () =>
@@ -91,4 +91,18 @@ it("renames rows that only a newer export holds, in both orders (#119, #121)", a
     for (const step of steps) await step()
     expect((await stored()).map((row) => row.tag)).toEqual(["stress", "wine", "wine"])
   }
+})
+
+it("carries experiments along with the tags", async () => {
+  const experiment = { id: "one", name: "No late coffee", startDate: "2025-01-01", plan: "1001" }
+  const text = JSON.stringify(buildTagBackup([], [], [experiment]))
+
+  const save = vi.fn((experiments: unknown[]) => experiments.length)
+
+  expect((await restoreTagBackupFile({ text: async () => text }, save)).addedExperiments).toBe(1)
+  expect(save).toHaveBeenLastCalledWith([experiment])
+  // A backup from before experiments restores as it did.
+  expect(buildTagBackup([], [])).not.toHaveProperty("experiments")
+  await restoreTagBackupFile({ text: async () => JSON.stringify(buildTagBackup([], [])) }, save)
+  expect(save).toHaveBeenLastCalledWith([])
 })

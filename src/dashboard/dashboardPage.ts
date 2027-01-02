@@ -34,7 +34,7 @@ import {
   normalizeHiddenExploreMetrics
 } from "./exploreCharts"
 import { createExploreView } from "./exploreView"
-import { daysAgo, formatInputDate } from "./format"
+import { daysAgo, formatInputDate, getEveningDate } from "./format"
 import { describeImportResult, refreshFailedNotice } from "./importMessage"
 import { createImportModal, type ImportModalProps } from "./importModal"
 import { createInsightsView } from "./insightsView"
@@ -43,6 +43,7 @@ import {
   renameOptimalOverrideTags
 } from "./optimalOverrides"
 import { createOptimalView } from "./optimalView"
+import { experimentsSettingKey } from "./savedExperiments"
 import { createSettingsView } from "./settingsView"
 import {
   exploreTagsSettingKey,
@@ -112,6 +113,7 @@ export function createDashboardPage(
   let showTagCounts = false
   let dailyMetrics: DailyMetricRow[] = []
   let today = formatInputDate(new Date())
+  let evening = getEveningDate(new Date())
   let endDate = today
   let importMessage = "Import your Oura personal data export to begin."
   let isImportModalOpen = false
@@ -385,6 +387,12 @@ export function createDashboardPage(
   // still writing its note or choosing its tags.
   function refreshToday() {
     const now = formatInputDate(new Date())
+    const nextEvening = getEveningDate(new Date())
+
+    if (nextEvening !== evening) {
+      evening = nextEvening
+      invalidate()
+    }
 
     if (now !== today) {
       if (endDate === today) endDate = now
@@ -710,6 +718,7 @@ export function createDashboardPage(
     clearOptimalOverrides()
     localStorage.removeItem(exploreTagsSettingKey)
     localStorage.removeItem(summaryHiddenSettingKey)
+    localStorage.removeItem(experimentsSettingKey)
     tagsFilterSearch = ""
     tagsFilterTags = []
     sessionDeletedTagRows = []
@@ -831,6 +840,8 @@ export function createDashboardPage(
     if (viewId === "summary") {
       return use(createSummaryView, {
         nights: pairedMetrics,
+        storedMetrics: dailyMetrics,
+        evening,
         tagEntries: effectiveTagEntries
       })
     }

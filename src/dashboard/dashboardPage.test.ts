@@ -348,6 +348,7 @@ describe("tags left out of the Summary page", () => {
   it("follow a rename and go when local data is deleted", async () => {
     await db.tagEntries.put(entry("coffee"))
     localStorage.setItem("phibo.summaryHidden", JSON.stringify(["Coffee"]))
+    localStorage.setItem("phibo.experiments", "[]")
     const { host, button } = setup("settings")
     await vi.waitFor(() => expect(button("Rename tags")?.disabled).toBe(false))
     button("Rename tags").click()
@@ -365,5 +366,6 @@ describe("tags left out of the Summary page", () => {
     await vi.waitFor(() => expect(button("Confirm delete")).toBeDefined())
     button("Confirm delete").click()
     await vi.waitFor(() => expect(localStorage.getItem("phibo.summaryHidden")).toBeNull())
+    expect(localStorage.getItem("phibo.experiments")).toBeNull()
   })
 })

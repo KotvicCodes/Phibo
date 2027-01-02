@@ -47,6 +47,7 @@ beforeEach(async () => {
 afterEach(() => {
   mounted?.destroy(); mounted = undefined
   vi.restoreAllMocks()
+  localStorage.clear()
   document.body.replaceChildren()
 })
 
@@ -96,21 +97,23 @@ describe("settings tag operations", () => {
     await vi.waitFor(() => expect(button("Delete local data")?.disabled).toBe(false))
   })
 
-  it("exports persisted tags in date order and includes deletion tombstones", async () => {
+  it("exports persisted tags in date order, with deletion tombstones and experiments", async () => {
     const later = { ...entry("later"), date: "2025-01-03" }
     const earlier = { ...entry("earlier"), date: "2025-01-01" }
     const deleted = { id: "deleted", deletedAt: "2025-01-02", entry: entry("deleted") }
     await db.tagEntries.bulkPut([later, earlier])
     await db.deletedTagIds.put(deleted)
+    const experiment = { id: "x", name: "No late coffee", startDate: "2025-01-01", plan: "1001" }
+    localStorage.setItem("phibo.experiments", JSON.stringify([experiment]))
     const buildBackup = vi.spyOn(backup, "buildTagBackup")
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test")
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
     // Loaded props can lag behind another tab's committed writes.
     const { button } = setup({ tagEntries: [later] })
     button("Export tags").click()
-    await vi.waitFor(() => expect(buildBackup).toHaveBeenCalledWith([earlier, later], [deleted]))
+    await vi.waitFor(() => expect(buildBackup).toHaveBeenCalledWith([earlier, later], [deleted], [experiment]))
     expect(buildBackup.mock.results[0].value).toMatchObject({
-      tagEntries: [earlier, later], deletedTagIds: [deleted]
+      tagEntries: [earlier, later], deletedTagIds: [deleted], experiments: [experiment]
     })
   })
 
@@ -204,6 +207,46 @@ describe("results and focus after a saved change", () => {
     await vi.waitFor(async () => expect((await db.tagEntries.get("two"))?.tag).toBe("slept alone"))
   })
 
+  const experiment = { id: "x", name: "No late coffee", startDate: "2025-01-01", plan: "1001" }
+
+  it("restores experiments and says how many", async () => {
+    const { host } = setup()
+
+    chooseFile(host, { text: async () => JSON.stringify(backup.buildTagBackup([], [], [experiment])) })
+    await vi.waitFor(() => expect(host.textContent).toContain("added 1 experiment"))
+    expect(JSON.parse(localStorage.getItem("phibo.experiments")!)).toEqual([experiment])
+  })
+
+  // Found in review: an experiment alone could not be backed up or deleted.
+  it("backs up and deletes an experiment without any tags or nights", async () => {
+    localStorage.setItem("phibo.experiments", JSON.stringify([experiment]))
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test")
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
+    const { host, button } = setup()
+
+    expect(button("Delete local data").disabled).toBe(false)
+    button("Export experiments").click()
+    await vi.waitFor(() =>
+      expect(host.textContent).toContain("Started a download of 0 tag entries and 1 experiment.")
+    )
+  })
+
+  it("does not bring experiments back after a wipe during the restore", async () => {
+    const { host } = setup()
+    const transaction = db.transaction.bind(db) as (...args: unknown[]) => Promise<unknown>
+
+    // The wipe lands right after the tags of the backup are written.
+    vi.spyOn(db, "transaction").mockImplementationOnce((async (...args: unknown[]) => {
+      await transaction(...args)
+      await db.importRuns.clear()
+    }) as never)
+    chooseFile(host, { text: async () => JSON.stringify(backup.buildTagBackup([], [], [experiment])) })
+    await vi.waitFor(() =>
+      expect(host.textContent).toContain("Restore stopped because local data was deleted.")
+    )
+    expect(localStorage.getItem("phibo.experiments")).toBeNull()
+  })
+
   it("reports a saved restore when only the refresh failed (#91)", async () => {
     const { host } = setup({ reloadData: () => Promise.reject(new Error("synthetic failure")) })
     chooseFile(host, { text: async () => JSON.stringify(backup.buildTagBackup([entry("one")], [])) })
@@ -277,7 +320,7 @@ it("keeps Restore tags focusable and natively disables it during restoration", a
   input.dispatchEvent(new Event("change", { bubbles: true }))
   await Promise.resolve()
   expect(input.disabled).toBe(true)
-  pending.resolve({ added: 0, updated: 0, skipped: 0, deleted: 0, invalidRows: 0 })
+  pending.resolve({ added: 0, updated: 0, skipped: 0, deleted: 0, invalidRows: 0, addedExperiments: 0 })
   await vi.waitFor(() => expect(input.disabled).toBe(false))
 })
 

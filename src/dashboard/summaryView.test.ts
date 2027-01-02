@@ -30,7 +30,9 @@ function setup() {
   const host = document.createElement("div")
 
   document.body.append(host)
-  const view = mountComponent(host, createSummaryView, { nights: [], tagEntries: [] })
+  const view = mountComponent(host, createSummaryView, {
+    nights: [], tagEntries: [], storedMetrics: [], evening: "2026-01-10"
+  })
   const titles = () => [...host.querySelectorAll("h3")].map((node) => node.textContent)
   const click = async (name: string) => {
     const button = [...host.querySelectorAll("button")].find(
@@ -70,6 +72,19 @@ describe("summary page", () => {
     expect(lists[0]).toContain("Nap about 5 points lower, well supported")
     expect(lists[1]).toContain("Meditation at most 3 points either way")
     expect(lists[2]).toContain("Travel 7 of 120 nights")
+    view.destroy()
+  })
+
+  it("starts an experiment from a finding, and then points to the running one", async () => {
+    const { host, click, view } = setup()
+
+    await click("Test it: No Coffee")
+    expect(host.querySelector("input")!.value).toBe("No Coffee")
+    expect(document.activeElement).toBe(host.querySelector("input"))
+    await click("Start tonight")
+    expect(host.textContent).toContain("Tonight, night 1 of 28")
+    await click("Test it: No Alcohol")
+    expect(document.activeElement).toBe(host.querySelector(".experiment"))
     view.destroy()
   })
 
@@ -143,7 +158,7 @@ describe("summary page", () => {
 
     summary = { ...summary, findings: [finding("late meal"), finding("espresso")] }
     localStorage.setItem(summaryHiddenSettingKey, '["espresso"]')
-    view.update({ nights: [], tagEntries: [] })
+    view.update({ nights: [], tagEntries: [], storedMetrics: [], evening: "2026-01-10" })
     await Promise.resolve()
     expect(titles()).toEqual(["Fewer nights with Late meal"])
     expect(host.textContent).toContain("1 left out because you cannot change it.")

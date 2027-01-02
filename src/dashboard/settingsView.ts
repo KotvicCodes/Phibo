@@ -26,6 +26,7 @@ import { exploreMetricCategories } from "./exploreCharts"
 import { trapFocus } from "./focusTrap"
 import { formatInputDate } from "./format"
 import { refreshFailedNotice } from "./importMessage"
+import { addMissingExperiments, getSavedExperiments } from "./savedExperiments"
 import {
   buildAllKnownTags,
   filterTagsByQuery,
@@ -47,6 +48,9 @@ export interface SettingsViewState {
   // switching views and reloading the dashboard.
   lastDedupeIds: string[]
 }
+
+const countExperiments = (count: number) =>
+  `${count} ${count === 1 ? "experiment" : "experiments"}`
 
 export interface SettingsViewProps extends SettingsViewState {
   supportsApiSync: boolean
@@ -175,7 +179,11 @@ export function createSettingsView(
       ["tagEntries", "deletedTagIds"],
       (tx) => Promise.all([tx.tagEntries.getAllByIndex("date"), tx.deletedTagIds.toArray()])
     )
-    const backup = buildTagBackup(allTagEntries, allDeletedTagIds)
+    const backup = buildTagBackup(
+      allTagEntries,
+      allDeletedTagIds,
+      getSavedExperiments()
+    )
     const blob = new Blob([JSON.stringify(backup, null, 2)], {
       type: "application/json"
     })
@@ -196,8 +204,11 @@ export function createSettingsView(
   async function exportTagBackup() {
     try {
       const count = await downloadTagBackup()
+      const experiments = getSavedExperiments().length
 
-      tagBackupMessage = `Started a download of ${count} tag entries.`
+      tagBackupMessage = `Started a download of ${count} tag entries${
+        experiments > 0 ? ` and ${countExperiments(experiments)}` : ""
+      }.`
     } catch {
       tagBackupMessage = "Could not export the tag backup. Try again."
     }
@@ -225,7 +236,10 @@ export function createSettingsView(
     invalidate()
 
     try {
-      const { invalidRows, ...result } = await restoreTagBackupFile(file)
+      const { invalidRows, addedExperiments, ...result } = await restoreTagBackupFile(
+        file,
+        addMissingExperiments
+      )
 
       const parts = [
         `Restored ${result.added} tags`,
@@ -233,6 +247,10 @@ export function createSettingsView(
         `skipped ${result.skipped} already present`,
         `applied ${result.deleted} deletions`
       ]
+
+      if (addedExperiments > 0) {
+        parts.push(`added ${countExperiments(addedExperiments)}`)
+      }
 
       if (invalidRows > 0) {
         parts.push(`ignored ${invalidRows} invalid rows`)
@@ -541,7 +559,7 @@ export function createSettingsView(
     if (!deleteDataArmed) {
       deleteDataArmed = true
       deleteDataMessage =
-        "This permanently deletes all imported days, tags, and import history from this device. Click Confirm delete to continue."
+        "This permanently deletes all imported days, tags, experiments, and import history from this device. Click Confirm delete to continue."
       return
     }
 
@@ -867,9 +885,10 @@ export function createSettingsView(
   function render(): Child {
     refreshStoredRowState(props.dailyMetrics, props.tagEntries, props.deletedTagRows)
 
+    const hasExperiments = getSavedExperiments().length > 0
     const hasLocalData =
       props.dailyMetrics.length > 0 || props.tagEntries.length > 0 ||
-      props.deletedTagRows.length > 0 || hasStoredRows
+      props.deletedTagRows.length > 0 || hasStoredRows || hasExperiments
     const hasExportableTags =
       props.tagEntries.length > 0 ||
       props.deletedTagRows.length > 0 ||
@@ -990,7 +1009,7 @@ export function createSettingsView(
             h(
               "p",
               null,
-              "Save all tags and tag deletions to a JSON file on this device, or restore a previous backup, before or after an import. Restoring keeps the changes you made here."
+              "Save all tags, tag deletions, and experiments to a JSON file on this device, or restore a previous backup, before or after an import. Restoring keeps the changes you made here."
             ),
             " ",
             tagBackupMessage &&
@@ -1009,10 +1028,14 @@ export function createSettingsView(
               {
                 type: "button",
                 class: "settings-tag-backup-button",
-                disabled: !hasExportableTags,
+                disabled: !hasExportableTags && !hasExperiments,
                 on: { click: exportTagBackup }
               },
-              hasExportableTags ? "Export tags" : "No tags yet"
+              hasExportableTags
+                ? "Export tags"
+                : hasExperiments
+                  ? "Export experiments"
+                  : "No tags yet"
             ),
             " ",
             h(
@@ -1204,7 +1227,7 @@ export function createSettingsView(
             h(
               "p",
               null,
-              "Permanently remove all imported days, tags, and import history from this device, along with tag-based settings like Optimal overrides and saved tag selections. ",
+              "Permanently remove all imported days, tags, experiments, and import history from this device, along with tag-based settings like Optimal overrides and saved tag selections. ",
               props.supportsApiSync && "A saved Oura key is not affected. ",
               "Use this to start fresh before re-importing an export."
             ),

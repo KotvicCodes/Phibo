@@ -52,6 +52,11 @@ it("imports an export, analyzes it, and keeps it across restarts", async () => {
     await expect.poll(() => first.page.locator("main").innerText()).toMatch(/\S{3}/)
   }
 
+  await openView(first.page, "Summary")
+  await first.page.getByRole("button", { name: "Test it: No Demo: Late meal" }).click()
+  await first.page.getByRole("button", { name: "Start tonight" }).click()
+  await first.page.getByText("Tonight, night 1 of 28").waitFor()
+
   await openView(first.page, "Explore")
   await first.page.getByRole("button", { name: "Demo: Late meal" }).click()
 
@@ -73,6 +78,8 @@ it("imports an export, analyzes it, and keeps it across restarts", async () => {
 
   expect(await storedCounts(second.page)).toEqual(counts)
   await second.page.locator(".dashboard-view-tabs .active", { hasText: "Tags" }).waitFor()
+  await openView(second.page, "Summary")
+  await second.page.getByText("Tonight, night 1 of 28").waitFor()
   expect(second.problems).toEqual([])
 })
 

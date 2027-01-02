@@ -1,4 +1,5 @@
 import { db } from "../db"
+import { parseExperiments, type Experiment } from "../experiments"
 import { compareTimes, getRangeEnd, isCalendarDate } from "../calendarDate"
 import { assertImportRunActive, ImportRunCancelledError } from "../oura/importRun"
 import {
@@ -23,6 +24,8 @@ interface PhiboTagBackup {
   exportedAt: string
   tagEntries: TagEntryRow[]
   deletedTagIds: DeletedTagIdRow[]
+  // Left out without any, so such a backup reads the same as before.
+  experiments?: Experiment[]
 }
 
 interface TagRestoreResult {
@@ -41,14 +44,16 @@ export class TagBackupError extends Error {}
 
 export function buildTagBackup(
   tagEntries: TagEntryRow[],
-  deletedTagIds: DeletedTagIdRow[]
+  deletedTagIds: DeletedTagIdRow[],
+  experiments: Experiment[] = []
 ): PhiboTagBackup {
   return {
     schema: "phibo-tag-backup",
     version: 1,
     exportedAt: new Date().toISOString(),
     tagEntries,
-    deletedTagIds
+    deletedTagIds,
+    ...(experiments.length > 0 ? { experiments } : {})
   }
 }
 
@@ -105,7 +110,7 @@ export function parseTagBackup(text: string) {
   }
 
   return {
-    backup: buildTagBackup(tagEntries, deletedTagIds),
+    backup: buildTagBackup(tagEntries, deletedTagIds, parseExperiments(backup.experiments)),
     invalidRows
   }
 }
@@ -444,7 +449,13 @@ function isSameRow(left: TagEntryRow, right: TagEntryRow) {
 // Register before reading the file, and check the run in the write
 // transaction. A wipe clears it atomically with the tags, including when
 // another tab wipes or the Settings component was replaced meanwhile.
-export async function restoreTagBackupFile(file: Pick<File, "text">) {
+//
+// The caller keeps the experiments, outside the database, and says how many
+// were new.
+export async function restoreTagBackupFile(
+  file: Pick<File, "text">,
+  saveExperiments: (experiments: Experiment[]) => number = () => 0
+) {
   const id = crypto.randomUUID()
   const now = new Date().toISOString()
   await db.importRuns.add({
@@ -454,7 +465,16 @@ export async function restoreTagBackupFile(file: Pick<File, "text">) {
   })
   try {
     const { backup, invalidRows } = parseTagBackup(await file.text())
-    return { ...await restoreTagBackup(backup, id), invalidRows }
+    const result = await restoreTagBackup(backup, id)
+    // A wipe waits for this transaction or has removed the run, so it also
+    // removes experiments that are saved here.
+    const addedExperiments = await db.transaction("rw", ["importRuns"], async (tx) => {
+      await assertImportRunActive(tx, id)
+
+      return saveExperiments(backup.experiments ?? [])
+    })
+
+    return { ...result, invalidRows, addedExperiments }
   } catch (error) {
     if (error instanceof ImportRunCancelledError) {
       throw new TagBackupError("Restore stopped because local data was deleted.")
