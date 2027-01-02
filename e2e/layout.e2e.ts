@@ -123,3 +123,23 @@ it("follows the system's dark mode", async () => {
   await page.emulateMedia({ colorScheme: "dark" })
   expect(await textColor()).toBe("rgb(232, 235, 228)")
 })
+
+it("keeps the chosen view's tab in sight in a narrow window", async () => {
+  const { page } = running
+
+  await page.setViewportSize({ width: 390, height: 800 })
+  for (const view of ["Settings", "Insights", "Tags"]) {
+    // A click from the page itself, because Playwright would scroll first.
+    const hidden = await page.evaluate(async (name) => {
+      const bar = document.querySelector(".dashboard-view-tabs")!
+
+      ;[...bar.querySelectorAll("button")].find((tab) => tab.textContent === name)!.click()
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+      const [outer, tab] = [bar, bar.querySelector(".active")!].map((node) => node.getBoundingClientRect())
+
+      return Math.max(outer.left - tab.left, tab.right - outer.right)
+    }, view)
+
+    expect(hidden, view).toBeLessThanOrEqual(1)
+  }
+})
