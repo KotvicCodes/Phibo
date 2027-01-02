@@ -89,6 +89,16 @@ describe("theme", () => {
     )
   })
 
+  it.each([["values", "light"], ["values-night", "dark"]] as const)(
+    "gives Android's %s the colors of the page",
+    (folder, name) => {
+      const xml = readFileSync(`android/app/src/main/res/${folder}/colors.xml`, "utf8").toLowerCase()
+
+      expect(xml).toContain(`name="background">${themes[name].get("page")}<`)
+      expect(xml).toContain(`name="accent">${themes[name].get("strong")}<`)
+    }
+  )
+
   // 4.5 is the WCAG AA limit for text of this size.
   it.each(["light", "dark"] as const)("keeps %s text readable", (name) => {
     const colors = themes[name]

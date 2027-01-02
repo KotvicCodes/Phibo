@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Insets;
 import android.net.Uri;
@@ -17,7 +18,9 @@ import android.os.Bundle;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.view.View;
+import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.webkit.WebSettings;
@@ -92,6 +95,38 @@ public final class MainActivity extends Activity {
         }
 
         page.loadUrl(PageClient.URL);
+    }
+
+    // The phone can turn dark while the app is open, and starting again would
+    // drop typed text. The page follows by itself once the theme has changed.
+    @Override
+    public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        setTheme(R.style.Phibo);
+        getTheme().applyStyle(R.style.Phibo, true);
+
+        Window window = getWindow();
+        int background = getColor(R.color.background);
+        boolean isLight = getResources().getBoolean(R.bool.is_light);
+        window.setBackgroundDrawableResource(R.color.background);
+        window.setStatusBarColor(background);
+        page.setBackgroundColor(background);
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            int darkIcons =
+                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            window.setNavigationBarColor(background);
+            window.getInsetsController().setSystemBarsAppearance(isLight ? darkIcons : 0, darkIcons);
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            window.setNavigationBarColor(background);
+            window.getDecorView()
+                    .setSystemUiVisibility(
+                            isLight
+                                    ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                                            | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                                    : 0);
+        }
     }
 
     @Override
