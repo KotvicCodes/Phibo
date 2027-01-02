@@ -28,7 +28,8 @@
 
 /* Only the checkboxes and radio buttons: a plain input selector also shrank
    the phone code field to this size. */
-.settings-row input:is([type="checkbox"], [type="radio"]) {
+.settings-row input[type="checkbox"],
+.settings-row input[type="radio"] {
   accent-color: #1d2a22;
   height: 1.25rem;
   width: 1.25rem;
