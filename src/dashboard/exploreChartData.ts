@@ -15,6 +15,7 @@ export const chartColors = {
   grid: "var(--chart-grid)",
   axis: "var(--chart-axis)",
   match: "var(--good)",
+  matchText: "var(--good-text)",
   other: "var(--neutral)",
   trend: "var(--accent)",
   // Matches the yellow the Tag activity calendar uses for the selected day.
