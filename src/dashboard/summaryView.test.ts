@@ -72,6 +72,17 @@ describe("summary page", () => {
     view.destroy()
   })
 
+  it.each([
+    [0, "Import your Oura export first."],
+    [41, "Phibo needs 60 nights with a sleep score to tell a pattern from chance. You have 41."]
+  ])("says what is missing after %i nights", (nights, text) => {
+    summary = { ...summary, findings: [], noDifference: [], unclear: [], nights }
+    const { host, view } = setup()
+
+    expect(host.querySelector(".empty-state")!.textContent).toContain(text)
+    view.destroy()
+  })
+
   it("moves the next finding up when one cannot be changed, and brings it back", async () => {
     const { host, titles, click, view } = setup()
 

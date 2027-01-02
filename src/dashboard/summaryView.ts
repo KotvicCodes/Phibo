@@ -143,6 +143,10 @@ export function createSummaryView(
   function nothingFound({ nights, nightsNeeded, noDifference, unclear }: SleepSummary) {
     const checked = noDifference.length + unclear.length
 
+    if (nights === 0) {
+      return `Import your Oura export first. After ${nightsNeeded} nights with a sleep score, this page lists what most likely helps you sleep. Your data stays on this device.`
+    }
+
     if (nights < nightsNeeded) {
       return `Phibo needs ${nightsNeeded} nights with a sleep score to tell a pattern from chance. You have ${nights}.`
     }
