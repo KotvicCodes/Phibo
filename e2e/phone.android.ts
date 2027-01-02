@@ -5,7 +5,7 @@ import { afterAll, beforeAll, expect, it } from "vitest"
 import { db } from "../src/lib/db"
 import { importPhoneFile } from "../src/lib/tags/phoneImport"
 import {
-  adb, appId, expectOnScreen, installFresh, openPage, requireEmulator, shell, startApp, stopApp,
+  adb, appId, expectOnScreen, installFresh, openPage, requireEmulator, shell, startApp, stopApp, waitUntilQuiet,
   tapInPage, tapOnScreen, until, wait
 } from "./device"
 
@@ -45,6 +45,7 @@ beforeAll(async () => {
     await adb("wait-for-device")
     return (await shell("id -u")).trim() === "0"
   })
+  await waitUntilQuiet()
   // Room for the whole run, so a failure can be traced afterwards.
   await adb("logcat", "-G", "16M")
   await shell(`rm -f ${downloads}/*.phibo`)

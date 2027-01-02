@@ -4,7 +4,8 @@ import { defineConfig } from "vitest/config"
 // because they need one running, and they erase Phibo's data on it.
 export default defineConfig({
   test: {
-    hookTimeout: 120_000,
+    // The first hook waits for a busy emulator.
+    hookTimeout: 300_000,
     include: ["e2e/**/*.android.ts"],
     testTimeout: 90_000
   }
