@@ -273,10 +273,6 @@ export function createSummaryView(
           )
       ),
       " ",
-      props.storedMetrics.length > 0 && week.render(),
-      " ",
-      experiments.render(),
-      " ",
       summary &&
         otherList(
           "Also stands out",
@@ -284,6 +280,10 @@ export function createSummaryView(
           findings.slice(SHOWN_FINDINGS),
           describeShortly
         ),
+      " ",
+      props.storedMetrics.length > 0 && week.render(),
+      " ",
+      experiments.render(),
       " ",
       summary &&
         otherList(
