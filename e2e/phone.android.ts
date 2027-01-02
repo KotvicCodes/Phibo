@@ -380,7 +380,7 @@ it("reminds daily, also after a restart, without naming any tag", async () => {
 })
 
 it("keeps a reminder that was changed right before the app ended", async () => {
-  for (const time of ["20:15", "20:30", "20:45"]) {
+  for (const time of ["20:15", "20:30", "21:00"]) {
     await page.click("Send and settings")
     const pid = (await shell(`pidof ${appId}`)).trim()
     await page.evaluate(`new Promise((done) => {
