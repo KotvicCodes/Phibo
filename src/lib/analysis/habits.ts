@@ -21,7 +21,9 @@ const MIN_KNOWN_SHARE = 0.8
 const REGULAR_WINDOW_NIGHTS = 14
 const MIN_REGULAR_NIGHTS = 7
 export const REGULAR_BEDTIME_HOURS = 0.5
-const habitTagPrefix = "habit:"
+// Starts with a character nobody can type, so a tag someone named "habit:steps"
+// stays a tag.
+const habitTagPrefix = "\u0000habit:"
 
 export const toHabitTag = (key: HabitKey) => `${habitTagPrefix}${key}`
 
@@ -43,9 +45,9 @@ function median(values: number[]) {
 // Expects nights paired with the day before (pairNightsWithPreviousDay), so
 // steps and workouts are those of the day that led to the night.
 export function getHabits(metrics: DailyMetricRow[]): Habit[] {
-  const nights = metrics
-    .filter((night) => night.sleepScore != null)
-    .sort((left, right) => left.date.localeCompare(right.date))
+  // Also nights without a score, whose habits still matter for the next one.
+  const nights = [...metrics].sort((left, right) => left.date.localeCompare(right.date))
+  const scoredNights = nights.filter((night) => night.sleepScore != null)
 
   const split = (
     key: HabitKey,
@@ -61,11 +63,13 @@ export function getHabits(metrics: DailyMetricRow[]): Habit[] {
       if (on) habit.dates.add(night.date)
     })
 
-    return habit.knownDates.size >= nights.length * MIN_KNOWN_SHARE ? [habit] : []
+    const known = scoredNights.filter((night) => habit.knownDates.has(night.date)).length
+
+    return known > 0 && known >= scoredNights.length * MIN_KNOWN_SHARE ? [habit] : []
   }
 
-  const bedtimes = nights.flatMap((night) => night.bedtimeStartHour ?? [])
-  const steps = nights.flatMap((night) => night.steps ?? [])
+  const bedtimes = scoredNights.flatMap((night) => night.bedtimeStartHour ?? [])
+  const steps = scoredNights.flatMap((night) => night.steps ?? [])
   // Rounded to what a person would aim for: a quarter of an hour, 500 steps.
   const usualBedtime = bedtimes.length > 0 ? Math.round(median(bedtimes) * 4) / 4 : 0
   const usualSteps = steps.length > 0 ? Math.round(median(steps) / 500) * 500 : 0
