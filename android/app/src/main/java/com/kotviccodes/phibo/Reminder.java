@@ -1,5 +1,6 @@
 package com.kotviccodes.phibo;
 
+import android.annotation.SuppressLint;
 import android.app.AlarmManager;
 import android.app.PendingIntent;
 import android.content.Context;
@@ -20,9 +21,12 @@ final class Reminder {
         return preferences(context).getInt(MINUTES, OFF);
     }
 
+    // apply() would write up to 100 ms later, and an app that ends before that
+    // would forget the reminder.
+    @SuppressLint("ApplySharedPref")
     static void set(Context context, int minutes) {
         boolean valid = minutes >= 0 && minutes < MINUTES_PER_DAY;
-        preferences(context).edit().putInt(MINUTES, valid ? minutes : OFF).apply();
+        preferences(context).edit().putInt(MINUTES, valid ? minutes : OFF).commit();
         schedule(context);
     }
 

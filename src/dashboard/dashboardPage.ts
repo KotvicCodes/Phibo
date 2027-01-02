@@ -1111,7 +1111,8 @@ export function createDashboardPage(
         {
           class: "view-tabs dashboard-view-tabs",
           "aria-label": "Dashboard views",
-          ref: showActiveTab
+          // A new function each time, because a ref that stays the same runs once.
+          ref: (bar) => showActiveTab(bar)
         },
         viewTabs.map((tab) =>
           h(
