@@ -22,8 +22,8 @@
 }
 
 .tags-log-row.selected {
-  background: rgba(30, 44, 100, 0.09);
-  box-shadow: inset 4px 0 0 #1e2c64;
+  background: var(--accent-soft);
+  box-shadow: inset 4px 0 0 var(--accent);
 }
 
 .tags-chip-list {
@@ -37,8 +37,8 @@
 .tags-chip {
   appearance: none;
   align-items: center;
-  background: #f7f1e8;
-  border: 1px solid #d8d8cc;
+  background: var(--chip);
+  border: 1px solid var(--line);
   border-radius: 999px;
   color: inherit;
   cursor: pointer;
@@ -50,31 +50,31 @@
 }
 
 .tags-chip:hover {
-  border-color: #8a3f2f;
-  color: #8a3f2f;
+  border-color: var(--danger);
+  color: var(--danger);
   text-decoration: line-through;
 }
 
 .tags-chip.tags-crossed {
   background: transparent;
   border-style: dashed;
-  color: #6f786f;
+  color: var(--text-muted);
   text-decoration: line-through;
 }
 
 .tags-chip.tags-crossed:hover {
-  border-color: #1e2c64;
-  color: #1e2c64;
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .tags-message {
-  color: #8a3f2f;
+  color: var(--danger);
   font-size: 0.9rem;
   font-weight: 700;
 }
 
 .tags-empty {
-  color: #6f786f;
+  color: var(--text-muted);
   font-size: 0.9rem;
   padding-block: 0.6rem;
 }
@@ -119,11 +119,11 @@
 }
 
 .tags-strip-day:hover {
-  background: rgba(31, 37, 32, 0.08);
+  background: var(--tint);
 }
 
 .tags-strip-day.selected {
-  background: rgba(30, 44, 100, 0.14);
+  background: var(--accent-soft);
 }
 
 .tags-strip-day.dimmed {
@@ -148,23 +148,23 @@
 }
 
 .tags-strip-bar.score-excellent {
-  background: #1e2c64;
+  background: var(--accent);
 }
 
 .tags-strip-bar.score-good {
-  background: #4f8a63;
+  background: var(--good);
 }
 
 .tags-strip-bar.score-poor {
-  background: #a8423e;
+  background: var(--bad);
 }
 
 .tags-strip-bar.score-neutral {
-  background: #9ca69a;
+  background: var(--neutral);
 }
 
 .tags-strip-label {
-  color: #6f786f;
+  color: var(--text-muted);
   font-size: 0.58rem;
   font-weight: 800;
   height: 0.8rem;
@@ -175,17 +175,17 @@
 }
 
 .tags-strip-label.tags-year {
-  color: #17201b;
+  color: var(--text);
 }
 
 .tags-strip-label.tags-day-hint {
-  color: #9ca69a;
+  color: var(--text-muted);
   font-weight: 700;
 }
 
 .tags-strip-day-panel {
   align-items: center;
-  border: 1px solid #d8d8cc;
+  border: 1px solid var(--line);
   border-radius: 8px;
   display: grid;
   gap: 0.85rem;
@@ -199,7 +199,7 @@
 }
 
 .tags-comment-editor summary {
-  color: #6f786f;
+  color: var(--text-muted);
   cursor: pointer;
   font-size: 0.72rem;
   font-weight: 800;
@@ -218,13 +218,13 @@
 }
 
 .tags-comment-owner {
-  color: #6f786f;
+  color: var(--text-muted);
   font-size: 0.75rem;
 }
 
 .tags-comment-rows textarea {
-  background: #fbf7ef;
-  border: 1px solid #cdcfc2;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
   field-sizing: content;
   font: inherit;
@@ -239,19 +239,19 @@
 .tags-chip.tags-add {
   background: transparent;
   border-style: dashed;
-  color: #6f786f;
+  color: var(--text-muted);
 }
 
 .tags-chip.tags-add:hover {
-  border-color: #1e2c64;
-  color: #1e2c64;
+  border-color: var(--accent);
+  color: var(--accent);
   text-decoration: none;
 }
 
 .tags-picker-modal {
-  background: #fbf7ef;
+  background: var(--surface);
   border-radius: 12px;
-  box-shadow: 0 18px 48px rgba(23, 32, 27, 0.28);
+  box-shadow: 0 18px 48px var(--shadow);
   display: grid;
   gap: 0.7rem;
   max-height: min(80vh, 640px);
@@ -274,10 +274,10 @@
 
 .tags-picker-close {
   appearance: none;
-  background: #f7f1e8;
-  border: 1px solid #c5cbbd;
+  background: var(--chip);
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
-  color: #17201b;
+  color: var(--text);
   cursor: pointer;
   font: inherit;
   font-size: 0.84rem;
@@ -288,22 +288,22 @@
 /* Day state chips inside the picker: navy for tags already on the day,
    crossed out for deleted ones, matching the settings metric chips. */
 .tags-picker-modal .tag-picker button.active {
-  background: #1e2c64;
-  border-color: #1e2c64;
-  color: #fbf7ef;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
 }
 
 .tags-picker-modal .tag-picker button.tags-crossed {
   background: transparent;
   border-style: dashed;
-  color: #6f786f;
+  color: var(--text-muted);
   text-decoration: line-through;
 }
 
 .tags-picker-modal .tag-picker button.tags-create {
   background: transparent;
   border-style: dashed;
-  color: #1e2c64;
+  color: var(--accent);
 }
 
 .tags-filter-control {

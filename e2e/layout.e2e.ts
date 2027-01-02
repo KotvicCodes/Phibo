@@ -112,3 +112,14 @@ it("brings the detail of a chosen insight on screen in a narrow window", async (
     )
     .toBe(true)
 })
+
+it("follows the system's dark mode", async () => {
+  const { page } = running
+  const textColor = () =>
+    page.evaluate(() => getComputedStyle(document.body).color)
+
+  await page.emulateMedia({ colorScheme: "light" })
+  expect(await textColor()).toBe("rgb(23, 32, 27)")
+  await page.emulateMedia({ colorScheme: "dark" })
+  expect(await textColor()).toBe("rgb(232, 235, 228)")
+})

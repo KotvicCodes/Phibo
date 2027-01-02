@@ -1,3 +1,4 @@
+import "../theme.css"
 import { mountComponent } from "../ui/component"
 import { createMobileApp } from "./mobileApp"
 

@@ -267,11 +267,11 @@ it("keeps Restore tags focusable and natively disables it during restoration", a
   expect(input.tabIndex).toBe(0)
   input.focus()
   expect(document.activeElement).toBe(input)
-  // happy-dom does not implement :focus-within matching.
-  const focusRule = Array.from(style.sheet!.cssRules).find((rule) =>
-    rule instanceof CSSStyleRule && rule.selectorText === ".settings-tag-backup-button:focus-within"
-  ) as CSSStyleRule
-  expect(focusRule.style.outlineStyle).toBe("solid")
+  // Read as text: happy-dom implements neither :focus-within nor an outline
+  // whose color is a variable.
+  expect(style.textContent).toMatch(
+    /\.settings-tag-backup-button:focus-within \{\s*outline: 2px solid var\(--accent\);/
+  )
 
   Object.defineProperty(input, "files", { value: [new File(["{}"], "backup.json")] })
   input.dispatchEvent(new Event("change", { bubbles: true }))

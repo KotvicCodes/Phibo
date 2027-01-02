@@ -42,7 +42,7 @@ export function createChartTooltip(invalidate: () => void) {
       content,
       anchor,
       bounds,
-      borderColor = "#ffffff"
+      borderColor = "var(--raised)"
     }: ChartTooltipProps): Child {
       const left =
         anchor.x + offset + size.width <= bounds.width

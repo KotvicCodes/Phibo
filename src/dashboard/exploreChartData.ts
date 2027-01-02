@@ -9,17 +9,17 @@ import { shiftDate } from "./format"
 import { formatTagLabel, sortTagsForDisplay } from "./tagLabels"
 
 // Explore chart palette, shared by both charts so tagged and selected days
-// read the same everywhere.
+// read the same everywhere. The colors live in theme.css.
 export const chartColors = {
-  text: "#6f786f",
-  grid: "rgba(207, 210, 196, 0.56)",
-  axis: "#cfd2c4",
-  match: "#4f8a63",
-  other: "#9ca69a",
-  trend: "#1e2c64",
+  text: "var(--text-muted)",
+  grid: "var(--chart-grid)",
+  axis: "var(--chart-axis)",
+  match: "var(--good)",
+  other: "var(--neutral)",
+  trend: "var(--accent)",
   // Matches the yellow the Tag activity calendar uses for the selected day.
-  selected: "#e0a92e",
-  halo: "#fbf7ef"
+  selected: "var(--selected)",
+  halo: "var(--surface)"
 } as const
 
 // A regression through a handful of points is noise, not signal.

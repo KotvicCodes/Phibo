@@ -25,14 +25,14 @@
 }
 
 .explore-control h3 {
-  color: #4f5f53;
+  color: var(--text-muted);
   font-size: 0.8rem;
   font-weight: 800;
   text-transform: uppercase;
 }
 
 .explore-control:first-child {
-  border-bottom: 1px solid #d8d8cc;
+  border-bottom: 1px solid var(--line);
   grid-column: 1 / -1;
   padding-bottom: 0.9rem;
 }
@@ -53,7 +53,7 @@
 }
 
 .explore-metric-selectors span {
-  color: #6f786f;
+  color: var(--text-muted);
   font-size: 0.72rem;
   font-weight: 800;
   text-transform: uppercase;
@@ -61,14 +61,14 @@
 
 .explore-metric-selectors select {
   appearance: none;
-  border: 1px solid #cdcfc2;
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
   /* Custom sage chevron replaces the native dropdown arrow. */
   background:
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%236f786f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
     no-repeat right 0.7rem center / 0.72rem,
-    #fbf7ef;
-  color: #17201b;
+    var(--surface);
+  color: var(--text);
   cursor: pointer;
   font: inherit;
   font-weight: 600;
@@ -79,7 +79,7 @@
 }
 
 .explore-metric-selectors select:hover {
-  border-color: #9ca69a;
+  border-color: var(--neutral);
 }
 
 .explore-chart-panel {
@@ -95,7 +95,7 @@
 }
 
 .explore-chart-counts {
-  color: #6f786f;
+  color: var(--text-muted);
   display: flex;
   flex-wrap: wrap;
   gap: 0.55rem;
@@ -112,14 +112,14 @@
 }
 
 .explore-impact-group {
-  border: 1px solid #d8d8cc;
+  border: 1px solid var(--line);
   border-radius: 8px;
   overflow: hidden;
 }
 
 .explore-impact-group-heading {
   align-items: center;
-  background: #f4efe5;
+  background: var(--chip);
   box-sizing: border-box;
   color: inherit;
   cursor: pointer;
@@ -161,7 +161,7 @@
 
 .explore-impact-group-title span,
 .explore-impact-metric-heading span {
-  color: #6f786f;
+  color: var(--text-muted);
   font-size: 0.82rem;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -179,10 +179,10 @@
 
 .explore-impact-group-toggle {
   align-items: center;
-  border: 1px solid #cbd3c3;
+  border: 1px solid var(--line);
   border-radius: 999px;
   box-sizing: border-box;
-  color: #4f5f53;
+  color: var(--text-muted);
   display: flex;
   flex: 0 0 2.25rem;
   font-size: 1rem;
@@ -204,7 +204,7 @@
 }
 
 .explore-impact-grid {
-  background: #fbf7ef;
+  background: var(--surface);
   display: grid;
   gap: 0.65rem;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
@@ -212,8 +212,8 @@
 }
 
 .explore-impact-metric {
-  background: #fffcf5;
-  border: 1px solid #e1ded2;
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: 8px;
   display: grid;
   gap: 0.65rem;
@@ -241,7 +241,7 @@
 
 /* Undo the heading's block/ellipsis span rules for the badge. */
 .explore-impact-metric-title .confidence-badge {
-  color: #4f5f53;
+  color: var(--text-muted);
   display: inline-block;
   flex: none;
   font-size: 0.68rem;
@@ -271,7 +271,7 @@
 }
 
 .explore-adjusted-row > span:first-child {
-  color: #6f786f;
+  color: var(--text-muted);
   font-size: 0.78rem;
   font-weight: 800;
   text-transform: uppercase;
@@ -285,7 +285,7 @@
 }
 
 .explore-adjusted-note {
-  color: #6f786f;
+  color: var(--text-muted);
   font-size: 0.8rem;
   line-height: 1.4;
   margin-top: 0.55rem;
@@ -296,7 +296,7 @@
 }
 
 .explore-impact-bar {
-  background: #ebe7dd;
+  background: var(--track);
   border-radius: 999px;
   height: 0.55rem;
   overflow: hidden;
@@ -309,27 +309,27 @@
 }
 
 .explore-impact-fill.excellent {
-  background: #1e2c64;
+  background: var(--accent);
 }
 
 .explore-impact-fill.positive {
-  background: #4f8a63;
+  background: var(--good);
 }
 
 .explore-impact-fill.neutral {
-  background: #17201b;
+  background: var(--text);
 }
 
 .explore-impact-fill.warning {
-  background: #a8423e;
+  background: var(--bad);
 }
 
 .explore-impact-fill.negative {
-  background: #a8423e;
+  background: var(--bad);
 }
 
 .explore-log {
-  border-top: 10px solid rgba(231, 233, 223, 0.9);
+  border-top: 10px solid var(--separator);
   display: grid;
   margin-inline: -1rem;
   padding: 1rem 1rem 0;

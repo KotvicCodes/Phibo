@@ -733,7 +733,7 @@ export function createTimelineChart(
                 x2: xScale(current.x),
                 y1: plot.top,
                 y2: plot.bottom,
-                stroke: "#b9bec9",
+                stroke: chartColors.other,
                 "stroke-dasharray": "4 4"
               }),
             h("path", {
@@ -760,7 +760,7 @@ export function createTimelineChart(
               visiblePoints.map((point) =>
                 marker(point, {
                   r: "3",
-                  fill: "#ffffff",
+                  fill: "var(--raised)",
                   stroke: chartColors.other
                 })
               ),
@@ -771,7 +771,7 @@ export function createTimelineChart(
               !current.matches &&
               marker(current, {
                 r: "4.8",
-                fill: "#ffffff",
+                fill: "var(--raised)",
                 stroke: chartColors.other
               }),
             selectedPoint &&
@@ -868,7 +868,8 @@ export function createTimelineChart(
               y: sliderTop,
               width: Math.max(handleEnd - handleStart, 1),
               height: sliderHeight,
-              fill: "rgba(156, 166, 154, 0.2)"
+              fill: chartColors.other,
+              "fill-opacity": "0.2"
             }),
             h("rect", {
               class: "chart-slider-move",
@@ -923,7 +924,7 @@ export function createTimelineChart(
           content: tooltip,
           anchor,
           bounds: { width, height },
-          borderColor: "#cccccc"
+          borderColor: "var(--line-strong)"
         })
     ]
   }

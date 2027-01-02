@@ -2,8 +2,8 @@
 
 body {
   margin: 0;
-  background: #ebe7dc;
-  color: #17201b;
+  background: var(--page);
+  color: var(--text);
   font-family: system-ui, sans-serif;
   -webkit-tap-highlight-color: transparent;
 }
@@ -47,7 +47,7 @@ body {
 .mobile button:focus-visible,
 .mobile input:focus-visible,
 .mobile textarea:focus-visible {
-  outline: 2px solid #1e2c64;
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -62,7 +62,7 @@ body {
 .mobile-link {
   background: none;
   border: 0;
-  color: #1e2c64;
+  color: var(--accent);
   font-weight: 700;
   min-height: 48px;
   padding: 0 0.25rem;
@@ -75,8 +75,8 @@ body {
 }
 
 .mobile-week button {
-  background: #f7f1e8;
-  border: 1px solid #d8d8cc;
+  background: var(--chip);
+  border: 1px solid var(--line);
   border-radius: 8px;
   color: inherit;
   padding: 0;
@@ -111,8 +111,8 @@ body {
 }
 
 .mobile-section {
-  background: #fbf7ef;
-  border: 1px solid #d3d5c8;
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: 8px;
   display: grid;
   gap: 0.65rem;
@@ -128,8 +128,8 @@ body {
 
 .mobile-chip {
   align-items: center;
-  background: #f1eadf;
-  border: 1px solid #d3d5c8;
+  background: var(--chip);
+  border: 1px solid var(--line);
   border-radius: 999px;
   color: inherit;
   display: inline-flex;
@@ -146,19 +146,19 @@ body {
 }
 
 .mobile-chip-new {
-  border: 1px dashed #1e2c64;
-  color: #1e2c64;
+  border: 1px dashed var(--accent);
+  color: var(--accent);
 }
 
 .mobile .mobile-selected {
-  background: #1d2a22;
-  border-color: #1d2a22;
-  color: #f8f3ea;
+  background: var(--strong);
+  border-color: var(--strong);
+  color: var(--on-strong);
 }
 
 .mobile-input {
-  background: #fff;
-  border: 1px solid #c5cbbd;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
   box-sizing: border-box;
   color: inherit;
@@ -186,7 +186,7 @@ body {
 }
 
 .mobile-code {
-  background: #f1eadf;
+  background: var(--chip);
   border-radius: 8px;
   font-size: 1.15rem;
   font-weight: 700;
@@ -197,10 +197,10 @@ body {
 
 .mobile-button {
   align-items: center;
-  background: #1d2a22;
+  background: var(--strong);
   border: 0;
   border-radius: 8px;
-  color: #f8f3ea;
+  color: var(--on-strong);
   display: flex;
   font-weight: 700;
   justify-content: center;
@@ -212,11 +212,11 @@ body {
 }
 
 .mobile-danger {
-  background: #8a3f2f;
+  background: var(--danger);
 }
 
 .mobile-hint {
-  color: #5d665e;
+  color: var(--text-muted);
 }
 
 .mobile-status {
@@ -224,8 +224,8 @@ body {
 }
 
 .mobile-alert {
-  background: #8a3f2f;
+  background: var(--danger);
   border-radius: 8px;
-  color: #fff;
+  color: var(--on-strong);
   padding: 0.75rem;
 }

@@ -7,6 +7,7 @@ import {
   app,
   BrowserWindow,
   Menu,
+  nativeTheme,
   protocol,
   session,
   shell,
@@ -97,7 +98,8 @@ function createWindow() {
     minWidth: 480,
     minHeight: 480,
     title: "Phibo",
-    backgroundColor: "#f6f7f2",
+    // The page colors of theme.css, shown until the page has loaded.
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#121613" : "#ebe7dc",
     show: false,
     webPreferences: {
       contextIsolation: true,

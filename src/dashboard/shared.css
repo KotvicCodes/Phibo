@@ -32,7 +32,7 @@ h4 {
 
 .section-kicker {
   margin: 0;
-  color: #6f786f;
+  color: var(--text-muted);
   font-size: 0.75rem;
   font-weight: 750;
   letter-spacing: 0.12em;
@@ -40,9 +40,9 @@ h4 {
 }
 
 .empty-state {
-  border: 1px dashed #c5cbbd;
+  border: 1px dashed var(--line-strong);
   border-radius: 8px;
-  color: #6f786f;
+  color: var(--text-muted);
   font-size: 0.9rem;
   line-height: 1.4;
   min-height: 74px;
@@ -82,10 +82,10 @@ h4 {
   .explore-panel,
   .settings-panel,
   .trend-panel {
-    border: 1px solid #d3d5c8;
+    border: 1px solid var(--line);
     border-radius: 8px;
-    background: rgba(251, 247, 239, 0.88);
-    box-shadow: 0 10px 30px rgba(55, 64, 54, 0.045);
+    background: var(--panel);
+    box-shadow: 0 10px 30px var(--shadow-soft);
   }
 
   .analysis-panel,
@@ -102,7 +102,7 @@ h4 {
 
   .tag-picker-backdrop {
     align-items: center;
-    background: rgba(23, 32, 27, 0.45);
+    background: var(--overlay);
     display: flex;
     inset: 0;
     justify-content: center;
@@ -124,10 +124,10 @@ h4 {
   }
 
   .tag-sort button {
-    background: #f7f1e8;
-    border: 1px solid #d8d8cc;
+    background: var(--chip);
+    border: 1px solid var(--line);
     border-radius: 999px;
-    color: #6f786f;
+    color: var(--text-muted);
     cursor: pointer;
     font: inherit;
     font-size: 0.68rem;
@@ -137,16 +137,16 @@ h4 {
   }
 
   .tag-sort button.active {
-    background: #1e2c64;
-    border-color: #1e2c64;
-    color: #fbf7ef;
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--on-accent);
   }
 
   .tag-search {
-    border: 1px solid #cdcfc2;
+    border: 1px solid var(--line-strong);
     border-radius: 8px;
-    background: #fbf7ef;
-    color: #17201b;
+    background: var(--surface);
+    color: var(--text);
     font: inherit;
     padding: 0.55rem 0.7rem;
     width: 100%;
@@ -160,8 +160,8 @@ h4 {
 
   .tag-picker button,
   .segmented-control button {
-    background: #f7f1e8;
-    border-color: #d8d8cc;
+    background: var(--chip);
+    border-color: var(--line);
     border-radius: 999px;
     font-size: 0.82rem;
     font-weight: 750;
@@ -183,14 +183,14 @@ h4 {
   input:focus-visible,
   select:focus-visible,
   summary:focus-visible {
-    outline: 2px solid #1d2a22;
+    outline: 2px solid var(--strong);
     outline-offset: 2px;
   }
 
   .tag-count {
-    background: rgba(31, 37, 32, 0.08);
+    background: var(--tint);
     border-radius: 999px;
-    color: #6f786f;
+    color: var(--text-muted);
     font-size: 0.72rem;
     font-weight: 800;
     min-width: 1.1rem;
@@ -200,25 +200,25 @@ h4 {
 
   .tag-picker button.active,
   .segmented-control button.active {
-    background: #1d2a22;
-    border-color: #1d2a22;
-    color: #f8f3ea;
+    background: var(--strong);
+    border-color: var(--strong);
+    color: var(--on-strong);
   }
 
   .tag-picker button.active .tag-count {
-    background: rgba(248, 243, 234, 0.22);
-    color: #f8f3ea;
+    background: var(--on-strong-tint);
+    color: var(--on-strong);
   }
 
   .metric-selectors select:focus-visible {
-    border-color: #1e2c64;
-    outline: 2px solid rgba(30, 44, 100, 0.25);
+    border-color: var(--accent);
+    outline: 2px solid var(--accent-ring);
     outline-offset: 1px;
   }
 
   .log-row.header span,
   .log-heading > span {
-    color: #6f786f;
+    color: var(--text-muted);
     font-size: 0.72rem;
     font-weight: 800;
     text-transform: uppercase;
@@ -241,7 +241,7 @@ h4 {
   }
 
   .log-table {
-    border-top: 1px solid #d8d8cc;
+    border-top: 1px solid var(--line);
     display: grid;
   }
 
@@ -249,7 +249,7 @@ h4 {
     appearance: none;
     background: transparent;
     border: 0;
-    border-bottom: 1px solid #d8d8cc;
+    border-bottom: 1px solid var(--line);
     color: inherit;
     display: grid;
     font: inherit;
@@ -267,16 +267,16 @@ h4 {
 
   button.log-row:hover,
   button.log-row.hovered {
-    background: rgba(255, 252, 246, 0.58);
+    background: var(--surface-hover);
   }
 
   button.log-row.selected {
-    background: rgba(30, 44, 100, 0.09);
-    box-shadow: inset 4px 0 0 #1e2c64;
+    background: var(--accent-soft);
+    box-shadow: inset 4px 0 0 var(--accent);
   }
 
   button.log-row.selected .log-date strong {
-    color: #1e2c64;
+    color: var(--accent);
   }
 
   /* Every night shows its full tag list; rows grow as tall as they need. */
@@ -311,7 +311,7 @@ h4 {
   }
 
   .log-date small {
-    color: #6f786f;
+    color: var(--text-muted);
     font-size: 0.68rem;
     font-weight: 800;
     text-transform: uppercase;
@@ -361,7 +361,7 @@ h4 {
   }
 
   .panel-heading > span {
-    color: #6f786f;
+    color: var(--text-muted);
     font-size: 0.85rem;
     font-weight: 700;
     white-space: nowrap;
@@ -376,7 +376,7 @@ h4 {
   }
 
   .score-impact span {
-    color: #6f786f;
+    color: var(--text-muted);
     font-size: 0.78rem;
     font-weight: 800;
     letter-spacing: 0;
@@ -390,27 +390,27 @@ h4 {
   }
 
   .score-impact.excellent b {
-    color: #1e2c64;
+    color: var(--accent);
   }
 
   .score-impact.positive b {
-    color: #4f8a63;
+    color: var(--good-text);
   }
 
   .score-impact.neutral b {
-    color: #17201b;
+    color: var(--text);
   }
 
   .score-impact.warning b {
-    color: #a8423e;
+    color: var(--bad);
   }
 
   .score-impact.negative b {
-    color: #a8423e;
+    color: var(--bad);
   }
 
   .confidence-badge {
-    border: 1px solid #cbd3c3;
+    border: 1px solid var(--line-strong);
     border-radius: 999px;
     font-size: 0.68rem;
     font-weight: 800;
@@ -419,17 +419,17 @@ h4 {
   }
 
   .confidence-badge.high {
-    background: #e9efe2;
+    background: var(--badge-good);
   }
 
   .confidence-badge.medium {
-    background: #f3eadf;
+    background: var(--badge-caution);
   }
 
   .confidence-badge.low {
-    background: #ececec;
-    border-color: #d4d4d4;
-    color: #7a7a74;
+    background: var(--badge-neutral);
+    border-color: var(--line);
+    color: var(--text-muted);
   }
 
   .panel-heading.compact {
@@ -451,9 +451,9 @@ h4 {
   }
 
   .comparison-chart article {
-    border: 1px solid #d8d8cc;
+    border: 1px solid var(--line);
     border-radius: 8px;
-    background-color: #fbf7ef;
+    background-color: var(--surface);
     display: grid;
     gap: 0.55rem;
     padding: 0.8rem;
@@ -472,13 +472,13 @@ h4 {
   }
 
   .comparison-heading span {
-    color: #4f5f53;
+    color: var(--text-muted);
     font-weight: 800;
     white-space: nowrap;
   }
 
   .bar-row > span {
-    color: #6f786f;
+    color: var(--text-muted);
     font-size: 0.78rem;
     font-weight: 800;
     text-transform: uppercase;
@@ -489,7 +489,7 @@ h4 {
   }
 
   .bar-track {
-    background: #ebe7dd;
+    background: var(--track);
     border-radius: 999px;
     height: 0.6rem;
     overflow: hidden;
@@ -501,15 +501,15 @@ h4 {
   }
 
   .bar-fill.tagged {
-    background: #4f8a63;
+    background: var(--good);
   }
 
   .bar-fill.baseline {
-    background: #9ca69a;
+    background: var(--neutral);
   }
 
   .bar-fill.harmful {
-    background: #a8423e;
+    background: var(--bad);
   }
 
 @media (max-width: 560px) {
@@ -535,7 +535,7 @@ h4 {
   }
 
   .metric-card p {
-    color: #6f786f;
+    color: var(--text-muted);
     font-size: 0.85rem;
     font-weight: 700;
   }
@@ -548,7 +548,7 @@ h4 {
   }
 
   .metric-card small {
-    color: #6f786f;
+    color: var(--text-muted);
     display: block;
     font-size: 0.76rem;
     font-weight: 800;
@@ -556,26 +556,26 @@ h4 {
   }
 
   .metric-card span {
-    color: #5d685e;
+    color: var(--text-muted);
     display: block;
     font-size: 0.9rem;
     margin-top: 0.45rem;
   }
 
   .metric-card.score-excellent {
-    border-top: 4px solid #1e2c64;
+    border-top: 4px solid var(--accent);
   }
 
   .metric-card.score-good {
-    border-top: 4px solid #4f8a63;
+    border-top: 4px solid var(--good);
   }
 
   .metric-card.score-poor {
-    border-top: 4px solid #a8423e;
+    border-top: 4px solid var(--bad);
   }
 
   .metric-card.score-neutral {
-    border-top: 4px solid #9ca69a;
+    border-top: 4px solid var(--neutral);
   }
 
   .metric-card.dimmed {
