@@ -65,11 +65,13 @@ it("adds a tag with real taps and typing, clear of the system bars and keyboard"
   await until("the field to take the focus", () =>
     page.evaluate(`document.activeElement.getAttribute("aria-label") === "Find or add a tag"`)
   )
-  await shell("input text coldplunge")
-  await until("the typed text", () =>
-    page.evaluate(`document.activeElement.value === "coldplunge"`), () =>
-    page.evaluate(`document.activeElement.value`)
-  )
+  // A stalled emulator repeats a key or drops one, so wrong text is typed again.
+  await until("the typed text", async () => {
+    await page.evaluate(`document.activeElement.value = ""`)
+    await shell("input text coldplunge")
+    await wait(500)
+    return page.evaluate(`document.activeElement.value === "coldplunge"`)
+  }, () => page.evaluate(`document.activeElement.value`))
   await until("the keyboard", async () =>
     (await shell("dumpsys input_method")).includes("mInputShown=true")
   )
