@@ -4,6 +4,12 @@ Phibo is a local-first browser extension for understanding how your Oura tags re
 
 It is built for people who track real-life context in Oura: sleeping solo, room temperature, late meals, workouts, travel, stress, alcohol, supplements, routines, experiments, and anything else that might explain why a night felt different. Phibo turns those tagged nights into honest, readable comparisons without sending health data anywhere.
 
+In short: you give it your Oura export, and it shows which habits go with better or worse nights, and how sure it is about each one.
+
+![Phibo Insights with the synthetic Oura dataset](docs/demo/insights.png)
+
+The data in the picture is invented. You can [try it yourself](#try-it-without-health-data) without an Oura ring, or read [how the analysis works](#how-the-analysis-works).
+
 ## Install
 
 Phibo runs in Chrome and other Chromium browsers. No build step is needed:
@@ -27,8 +33,6 @@ Use the [synthetic Oura dataset and short import walkthrough](docs/demo/README.m
 to explore Phibo without an Oura account or API key. The downloadable ZIP contains
 six months of entirely invented scores, sleep metrics, and clearly labelled Demo
 tags. Import it in a separate browser profile to keep it apart from personal data.
-
-![Phibo Insights with the synthetic Oura dataset](docs/demo/insights.png)
 
 ## What It Does
 
