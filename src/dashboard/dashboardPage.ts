@@ -34,7 +34,7 @@ import {
   normalizeHiddenExploreMetrics
 } from "./exploreCharts"
 import { createExploreView } from "./exploreView"
-import { daysAgo, formatInputDate } from "./format"
+import { daysAgo, formatInputDate, getEveningDate } from "./format"
 import { describeImportResult, refreshFailedNotice } from "./importMessage"
 import { createImportModal, type ImportModalProps } from "./importModal"
 import { createInsightsView } from "./insightsView"
@@ -113,6 +113,7 @@ export function createDashboardPage(
   let showTagCounts = false
   let dailyMetrics: DailyMetricRow[] = []
   let today = formatInputDate(new Date())
+  let evening = getEveningDate(new Date())
   let endDate = today
   let importMessage = "Import your Oura personal data export to begin."
   let isImportModalOpen = false
@@ -386,6 +387,12 @@ export function createDashboardPage(
   // still writing its note or choosing its tags.
   function refreshToday() {
     const now = formatInputDate(new Date())
+    const nextEvening = getEveningDate(new Date())
+
+    if (nextEvening !== evening) {
+      evening = nextEvening
+      invalidate()
+    }
 
     if (now !== today) {
       if (endDate === today) endDate = now
@@ -834,7 +841,7 @@ export function createDashboardPage(
       return use(createSummaryView, {
         nights: pairedMetrics,
         storedMetrics: dailyMetrics,
-        today,
+        evening,
         tagEntries: effectiveTagEntries
       })
     }

@@ -6,8 +6,7 @@ import {
 import type { DailyMetricRow } from "../lib/db/types"
 import type { Experiment } from "../lib/experiments"
 import { formatDate, shiftDate } from "./format"
-
-const points = (value: number) => `${value} ${value === 1 ? "point" : "points"}`
+import { describeSize, points } from "./summaryText"
 
 export const getNightDate = (experiment: Experiment, night: number) =>
   shiftDate(experiment.startDate, night)
@@ -15,11 +14,11 @@ export const getNightDate = (experiment: Experiment, night: number) =>
 export const getLastEvening = (experiment: Experiment) =>
   getNightDate(experiment, experiment.plan.length - 1)
 
-// Which night of the plan starts this evening: negative before the first
+// Which night of the plan starts on this evening: negative before the first
 // one, the length of the plan or more after the last.
-export function getNightIndex(experiment: Experiment, today: string) {
+export function getNightIndex(experiment: Experiment, evening: string) {
   return Math.round(
-    (Date.parse(`${today}T12:00:00Z`) - Date.parse(`${experiment.startDate}T12:00:00Z`)) /
+    (Date.parse(`${evening}T12:00:00Z`) - Date.parse(`${experiment.startDate}T12:00:00Z`)) /
       86_400_000
   )
 }
@@ -45,6 +44,12 @@ function describeRange({ low, high }: ExperimentResult) {
     return `from ${points(-from)} lower to ${points(to)} higher`
   }
 
+  if (from === 0 && to === 0) {
+    const direction = low > 0 || high < 0 ? describeDirection(low + high) : "either way"
+
+    return `less than 1 point ${direction}`
+  }
+
   const [small, large] = [Math.abs(from), Math.abs(to)].sort((left, right) => left - right)
 
   return `${small === large ? points(small) : `${small} to ${points(large)}`} ${describeDirection(
@@ -66,7 +71,11 @@ export function reportExperiment(
   metrics: DailyMetricRow[]
 ): ExperimentReport {
   const lastMorning = getNightDate(experiment, experiment.plan.length)
-  const isCovered = metrics.some((day) => day.date >= lastMorning && day.sleepScore != null)
+  // A later day without a score still shows that the last night was imported
+  // and only has none, because the ring was not worn.
+  const isCovered = metrics.some(
+    (day) => day.date > lastMorning || (day.date === lastMorning && day.sleepScore != null)
+  )
 
   if (!isCovered) {
     return {
@@ -88,7 +97,6 @@ export function reportExperiment(
     }
   }
 
-  const size = Math.max(1, Math.round(Math.abs(result.effect)))
   const range = `The real difference is most likely ${describeRange(result)}.`
   const basis = `Based on ${result.pairs} pairs of nights.`
 
@@ -96,7 +104,7 @@ export function reportExperiment(
     case "better":
     case "worse":
       return {
-        title: `It made your sleep score about ${points(size)} ${describeDirection(result.effect)}`,
+        title: `It made your sleep score ${describeSize(result)} ${describeDirection(result.effect)}`,
         details: [
           `${range} ${basis}`,
           "If the change did nothing, a difference this clear would show up in about 1 of 20 experiments."

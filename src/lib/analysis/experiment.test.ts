@@ -50,6 +50,20 @@ describe("drawPlan", () => {
 })
 
 describe("analyzeExperiment", () => {
+  // Found in review: 1 of 16 tosses gives a difference like this, which is too
+  // often to count, but rounding in the search for the range hid that.
+  it("does not turn a borderline result into a clear one", () => {
+    const plan = "10".repeat(7)
+    const scores = [75, 70, 75, 70, 75, 70, 75, 70, 75, 70, 70, 70, 70, 70]
+    const better = analyzeExperiment(plan, scores)!
+    const worse = analyzeExperiment(plan, scores.map((score) => 145 - score))!
+
+    expect(better.verdict).toBe("unclear")
+    expect(better.low).toBeLessThanOrEqual(0)
+    expect(worse.verdict).toBe("unclear")
+    expect(worse.high).toBeGreaterThanOrEqual(0)
+  })
+
   it("rarely finds a difference that is not there, unlike a before and after", { timeout: 30000 }, () => {
     const { clear, covered } = countVerdicts(28, 0)
     let fooled = 0

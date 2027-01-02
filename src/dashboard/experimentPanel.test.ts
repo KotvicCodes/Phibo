@@ -4,7 +4,7 @@ import type { DailyMetricRow } from "../lib/db/types"
 import { parseExperiments, type Experiment } from "../lib/experiments"
 import { mountComponent } from "../ui/component"
 import { createExperimentPanel } from "./experimentPanel"
-import { shiftDate } from "./format"
+import { getEveningDate, shiftDate } from "./format"
 import { addExperiment, addMissingExperiments, getSavedExperiments } from "./savedExperiments"
 
 const day = (date: string, sleepScore: number | null) => ({ date, sleepScore }) as DailyMetricRow
@@ -18,11 +18,11 @@ const nightsOf = (effect: number, count = plan.length) =>
     day(shiftDate("2026-01-01", index + 1), 75 + (index % 3) + (night === "1" ? effect : 0))
   )
 
-function setup(today: string, storedMetrics: DailyMetricRow[] = []) {
+function setup(evening: string, storedMetrics: DailyMetricRow[] = []) {
   const host = document.createElement("div")
 
   document.body.append(host)
-  const view = mountComponent(host, createExperimentPanel, { storedMetrics, today })
+  const view = mountComponent(host, createExperimentPanel, { storedMetrics, evening })
   const click = async (name: string) => {
     const button = [...host.querySelectorAll("button")].find(
       (node) => (node.getAttribute("aria-label") ?? node.textContent) === name
@@ -107,6 +107,48 @@ describe("experiment panel", () => {
     view.destroy()
   })
 
+  it("reports the result when only the last night has no score", () => {
+    addExperiment(experiment())
+    const nights = nightsOf(9)
+    const unworn = [...nights.slice(0, -1), day("2026-01-17", null)]
+    const waiting = setup("2026-01-18", unworn)
+
+    expect(waiting.host.textContent).toContain("Import your newest Oura data")
+    waiting.view.destroy()
+
+    const { host, view } = setup("2026-01-18", [...unworn, day("2026-01-18", null)])
+
+    expect(host.textContent).toContain("Based on 7 pairs of nights.")
+    view.destroy()
+  })
+
+  it("keeps the direction and size of a difference below 1 point", () => {
+    const pairs = "10".repeat(21)
+
+    addExperiment(experiment({ plan: pairs }))
+    const { host, view } = setup("2026-03-01", [...pairs].map((_, index) =>
+      day(shiftDate("2026-01-01", index + 1), index % 2 === 0 && index < 12 ? 71 : 70)
+    ))
+
+    expect(host.querySelector(".experiment-better")!.textContent).toBe(
+      "It made your sleep score less than 1 point higher"
+    )
+    expect(host.textContent).toContain("The real difference is most likely less than 1 point higher.")
+    expect(host.textContent).not.toContain("lower")
+    view.destroy()
+  })
+
+  it("waits for the first evening of an experiment from a device a day ahead", () => {
+    addExperiment(experiment())
+    const { host, view } = setup("2025-12-31")
+
+    expect(host.textContent).toContain("Starts Jan 1")
+    expect(host.textContent).not.toContain("Tonight")
+    expect(host.querySelectorAll(".experiment-ahead li")).toHaveLength(4)
+    expect(host.querySelector(".experiment-ahead li")!.textContent).toContain("Jan 1")
+    view.destroy()
+  })
+
   it("does not call too few nights a result", () => {
     addExperiment(experiment())
     const { host, view } = setup("2026-02-01", nightsOf(9).slice(8))
@@ -125,6 +167,18 @@ describe("experiment panel", () => {
     await click("Confirm deleting the experiment Meditate")
     expect(getSavedExperiments().map(({ id }) => id)).toEqual(["one"])
     view.destroy()
+  })
+})
+
+describe("getEveningDate", () => {
+  // Found in review: after midnight "Tonight" meant the following night.
+  it.each([
+    [new Date(2026, 2, 28, 22, 0), "2026-03-28"],
+    [new Date(2026, 2, 29, 0, 30), "2026-03-28"],
+    [new Date(2026, 2, 29, 3, 59), "2026-03-28"],
+    [new Date(2026, 2, 29, 4, 0), "2026-03-29"]
+  ])("counts the hours after midnight to the evening before (%s)", (now, evening) => {
+    expect(getEveningDate(now)).toBe(evening)
   })
 })
 

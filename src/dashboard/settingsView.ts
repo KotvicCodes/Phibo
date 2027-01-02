@@ -49,6 +49,9 @@ export interface SettingsViewState {
   lastDedupeIds: string[]
 }
 
+const countExperiments = (count: number) =>
+  `${count} ${count === 1 ? "experiment" : "experiments"}`
+
 export interface SettingsViewProps extends SettingsViewState {
   supportsApiSync: boolean
   // Analysis-shaping settings stay dashboard-owned: the dashboard restores
@@ -201,8 +204,11 @@ export function createSettingsView(
   async function exportTagBackup() {
     try {
       const count = await downloadTagBackup()
+      const experiments = getSavedExperiments().length
 
-      tagBackupMessage = `Started a download of ${count} tag entries.`
+      tagBackupMessage = `Started a download of ${count} tag entries${
+        experiments > 0 ? ` and ${countExperiments(experiments)}` : ""
+      }.`
     } catch {
       tagBackupMessage = "Could not export the tag backup. Try again."
     }
@@ -230,8 +236,10 @@ export function createSettingsView(
     invalidate()
 
     try {
-      const { invalidRows, experiments, ...result } = await restoreTagBackupFile(file)
-      const addedExperiments = addMissingExperiments(experiments)
+      const { invalidRows, addedExperiments, ...result } = await restoreTagBackupFile(
+        file,
+        addMissingExperiments
+      )
 
       const parts = [
         `Restored ${result.added} tags`,
@@ -241,9 +249,7 @@ export function createSettingsView(
       ]
 
       if (addedExperiments > 0) {
-        parts.push(
-          `added ${addedExperiments} ${addedExperiments === 1 ? "experiment" : "experiments"}`
-        )
+        parts.push(`added ${countExperiments(addedExperiments)}`)
       }
 
       if (invalidRows > 0) {
@@ -879,9 +885,10 @@ export function createSettingsView(
   function render(): Child {
     refreshStoredRowState(props.dailyMetrics, props.tagEntries, props.deletedTagRows)
 
+    const hasExperiments = getSavedExperiments().length > 0
     const hasLocalData =
       props.dailyMetrics.length > 0 || props.tagEntries.length > 0 ||
-      props.deletedTagRows.length > 0 || hasStoredRows
+      props.deletedTagRows.length > 0 || hasStoredRows || hasExperiments
     const hasExportableTags =
       props.tagEntries.length > 0 ||
       props.deletedTagRows.length > 0 ||
@@ -1021,10 +1028,14 @@ export function createSettingsView(
               {
                 type: "button",
                 class: "settings-tag-backup-button",
-                disabled: !hasExportableTags,
+                disabled: !hasExportableTags && !hasExperiments,
                 on: { click: exportTagBackup }
               },
-              hasExportableTags ? "Export tags" : "No tags yet"
+              hasExportableTags
+                ? "Export tags"
+                : hasExperiments
+                  ? "Export experiments"
+                  : "No tags yet"
             ),
             " ",
             h(

@@ -16,7 +16,8 @@ import "./experimentPanel.css"
 
 export interface ExperimentPanelProps {
   storedMetrics: DailyMetricRow[]
-  today: string
+  // The evening tonight belongs to, see getEveningDate.
+  evening: string
 }
 
 export interface ExperimentPanel extends Component<ExperimentPanelProps> {
@@ -59,7 +60,7 @@ export function createExperimentPanel(
     addExperiment({
       id: crypto.randomUUID(),
       name: trimmed,
-      startDate: props.today,
+      startDate: props.evening,
       plan: drawPlan(nights, tossCoin)
     })
     name = ""
@@ -106,20 +107,31 @@ export function createExperimentPanel(
   }
 
   function running(experiment: Experiment): Child {
-    const tonight = Math.max(0, getNightIndex(experiment, props.today))
+    // Negative before the first evening: an experiment restored from a device
+    // that is a day ahead has not started here yet.
+    const tonight = getNightIndex(experiment, props.evening)
+    const hasStarted = tonight >= 0
     const describe = (night: number) =>
       experiment.plan[night] === "1" ? experiment.name : "As usual"
     const ahead = Array.from(
-      { length: Math.min(SHOWN_NIGHTS_AHEAD, experiment.plan.length - tonight - 1) },
-      (_, index) => tonight + 1 + index
+      { length: Math.min(SHOWN_NIGHTS_AHEAD, experiment.plan.length - Math.max(tonight, -1) - 1) },
+      (_, index) => Math.max(tonight, -1) + 1 + index
     )
 
     return h(
       "article",
       { class: "experiment-item", key: experiment.id },
-      h("p", { class: "section-kicker" }, `Tonight, night ${tonight + 1} of ${experiment.plan.length}`),
+      h(
+        "p",
+        { class: "section-kicker" },
+        hasStarted ? `Tonight, night ${tonight + 1} of ${experiment.plan.length}` : experiment.name
+      ),
       " ",
-      h("h3", { class: "experiment-tonight-task" }, describe(tonight)),
+      h(
+        "h3",
+        { class: "experiment-tonight-task" },
+        hasStarted ? describe(tonight) : `Starts ${formatDate(experiment.startDate)}`
+      ),
       " ",
       planStrip(experiment, tonight),
       " ",
@@ -257,7 +269,7 @@ export function createExperimentPanel(
   function render(): Child {
     const experiments = getSavedExperiments()
     const isRunning = (experiment: Experiment) =>
-      getNightIndex(experiment, props.today) < experiment.plan.length
+      getNightIndex(experiment, props.evening) < experiment.plan.length
     const active = experiments.filter(isRunning)
     const done = experiments.filter((experiment) => !isRunning(experiment)).reverse()
 
