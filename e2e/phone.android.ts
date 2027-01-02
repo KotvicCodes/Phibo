@@ -350,6 +350,41 @@ it("keeps typed text when the phone rotates", async () => {
   await until("portrait", () => page.evaluate("innerWidth < innerHeight"))
 })
 
+it("follows the phone between light and dark without losing typed text", async () => {
+  // One pixel of the status bar's background and one of the page.
+  const pixels = async () => {
+    await shell("screencap /data/local/tmp/screen.raw")
+    const read = async (offset: number) =>
+      (await shell(`od -An -tu1 -j ${offset} -N 4 /data/local/tmp/screen.raw`)).trim().split(/\s+/).map(Number)
+    const [low, high] = await read(0)
+    const width = low + 256 * high
+    const at = (x: number, y: number) => read(16 + (y * width + x) * 4)
+
+    return [await at(4, 20), await at(4, 600)].map((pixel) => pixel.slice(0, 3).join())
+  }
+  const field = '[aria-label="Find or add a tag"]'
+
+  await page.fill(field, "half typed")
+  for (const [night, color] of [["yes", "18,22,19"], ["no", "235,231,220"], ["yes", "18,22,19"]]) {
+    await shell(`cmd uimode night ${night}`)
+    await until(`the page with night ${night}`, () =>
+      page.evaluate(`matchMedia("(prefers-color-scheme: dark)").matches === ${night === "yes"}`)
+    )
+    await until(`the colors with night ${night}`, async () =>
+      (await pixels()).every((pixel) => pixel === color), async () => (await pixels()).join(" | ")
+    )
+    expect(await page.evaluate(`document.querySelector('${field}').value`)).toBe("half typed")
+  }
+
+  // Also right from the start.
+  await reopen()
+  expect(await page.evaluate(`matchMedia("(prefers-color-scheme: dark)").matches`)).toBe(true)
+  await until("the dark colors after a start", async () =>
+    (await pixels()).every((pixel) => pixel === "18,22,19"), async () => (await pixels()).join(" | ")
+  )
+  await shell("cmd uimode night no")
+})
+
 it("reminds daily, also after a restart, without naming any tag", async () => {
   // Only pending alarms. The dump also lists past and cancelled ones.
   const alarm = async () =>

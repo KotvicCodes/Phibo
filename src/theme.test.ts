@@ -91,6 +91,16 @@ describe("theme", () => {
     )
   })
 
+  it.each([["values", "light"], ["values-night", "dark"]] as const)(
+    "gives Android's %s the colors of the page",
+    (folder, name) => {
+      const xml = readFileSync(`android/app/src/main/res/${folder}/colors.xml`, "utf8").toLowerCase()
+
+      expect(xml).toContain(`name="background">${themes[name].get("page")}<`)
+      expect(xml).toContain(`name="accent">${themes[name].get("strong")}<`)
+    }
+  )
+
   it("reads every way to write a color", () => {
     for (const color of ["#123", "#112233", "rgb(17, 34, 51)", "rgba(17, 34, 51, 1)"]) {
       expect(toRgb(color)).toEqual([17, 34, 51])

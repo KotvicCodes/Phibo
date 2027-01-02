@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Phibo" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:colorAccent">@color/brand</item>
+    <style name="Phibo" parent="PhiboBase">
+        <item name="android:colorAccent">@color/accent</item>
         <item name="android:navigationBarColor">@color/background</item>
         <item name="android:statusBarColor">@color/background</item>
         <item name="android:windowBackground">@color/background</item>
-        <item name="android:windowLightNavigationBar">true</item>
-        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">@bool/is_light</item>
+        <item name="android:windowLightStatusBar">@bool/is_light</item>
     </style>
 </resources>

@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- The same as in src/theme.css. -->
     <color name="background">#EBE7DC</color>
+    <color name="accent">#1D2A22</color>
+    <bool name="is_light">true</bool>
+    <!-- The app icon, which is the same in both. -->
     <color name="brand">#1D2A22</color>
 </resources>

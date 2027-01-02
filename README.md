@@ -89,7 +89,7 @@ Uninstalling keeps your data. To remove it too, use **Settings → Delete local 
 
 ## Android App
 
-The phone app replaces tagging in the Oura app: pick tags for a day, add a note, and get an optional daily reminder. It shows no scores. Your computer still needs your Oura export for those.
+The phone app replaces tagging in the Oura app: pick tags for a day, add a note, and get an optional daily reminder. It follows the phone between light and dark. It shows no scores. Your computer still needs your Oura export for those.
 
 To bring the tags to your computer:
 
