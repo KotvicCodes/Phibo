@@ -82,8 +82,16 @@ it("adds a tag with real taps and typing, clear of the system bars and keyboard"
   )
   expect(bottom).toBeLessThanOrEqual(height)
   // Asks the keyboard not to learn from tags and notes.
-  const options = [...(await shell("dumpsys input_method")).matchAll(/imeOptions=0x([0-9a-f]+)/g)]
+  const keyboard = await shell("dumpsys input_method")
+  const options = [...keyboard.matchAll(/imeOptions=0x([0-9a-f]+)/g)]
   expect(options.some(([, value]) => (parseInt(value, 16) & 0x1000000) !== 0)).toBe(true)
+  // And not to correct the name: "coldplunge" became "Cold plunge".
+  const types = [...keyboard.matchAll(/inputType=0x([0-9a-f]+)/g)]
+    .map(([, value]) => parseInt(value, 16))
+    // Text fields of a page, not those of other apps in the same list.
+    .filter((type) => (type & 0xff0) === 0xa0)
+  expect(types.length).toBeGreaterThan(0)
+  expect(types.filter((type) => (type & 0x8000) !== 0)).toEqual([])
   await shell("input keyevent ENTER")
   await until("the new tag", () =>
     page.evaluate(`!!document.querySelector('[aria-label="Remove Coldplunge"]')`)
