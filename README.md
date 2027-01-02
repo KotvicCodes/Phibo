@@ -34,6 +34,7 @@ tags. Import it in a separate browser profile to keep it apart from personal dat
 
 - Imports Oura personal data exports directly on your computer, no account or upload.
 - Keeps Oura scores, tags, dates, and any optional API key in local browser storage.
+- Says in plain words, on the Summary page, which three things most likely help your sleep, how sure that is, and what it cannot tell. It also works without tags, from your bedtimes, steps, and workouts.
 - Highlights rewarding and concerning tags, ranked and confidence-labelled, in the Insights view.
 - Estimates each tag's adjusted effect with a ridge regression that holds your other tags, the day of week, annual seasonality, and the long-term trend constant, so a tag is not credited for something a co-occurring habit or the season caused.
 - Models next-day carry-over: a tag's effect on the following day is estimated alongside its same-day effect, and the two combine into a steady-state effect for a repeated routine.
@@ -133,6 +134,8 @@ Tags come from `enhancedtag.csv`; the other files contribute daily metrics. You 
 Other export files (raw heart rate and temperature time series, intraday stress, device data, location, recommendations, and files that are empty in current exports) are intentionally not imported and are listed in `knownIgnoredOuraFilePrefixes` in `src/lib/oura/import.ts`. To start importing one of them later (for example `restmodeperiod.csv` or `session.csv`), it must also be removed from that ignore list, or it will keep being skipped silently.
 
 ## Main Views
+
+**Summary** is the first page. It lists up to three things that most likely help your sleep score, each with its size, its likely range, how often findings like it held up in tests with made-up data, and what it cannot tell. Below are the things that seem to make little difference and those Phibo cannot judge yet. It uses your tags and four things Oura records by itself: an early bedtime, a steady bedtime, many steps, and a workout. **I cannot change this** takes something off the list, such as an illness.
 
 **Insights** shows high-level score cards and ranks rewarding tags, concerning tags, and new or neglected tags. The detail panel for a selected tag compares its tagged nights against nights without it for sleep, readiness, and activity, and shows the adjusted same-day effect, the next-day carry-over, and the combined steady-state effect, each with its confidence badge.
 
@@ -266,7 +269,7 @@ For changes that need extension reload testing, also run `npm run dev` until it 
 ```text
 src/ui/                              In-house view layer: h(), keyed DOM patching, component pattern
 src/dashboard/dashboardPage.ts       Dashboard shell (nav, data loading, import, sync)
-src/dashboard/*View.ts               Per-view components (Insights, Explore, Optimal, Tags, Settings)
+src/dashboard/*View.ts               Per-view components (Summary, Insights, Explore, ...)
 src/dashboard/charts/                Explore timeline and scatter charts (SVG)
 src/lib/analysis/                    Observed contrasts, ridge model, confidence, Optimal
 src/lib/oura/                        Oura import, sync, and normalization

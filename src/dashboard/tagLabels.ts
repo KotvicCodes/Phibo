@@ -38,3 +38,17 @@ export function sortTagsForDisplay(tags: string[]) {
 export function formatTagList(tags: string[], separator = ", ") {
   return sortTagsForDisplay(tags).map(formatTagLabel).join(separator)
 }
+
+// Names what an effect cannot be separated from. Besides tags the analysis
+// gives phrases of its own, such as "Mondays".
+export function formatConfounders(labels: string[], formatLabel = formatTagLabel) {
+  const names = labels.map((label) =>
+    label.startsWith("a combination") || label.startsWith("the ") || /days$/.test(label)
+      ? label
+      : formatLabel(label)
+  )
+
+  return names.length <= 1
+    ? (names[0] ?? "another tag")
+    : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
+}

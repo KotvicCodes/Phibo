@@ -343,3 +343,27 @@ describe("import dialog (#113)", () => {
     await vi.waitFor(() => expect(search().value).toBe(""))
   })
 })
+
+describe("tags left out of the Summary page", () => {
+  it("follow a rename and go when local data is deleted", async () => {
+    await db.tagEntries.put(entry("coffee"))
+    localStorage.setItem("phibo.summaryHidden", JSON.stringify(["Coffee"]))
+    const { host, button } = setup("settings")
+    await vi.waitFor(() => expect(button("Rename tags")?.disabled).toBe(false))
+    button("Rename tags").click()
+    await vi.waitFor(() => expect(button("Coffee")).toBeDefined())
+    button("Coffee").click()
+    await vi.waitFor(() => expect(host.querySelector('[aria-label="New tag name"]')).not.toBeNull())
+    const input = host.querySelector<HTMLInputElement>('[aria-label="New tag name"]')!
+    input.value = "Espresso"
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+    host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))
+    await vi.waitFor(() => expect(localStorage.getItem("phibo.summaryHidden")).toMatch(/^\["espresso"\]$/i))
+
+    await vi.waitFor(() => expect(button("Delete local data")?.disabled).toBe(false))
+    button("Delete local data").click()
+    await vi.waitFor(() => expect(button("Confirm delete")).toBeDefined())
+    button("Confirm delete").click()
+    await vi.waitFor(() => expect(localStorage.getItem("phibo.summaryHidden")).toBeNull())
+  })
+})

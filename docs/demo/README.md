@@ -22,8 +22,8 @@ score effect, and Travel deliberately has too few days for a reliable estimate.
    `phibo-synthetic-oura.zip`. You can also drop the ZIP into the import panel.
    No Oura key or sync is needed.
 4. Confirm the message reports **181 days** from **6 Oura files**, then click
-   **Close**. Let the analysis finish; **Insights** will show rewarding and
-   concerning Demo tags. Click a tag to compare its scores and confidence.
+   **Close**. **Summary** will list what most likely helps this made-up
+   person's sleep, and **Insights** will show rewarding and concerning Demo tags. Click a tag to compare its scores and confidence.
 5. Try **Explore** with **Demo: Evening walk** or **Demo: Late meal**, inspect
    the timeline and matching nights, then open **Optimal** to try tag combinations.
    **Tags** shows the generated day-by-day log. Some days intentionally have no

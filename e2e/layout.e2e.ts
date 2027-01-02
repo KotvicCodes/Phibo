@@ -2,7 +2,7 @@ import type { Page } from "playwright-core"
 import { afterAll, beforeAll, expect, it } from "vitest"
 import { createProfile, importDemo, launch, openView } from "./harness"
 
-const views = ["Insights", "Explore", "Optimal", "Tags", "Settings"]
+const views = ["Summary", "Insights", "Explore", "Optimal", "Tags", "Settings"]
 
 let profile: Awaited<ReturnType<typeof createProfile>>
 let running: Awaited<ReturnType<typeof launch>>

@@ -12,6 +12,7 @@ import { createExploreView } from "./exploreView"
 import { createInsightsView } from "./insightsView"
 import { createOptimalView } from "./optimalView"
 import { exploreTagsSettingKey } from "./storedSettings"
+import { createSummaryView } from "./summaryView"
 
 const idle = vi.hoisted(() => [] as (() => void)[])
 vi.mock("./deferToIdle", () => ({ deferToIdle: (run: () => void) => idle.push(run) }))
@@ -103,4 +104,17 @@ it.each(views)("shows the finished analysis after the last step in a live %s vie
   expect(invalidate.mock.calls.length).toBeGreaterThan(rendersBeforeLastStep)
   expect(isComputing()).toBe(false)
   mounted.destroy()
+})
+
+it("drops a pending summary when the view closes", () => {
+  const invalidate = vi.fn()
+  const view = createSummaryView({ nights: metrics, tagEntries: entries }, invalidate)
+
+  view.render()
+  idle.shift()!()
+  expect(calculateTagEffectsMemoized).toHaveBeenCalledOnce()
+  view.destroy()
+  while (idle.length) idle.shift()!()
+  expect(calculateTagEffectsMemoized).toHaveBeenCalledOnce()
+  expect(invalidate).not.toHaveBeenCalled()
 })
