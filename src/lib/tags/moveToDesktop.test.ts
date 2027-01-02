@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto"
-import { beforeEach, expect, it } from "vitest"
+import { beforeEach, expect, it, vi } from "vitest"
 import { db } from "../db"
 import { importOuraFiles } from "../oura/import"
 import { buildTagBackup, parseTagBackup, restoreTagBackup, restoreTagBackupFile } from "./backup"
@@ -97,10 +97,12 @@ it("carries experiments along with the tags", async () => {
   const experiment = { id: "one", name: "No late coffee", startDate: "2025-01-01", plan: "1001" }
   const text = JSON.stringify(buildTagBackup([], [], [experiment]))
 
-  expect((await restoreTagBackupFile({ text: async () => text })).experiments).toEqual([experiment])
+  const save = vi.fn((experiments: unknown[]) => experiments.length)
+
+  expect((await restoreTagBackupFile({ text: async () => text }, save)).addedExperiments).toBe(1)
+  expect(save).toHaveBeenLastCalledWith([experiment])
   // A backup from before experiments restores as it did.
   expect(buildTagBackup([], [])).not.toHaveProperty("experiments")
-  expect(
-    (await restoreTagBackupFile({ text: async () => JSON.stringify(buildTagBackup([], [])) })).experiments
-  ).toEqual([])
+  await restoreTagBackupFile({ text: async () => JSON.stringify(buildTagBackup([], [])) }, save)
+  expect(save).toHaveBeenLastCalledWith([])
 })

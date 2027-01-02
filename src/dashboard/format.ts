@@ -10,6 +10,14 @@ export function formatInputDate(date: Date) {
   return `${date.getFullYear()}-${month}-${day}`
 }
 
+// The evening a night belongs to: until 4 in the morning it is still the one
+// before.
+export function getEveningDate(now: Date) {
+  const today = formatInputDate(now)
+
+  return now.getHours() < 4 ? shiftDate(today, -1) : today
+}
+
 export function daysAgo(days: number) {
   const date = new Date()
   date.setDate(date.getDate() - days)
