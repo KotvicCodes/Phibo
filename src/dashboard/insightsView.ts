@@ -49,7 +49,7 @@ import {
 } from "./scoreSummary"
 import { scoreRangeTone, type ScoreRangeTone } from "./scoreTones"
 import { buildTagsByDate } from "./tagDays"
-import { formatTagLabel } from "./tagLabels"
+import { formatConfounders, formatTagLabel } from "./tagLabels"
 import "./insightsView.css"
 
 interface MetricSummary {
@@ -390,17 +390,6 @@ export function createInsightsView(
       })
     }
     return stats
-  }
-
-  function formatConfounders(labels: string[]) {
-    const names = labels.map((label) =>
-      label.startsWith("a combination") || label.startsWith("the ") || /days$/.test(label)
-        ? label
-        : formatTagLabel(label)
-    )
-    return names.length <= 1
-      ? (names[0] ?? "another tag")
-      : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
   }
 
   function createInsightStats(

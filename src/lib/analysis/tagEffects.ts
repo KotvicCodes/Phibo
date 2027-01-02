@@ -166,9 +166,12 @@ const MIN_TAG_EPISODES = 10
 // streaky.
 const STREAKY_RUN_LENGTH = 2
 
+// Marks the night after a tag among the names in confoundedWith.
+export const DAY_BEFORE_SUFFIX = " (the day before)"
+
 // Local calendar shift; src/dashboard/format.ts has the same helper, but the
 // analysis layer must not import from the dashboard layer.
-function shiftDate(date: string, days: number) {
+export function shiftDate(date: string, days: number) {
   const shifted = new Date(`${date}T12:00:00`)
   shifted.setDate(shifted.getDate() + days)
   const year = shifted.getFullYear()
@@ -432,7 +435,7 @@ export function calculateTagEffects(
 
   const columnLabels = [
     ...sameDayTags.map((column) => column.tag),
-    ...lagTags.map((column) => `${column.tag} (the day before)`),
+    ...lagTags.map((column) => `${column.tag}${DAY_BEFORE_SUFFIX}`),
     ...["Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"],
     "the season",
     "the season",
