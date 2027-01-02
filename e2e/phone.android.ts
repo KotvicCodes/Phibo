@@ -391,6 +391,8 @@ it("keeps a reminder that was changed right before the app ended", async () => {
     }).then(() => true)`)
     await shell(`kill -9 ${pid}`)
     page.close()
+    // Android may not have noticed the end yet and would then open nothing.
+    await stopApp()
     await startApp()
     page = await openPage()
     await page.click("Send and settings")

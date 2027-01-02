@@ -71,8 +71,18 @@ export async function startApp() {
   await shell(`am start -W -n ${appId}/.MainActivity`)
 }
 
-// A connection to the page inside the running app.
+// A connection to the page inside the running app. While the emulator is still
+// busy starting, the first one can open and then never answer.
 export async function openPage() {
+  try {
+    return await connectToPage()
+  } catch (error) {
+    if (!String(error).includes("did not answer")) throw error
+    return connectToPage()
+  }
+}
+
+async function connectToPage() {
   const pid = await until("the app to run", async () =>
     (await shell(`pidof ${appId}`).catch(() => "")).trim()
   )
