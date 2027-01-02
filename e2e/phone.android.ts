@@ -61,7 +61,15 @@ it("adds a tag with real taps and typing, clear of the system bars and keyboard"
     page.evaluate(`!!document.querySelector('[aria-label="Remove Alcohol"]')`)
   )
   await tapInPage(page, '[aria-label="Find or add a tag"]')
+  // Typing before the field has the focus would go nowhere.
+  await until("the field to take the focus", () =>
+    page.evaluate(`document.activeElement.getAttribute("aria-label") === "Find or add a tag"`)
+  )
   await shell("input text coldplunge")
+  await until("the typed text", () =>
+    page.evaluate(`document.activeElement.value === "coldplunge"`), () =>
+    page.evaluate(`document.activeElement.value`)
+  )
   await until("the keyboard", async () =>
     (await shell("dumpsys input_method")).includes("mInputShown=true")
   )
@@ -304,6 +312,9 @@ it.each([
 
   for (let round = 0; round < 3; round += 1) {
     page.close()
+    // Clearing a running app also ends its task up to a second later, which
+    // can hit the app that was just started again.
+    await stopApp()
     await shell(`pm clear ${appId}`)
     await startApp()
     page = await openPage()
@@ -366,6 +377,26 @@ it("reminds daily, also after a restart, without naming any tag", async () => {
   await startApp()
   await until("the alarm after opening the app", alarm)
   page = await openPage()
+})
+
+it("keeps a reminder that was changed right before the app ended", async () => {
+  for (const time of ["20:15", "20:30", "20:45"]) {
+    await page.click("Send and settings")
+    const pid = (await shell(`pidof ${appId}`)).trim()
+    await page.evaluate(`new Promise((done) => {
+      const field = document.querySelector('input[type="time"]')
+      addEventListener("phibo-reminder", done, { once: true })
+      field.value = "${time}"
+      field.dispatchEvent(new Event("change", { bubbles: true }))
+    }).then(() => true)`)
+    await shell(`kill -9 ${pid}`)
+    page.close()
+    await startApp()
+    page = await openPage()
+    await page.click("Send and settings")
+    expect(await page.evaluate(`document.querySelector('input[type="time"]').value`)).toBe(time)
+    await page.click("Back to tags")
+  }
 })
 
 // Android 13 and later ask for permission instead, which the test above grants.
