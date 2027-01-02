@@ -83,6 +83,7 @@ public final class MainActivity extends Activity {
         settings.setAllowContentAccess(false);
         settings.setGeolocationEnabled(false);
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        darkenOldWebView();
 
         FrameLayout frame = new FrameLayout(this);
         frame.addView(page);
@@ -111,6 +112,7 @@ public final class MainActivity extends Activity {
         window.setBackgroundDrawableResource(R.color.background);
         window.setStatusBarColor(background);
         page.setBackgroundColor(background);
+        darkenOldWebView();
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             int darkIcons =
@@ -126,6 +128,17 @@ public final class MainActivity extends Activity {
                                     ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
                                             | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
                                     : 0);
+        }
+    }
+
+    /** A WebView from before mid-2022 does not read the theme. Newer ones ignore this. */
+    private void darkenOldWebView() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            page.getSettings()
+                    .setForceDark(
+                            getResources().getBoolean(R.bool.is_light)
+                                    ? WebSettings.FORCE_DARK_OFF
+                                    : WebSettings.FORCE_DARK_ON);
         }
     }
 
