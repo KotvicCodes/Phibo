@@ -43,6 +43,7 @@ import {
   renameOptimalOverrideTags
 } from "./optimalOverrides"
 import { createOptimalView } from "./optimalView"
+import { experimentsSettingKey } from "./savedExperiments"
 import { createSettingsView } from "./settingsView"
 import {
   exploreTagsSettingKey,
@@ -710,6 +711,7 @@ export function createDashboardPage(
     clearOptimalOverrides()
     localStorage.removeItem(exploreTagsSettingKey)
     localStorage.removeItem(summaryHiddenSettingKey)
+    localStorage.removeItem(experimentsSettingKey)
     tagsFilterSearch = ""
     tagsFilterTags = []
     sessionDeletedTagRows = []
@@ -831,6 +833,8 @@ export function createDashboardPage(
     if (viewId === "summary") {
       return use(createSummaryView, {
         nights: pairedMetrics,
+        storedMetrics: dailyMetrics,
+        today,
         tagEntries: effectiveTagEntries
       })
     }

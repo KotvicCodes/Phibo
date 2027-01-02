@@ -1,4 +1,5 @@
 import { db } from "../db"
+import { parseExperiments, type Experiment } from "../experiments"
 import { compareTimes, getRangeEnd, isCalendarDate } from "../calendarDate"
 import { assertImportRunActive, ImportRunCancelledError } from "../oura/importRun"
 import {
@@ -23,6 +24,8 @@ interface PhiboTagBackup {
   exportedAt: string
   tagEntries: TagEntryRow[]
   deletedTagIds: DeletedTagIdRow[]
+  // Left out without any, so such a backup reads the same as before.
+  experiments?: Experiment[]
 }
 
 interface TagRestoreResult {
@@ -41,14 +44,16 @@ export class TagBackupError extends Error {}
 
 export function buildTagBackup(
   tagEntries: TagEntryRow[],
-  deletedTagIds: DeletedTagIdRow[]
+  deletedTagIds: DeletedTagIdRow[],
+  experiments: Experiment[] = []
 ): PhiboTagBackup {
   return {
     schema: "phibo-tag-backup",
     version: 1,
     exportedAt: new Date().toISOString(),
     tagEntries,
-    deletedTagIds
+    deletedTagIds,
+    ...(experiments.length > 0 ? { experiments } : {})
   }
 }
 
@@ -105,7 +110,7 @@ export function parseTagBackup(text: string) {
   }
 
   return {
-    backup: buildTagBackup(tagEntries, deletedTagIds),
+    backup: buildTagBackup(tagEntries, deletedTagIds, parseExperiments(backup.experiments)),
     invalidRows
   }
 }
@@ -454,7 +459,11 @@ export async function restoreTagBackupFile(file: Pick<File, "text">) {
   })
   try {
     const { backup, invalidRows } = parseTagBackup(await file.text())
-    return { ...await restoreTagBackup(backup, id), invalidRows }
+    return {
+      ...await restoreTagBackup(backup, id),
+      invalidRows,
+      experiments: backup.experiments ?? []
+    }
   } catch (error) {
     if (error instanceof ImportRunCancelledError) {
       throw new TagBackupError("Restore stopped because local data was deleted.")

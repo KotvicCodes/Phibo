@@ -108,7 +108,9 @@ it.each(views)("shows the finished analysis after the last step in a live %s vie
 
 it("drops a pending summary when the view closes", () => {
   const invalidate = vi.fn()
-  const view = createSummaryView({ nights: metrics, tagEntries: entries }, invalidate)
+  const view = createSummaryView({
+    nights: metrics, tagEntries: entries, storedMetrics: metrics, today: "2025-01-10"
+  }, invalidate)
 
   view.render()
   idle.shift()!()

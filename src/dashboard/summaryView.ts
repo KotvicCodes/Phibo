@@ -9,6 +9,7 @@ import type { DailyMetricRow, TagEntryRow } from "../lib/db/types"
 import { memo, type Component } from "../ui/component"
 import { h, type Child } from "../ui/dom"
 import { deferToIdle } from "./deferToIdle"
+import { createExperimentPanel } from "./experimentPanel"
 import { getSavedTagList, summaryHiddenSettingKey } from "./storedSettings"
 import {
   describeFinding,
@@ -24,6 +25,9 @@ export interface SummaryViewProps {
   // Every imported night, paired with the day before it.
   nights: DailyMetricRow[]
   tagEntries: TagEntryRow[]
+  // The days as Oura dates them, for the nights of an experiment.
+  storedMetrics: DailyMetricRow[]
+  today: string
 }
 
 const SHOWN_FINDINGS = 3
@@ -38,6 +42,7 @@ export function createSummaryView(
   let props = initialProps
   let summary: SleepSummary | null = null
   let token = 0
+  const experiments = createExperimentPanel(initialProps, invalidate)
   let hiddenTags = getSavedTagList(summaryHiddenSettingKey)
 
   // The two model fits take a moment on a long history, so the page paints
@@ -127,14 +132,29 @@ export function createSummaryView(
         ),
         " ",
         h(
-          "button",
-          {
-            type: "button",
-            class: "summary-link",
-            "aria-label": `${getFindingName(finding)}: I cannot change this`,
-            on: { click: () => setHiddenTags([...hiddenTags, finding.tag]) }
-          },
-          "I cannot change this"
+          "div",
+          { class: "summary-actions" },
+          h(
+            "button",
+            {
+              type: "button",
+              class: "summary-link",
+              "aria-label": `Test it: ${text.experiment}`,
+              on: { click: () => experiments.suggest(text.experiment) }
+            },
+            "Test it"
+          ),
+          " ",
+          h(
+            "button",
+            {
+              type: "button",
+              class: "summary-link",
+              "aria-label": `${getFindingName(finding)}: I cannot change this`,
+              on: { click: () => setHiddenTags([...hiddenTags, finding.tag]) }
+            },
+            "I cannot change this"
+          )
         )
       )
     )
@@ -251,6 +271,8 @@ export function createSummaryView(
           )
       ),
       " ",
+      experiments.render(),
+      " ",
       summary &&
         otherList(
           "Also stands out",
@@ -280,10 +302,12 @@ export function createSummaryView(
   return {
     update(next) {
       props = next
+      experiments.update(next)
     },
     render,
     destroy() {
       token += 1
+      experiments.destroy()
     }
   }
 }

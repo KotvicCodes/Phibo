@@ -26,6 +26,7 @@ import { exploreMetricCategories } from "./exploreCharts"
 import { trapFocus } from "./focusTrap"
 import { formatInputDate } from "./format"
 import { refreshFailedNotice } from "./importMessage"
+import { addMissingExperiments, getSavedExperiments } from "./savedExperiments"
 import {
   buildAllKnownTags,
   filterTagsByQuery,
@@ -175,7 +176,11 @@ export function createSettingsView(
       ["tagEntries", "deletedTagIds"],
       (tx) => Promise.all([tx.tagEntries.getAllByIndex("date"), tx.deletedTagIds.toArray()])
     )
-    const backup = buildTagBackup(allTagEntries, allDeletedTagIds)
+    const backup = buildTagBackup(
+      allTagEntries,
+      allDeletedTagIds,
+      getSavedExperiments()
+    )
     const blob = new Blob([JSON.stringify(backup, null, 2)], {
       type: "application/json"
     })
@@ -225,7 +230,8 @@ export function createSettingsView(
     invalidate()
 
     try {
-      const { invalidRows, ...result } = await restoreTagBackupFile(file)
+      const { invalidRows, experiments, ...result } = await restoreTagBackupFile(file)
+      const addedExperiments = addMissingExperiments(experiments)
 
       const parts = [
         `Restored ${result.added} tags`,
@@ -233,6 +239,12 @@ export function createSettingsView(
         `skipped ${result.skipped} already present`,
         `applied ${result.deleted} deletions`
       ]
+
+      if (addedExperiments > 0) {
+        parts.push(
+          `added ${addedExperiments} ${addedExperiments === 1 ? "experiment" : "experiments"}`
+        )
+      }
 
       if (invalidRows > 0) {
         parts.push(`ignored ${invalidRows} invalid rows`)
@@ -541,7 +553,7 @@ export function createSettingsView(
     if (!deleteDataArmed) {
       deleteDataArmed = true
       deleteDataMessage =
-        "This permanently deletes all imported days, tags, and import history from this device. Click Confirm delete to continue."
+        "This permanently deletes all imported days, tags, experiments, and import history from this device. Click Confirm delete to continue."
       return
     }
 
@@ -990,7 +1002,7 @@ export function createSettingsView(
             h(
               "p",
               null,
-              "Save all tags and tag deletions to a JSON file on this device, or restore a previous backup, before or after an import. Restoring keeps the changes you made here."
+              "Save all tags, tag deletions, and experiments to a JSON file on this device, or restore a previous backup, before or after an import. Restoring keeps the changes you made here."
             ),
             " ",
             tagBackupMessage &&
@@ -1204,7 +1216,7 @@ export function createSettingsView(
             h(
               "p",
               null,
-              "Permanently remove all imported days, tags, and import history from this device, along with tag-based settings like Optimal overrides and saved tag selections. ",
+              "Permanently remove all imported days, tags, experiments, and import history from this device, along with tag-based settings like Optimal overrides and saved tag selections. ",
               props.supportsApiSync && "A saved Oura key is not affected. ",
               "Use this to start fresh before re-importing an export."
             ),

@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import { beforeEach, expect, it } from "vitest"
 import { db } from "../db"
 import { importOuraFiles } from "../oura/import"
-import { buildTagBackup, parseTagBackup, restoreTagBackup } from "./backup"
+import { buildTagBackup, parseTagBackup, restoreTagBackup, restoreTagBackupFile } from "./backup"
 import { addUserTagEntry, deleteTagEntries, renameTag, updateDayComment } from "./store"
 
 const exportFile = () =>
@@ -91,4 +91,16 @@ it("renames rows that only a newer export holds, in both orders (#119, #121)", a
     for (const step of steps) await step()
     expect((await stored()).map((row) => row.tag)).toEqual(["stress", "wine", "wine"])
   }
+})
+
+it("carries experiments along with the tags", async () => {
+  const experiment = { id: "one", name: "No late coffee", startDate: "2025-01-01", plan: "1001" }
+  const text = JSON.stringify(buildTagBackup([], [], [experiment]))
+
+  expect((await restoreTagBackupFile({ text: async () => text })).experiments).toEqual([experiment])
+  // A backup from before experiments restores as it did.
+  expect(buildTagBackup([], [])).not.toHaveProperty("experiments")
+  expect(
+    (await restoreTagBackupFile({ text: async () => JSON.stringify(buildTagBackup([], [])) })).experiments
+  ).toEqual([])
 })

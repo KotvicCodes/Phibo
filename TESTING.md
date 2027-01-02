@@ -25,6 +25,8 @@ guard against silent data loss. Run those before the rest.
       and changes nothing.
 - [ ] With every tag entry deleted so only deletion tombstones remain,
       confirm the export button still works and the file round-trips.
+- [ ] Start an experiment on the Summary page, download a backup, delete local
+      data, restore the backup, and confirm the experiment is back
 - [ ] Try restoring a non-backup JSON file and confirm the error message is
       generic (no tag names or dates in it).
 

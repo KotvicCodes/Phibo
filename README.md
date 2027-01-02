@@ -35,6 +35,7 @@ tags. Import it in a separate browser profile to keep it apart from personal dat
 - Imports Oura personal data exports directly on your computer, no account or upload.
 - Keeps Oura scores, tags, dates, and any optional API key in local browser storage.
 - Says in plain words, on the Summary page, which three things most likely help your sleep, how sure that is, and what it cannot tell. It also works without tags, from your bedtimes, steps, and workouts.
+- Runs a personal experiment on one change, with the nights drawn by chance and an honest result at the end.
 - Highlights rewarding and concerning tags, ranked and confidence-labelled, in the Insights view.
 - Estimates each tag's adjusted effect with a ridge regression that holds your other tags, the day of week, annual seasonality, and the long-term trend constant, so a tag is not credited for something a co-occurring habit or the season caused.
 - Models next-day carry-over: a tag's effect on the following day is estimated alongside its same-day effect, and the two combine into a steady-state effect for a repeated routine.
@@ -136,6 +137,8 @@ Other export files (raw heart rate and temperature time series, intraday stress,
 ## Main Views
 
 **Summary** is the first page. It lists up to three things that most likely help your sleep score, each with its size, its likely range, how often findings like it held up in tests with made-up data, and what it cannot tell. Below are the things that seem to make little difference and those Phibo cannot judge yet. It uses your tags and four things Oura records by itself: an early bedtime, a steady bedtime, many steps, and a workout. **I cannot change this** takes something off the list, such as an illness.
+
+An **experiment** on the same page tests one change, for example no caffeine after 14:00. Phibo draws by chance on which nights you make the change and on which you do as usual, tells you what tonight is, and shows the result only after the last night. Both kinds of nights come from the same weeks, so a season, a trend, or one good week does not look like an effect, as it can when you compare before and after. Experiments stay on your device and are part of the tag backup.
 
 **Insights** shows high-level score cards and ranks rewarding tags, concerning tags, and new or neglected tags. The detail panel for a selected tag compares its tagged nights against nights without it for sleep, readiness, and activity, and shows the adjusted same-day effect, the next-day carry-over, and the combined steady-state effect, each with its confidence badge.
 

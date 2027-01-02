@@ -90,6 +90,8 @@ export interface FindingText {
   result: string
   share: string
   caveat: string
+  // What an experiment on it would change.
+  experiment: string
 }
 
 export function describeFinding(finding: SleepFinding): FindingText {
@@ -116,7 +118,8 @@ export function describeFinding(finding: SleepFinding): FindingText {
       : `You tagged it on ${share}% of nights.`,
     caveat:
       habit?.caveat ??
-      `Nights with ${label} may also differ in ways you did not tag.`
+      `Nights with ${label} may also differ in ways you did not tag.`,
+    experiment: habit ? title : helps ? label : `No ${label}`
   }
 }
 
