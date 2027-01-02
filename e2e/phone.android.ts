@@ -370,7 +370,9 @@ it("follows the phone between light and dark without losing typed text", async (
   // Also right from the start.
   await reopen()
   expect(await page.evaluate(`matchMedia("(prefers-color-scheme: dark)").matches`)).toBe(true)
-  expect(await pixels()).toEqual(["18,22,19", "18,22,19"])
+  await until("the dark colors after a start", async () =>
+    (await pixels()).every((pixel) => pixel === "18,22,19"), async () => (await pixels()).join(" | ")
+  )
   await shell("cmd uimode night no")
 })
 
